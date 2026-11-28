@@ -3,6 +3,8 @@
 import { useState } from "react";
 import {
   Building2,
+  Check,
+  Copy,
   DoorOpen,
   KeyRound,
   Layers,
@@ -27,6 +29,7 @@ import {
   createRoom,
   createRoomType,
   deleteRole,
+  regenerateCmApiKey,
   updateRole,
   updateTaxConfig,
 } from "@/app/actions/settings";
@@ -109,17 +112,7 @@ export function SettingsClient({
       ) : null}
       {tab === "team" ? <TeamSection data={data} /> : null}
 
-      <section className={`${cardClass} p-3.5`}>
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Channel manager API</h2>
-        <p className="mt-1 text-[11px] text-muted">
-          Send this key in the <code className="rounded bg-canvas px-1">x-cm-api-key</code> header when calling{" "}
-          <code className="rounded bg-canvas px-1">/api/v1/cm/ari</code> and{" "}
-          <code className="rounded bg-canvas px-1">/api/v1/cm/webhook</code>.
-        </p>
-        <p className="mt-2 break-all rounded-lg bg-canvas px-3 py-2 font-mono text-[11px] text-ink">
-          {data.property.cm_api_key}
-        </p>
-      </section>
+      <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
 
       <form action={signOut}>
         <button type="submit" className={`${secondaryButton} w-full text-xs text-rose-600`}>
@@ -247,6 +240,73 @@ export function SettingsClient({
         ) : null}
       </BottomSheet>
     </div>
+  );
+}
+
+function ChannelManagerSection({
+  data,
+  canManage,
+  isDemo,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  isDemo: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const apiKey = data.property.cm_api_key;
+
+  async function copyKey() {
+    try {
+      await navigator.clipboard.writeText(apiKey);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <section className={`${cardClass} p-3.5`}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Channel Manager</h2>
+        <Badge tone="indigo">API key</Badge>
+      </div>
+      <p className="mt-1 text-[11px] text-muted">
+        Send this key in the <code className="rounded bg-canvas px-1">x-cm-api-key</code> header when calling{" "}
+        <code className="rounded bg-canvas px-1">/api/v1/cm/ari</code> and{" "}
+        <code className="rounded bg-canvas px-1">/api/v1/cm/webhook</code>. Each property has its own key.
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <code className="min-w-0 flex-1 break-all rounded-lg bg-canvas px-3 py-2 font-mono text-[11px] text-ink">
+          {apiKey}
+        </code>
+        <button
+          type="button"
+          onClick={copyKey}
+          aria-label="Copy channel manager API key"
+          className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[11px] font-semibold text-ink transition hover:bg-slate-50"
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {canManage && !isDemo ? (
+        <ActionForm
+          action={regenerateCmApiKey}
+          className="mt-2 space-y-2"
+          submitLabel="Regenerate Key"
+          pendingLabel="Regenerating…"
+          submitClassName="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-100"
+          confirmMessage="Regenerate the channel manager API key? The current key stops working immediately."
+        />
+      ) : (
+        <p className="mt-2 text-[10px] text-muted">
+          {isDemo
+            ? "Regenerate the key once Supabase credentials are configured."
+            : "Only roles with “Manage property & master data” can regenerate the key."}
+        </p>
+      )}
+    </section>
   );
 }
 

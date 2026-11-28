@@ -408,6 +408,8 @@ grant execute on function public.bootstrap_property(text, text, text) to authent
 
 -- --------------------------------------------------- channel manager API
 
+-- API keys are the only credential. p_property_id is retained for signature
+-- compatibility but never grants access on its own.
 create or replace function public.cm_resolve_property(p_key text, p_property_id uuid default null)
 returns uuid
 language sql
@@ -415,10 +417,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select coalesce(
-    (select id from public.properties where cm_api_key = p_key limit 1),
-    (select id from public.properties where id = p_property_id limit 1)
-  );
+  select id from public.properties where cm_api_key = p_key limit 1;
 $$;
 
 create or replace function public.cm_ari(
@@ -444,13 +443,13 @@ begin
     raise exception 'INVALID_DATE_RANGE';
   end if;
 
-  select coalesce(jsonb_agg(row_to_json(r)::jsonb order by r.date, r.room_type_code), '[]'::jsonb)
+  select coalesce(jsonb_agg(row_to_json(r)::jsonb order by r.stay_date, r.room_type_code), '[]'::jsonb)
     into v_rows
     from (
-      select d.date,
+      select d.date as stay_date,
              rt.code as room_type_code,
              rt.name as room_type_name,
-             d.available_count,
+             d.available_count as rooms_available,
              d.rate,
              d.closed,
              d.min_stay
@@ -464,7 +463,7 @@ begin
     'property_id', v_property_id,
     'from', p_from,
     'to', p_to,
-    'ari', v_rows
+    'days', v_rows
   );
 end;
 $$;

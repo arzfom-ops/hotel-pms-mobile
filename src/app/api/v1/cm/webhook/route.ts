@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { channelManagerSecret, createSupabaseAnonClient } from "@/lib/supabase/anon";
+import { createSupabaseAnonClient } from "@/lib/supabase/anon";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +8,6 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 interface BookingPayload {
   event_type?: string;
   external_id?: string;
-  property_id?: string;
   ota_name?: string;
   guest_name?: string;
   guest_phone?: string;
@@ -30,9 +29,6 @@ function jsonError(status: number, code: string, message: string) {
 export async function POST(request: Request) {
   const apiKey = request.headers.get("x-cm-api-key")?.trim() ?? "";
   if (!apiKey) return jsonError(401, "missing_api_key", "Send the property API key in x-cm-api-key.");
-
-  const sharedSecret = channelManagerSecret();
-  const usingSharedSecret = sharedSecret.length > 0 && apiKey === sharedSecret;
 
   const supabase = createSupabaseAnonClient();
   if (!supabase) {
@@ -62,19 +58,18 @@ export async function POST(request: Request) {
   if (payload.check_out <= payload.check_in) {
     return jsonError(422, "stay_invalid", "check_out must be after check_in.");
   }
-  if (usingSharedSecret && !payload.property_id) {
-    return jsonError(422, "property_required", "property_id is required when using the shared CM secret.");
-  }
 
   const eventType = payload.event_type ?? "booking.created";
   if (eventType !== "booking.created" && eventType !== "reservation.created") {
     return jsonError(422, "unsupported_event", `Unsupported event_type: ${eventType}`);
   }
 
+  // The RPC authenticates the property from the key and writes the payload to
+  // channel_webhook_logs before creating the CONFIRMED reservation.
   const { data, error } = await supabase.rpc("cm_ingest_booking", {
-    p_key: usingSharedSecret ? "" : apiKey,
+    p_key: apiKey,
     p_payload: payload,
-    p_property_id: payload.property_id ?? null,
+    p_property_id: null,
   });
 
   if (error) {

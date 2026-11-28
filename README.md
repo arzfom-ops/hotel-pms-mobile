@@ -41,7 +41,8 @@ supabase/migrations/0001_init.sql
 ```
 
 The script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger and the
-RPCs used by the app and the channel manager API.
+RPCs used by the app and the channel manager API. Existing databases upgrading from the shared-secret
+setup should also run `supabase/migrations/0002_cm_api_key_auth.sql`.
 
 ### Environment
 
@@ -49,7 +50,10 @@ RPCs used by the app and the channel manager API.
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (RLS enforced) |
-| `CM_WEBHOOK_SECRET` | Shared secret for `/api/v1/cm/*` when a channel manager cannot use per-property keys |
+
+Both values are read through `src/lib/config.ts`, which falls back to string placeholders in that file
+when the environment variables are absent. Fill the placeholders directly in the file if you are not
+using Vercel Environment Variables. The service role key is never used.
 
 ### Demo mode
 
@@ -102,8 +106,9 @@ SQL functions cover the paths that must not be trusted to the client:
 
 ## Channel manager API
 
-Both endpoints take the property API key in `x-cm-api-key` (Settings → Channel manager API) or the
-shared `CM_WEBHOOK_SECRET` plus an explicit `property_id`.
+Both endpoints authenticate with the property API key in `x-cm-api-key`. Open
+**Settings → Channel Manager** to copy the key or regenerate it; the request is matched against
+`properties.cm_api_key`, and there is no shared secret and no `property_id` override.
 
 ### Availability & rates
 
@@ -146,7 +151,8 @@ curl -X POST "https://your-app/api/v1/cm/webhook" \
 ```
 
 The handler mirrors the payload into `channel_webhook_logs`, allocates a free room of the requested
-type, creates a `CONFIRMED` reservation, and returns `201` with the reservation code. A repeated
+type, creates a `CONFIRMED` reservation, and returns `201` with the reservation code. A regenerate
+rotates the key immediately, so update every connected channel manager afterward. A repeated
 `external_id` returns `200` with the original reservation, so retries are safe. Unsupported events,
 unknown room types and full occupancy return `4xx` with an error code.
 

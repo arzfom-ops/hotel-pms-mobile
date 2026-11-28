@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { addDays, todayInTz } from "@/lib/format";
-import { channelManagerSecret, createSupabaseAnonClient } from "@/lib/supabase/anon";
+import { createSupabaseAnonClient } from "@/lib/supabase/anon";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +15,6 @@ export async function GET(request: Request) {
   const apiKey = request.headers.get("x-cm-api-key")?.trim() ?? "";
   if (!apiKey) return jsonError(401, "missing_api_key", "Send the property API key in x-cm-api-key.");
 
-  const sharedSecret = channelManagerSecret();
-  const usingSharedSecret = sharedSecret.length > 0 && apiKey === sharedSecret;
-
   const supabase = createSupabaseAnonClient();
   if (!supabase) {
     return jsonError(503, "not_configured", "Supabase is not configured on this deployment.");
@@ -27,7 +24,6 @@ export async function GET(request: Request) {
   const today = todayInTz();
   const from = url.searchParams.get("from") ?? today;
   const to = url.searchParams.get("to") ?? addDays(today, 30);
-  const propertyId = url.searchParams.get("property_id");
 
   if (!ISO.test(from) || !ISO.test(to)) {
     return jsonError(400, "invalid_date", "from and to must be YYYY-MM-DD.");
@@ -40,15 +36,13 @@ export async function GET(request: Request) {
   if (spanDays > MAX_RANGE_DAYS) {
     return jsonError(400, "range_too_large", `Request at most ${MAX_RANGE_DAYS} days.`);
   }
-  if (usingSharedSecret && !propertyId) {
-    return jsonError(400, "property_required", "property_id is required when using the shared CM secret.");
-  }
 
+  // The RPC resolves the property from the key alone; there is no property_id override.
   const { data, error } = await supabase.rpc("cm_ari", {
-    p_key: usingSharedSecret ? "" : apiKey,
+    p_key: apiKey,
     p_from: from,
     p_to: to,
-    p_property_id: propertyId,
+    p_property_id: null,
   });
 
   if (error) {

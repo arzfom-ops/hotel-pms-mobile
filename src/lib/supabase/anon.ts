@@ -1,17 +1,15 @@
 import { createClient } from "@supabase/supabase-js";
-import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from "./server";
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/config";
+import { isSupabaseConfigured } from "./server";
 
 /**
  * Stateless anon client for machine-to-machine routes (channel manager).
- * Tenancy is enforced inside SECURITY DEFINER RPCs that validate the API key.
+ * Tenancy is enforced inside SECURITY DEFINER RPCs that resolve the property
+ * from the API key in `properties.cm_api_key`.
  */
 export function createSupabaseAnonClient() {
   if (!isSupabaseConfigured()) return null;
-  return createClient(supabaseUrl, supabaseAnonKey, {
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-}
-
-export function channelManagerSecret(): string {
-  return process.env.CM_WEBHOOK_SECRET ?? "";
 }
