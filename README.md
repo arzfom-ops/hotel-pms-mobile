@@ -174,7 +174,12 @@ npm start        # serve the production build
 
 ## Layout notes
 
-- `src/app/(app)/` holds the authenticated shell with the bottom navigation; a sidebar appears from `lg`.
+- `src/app/(app)/` holds the authenticated shell: a fixed mobile app bar, a scrolling content column
+  capped at 430px and centred on desktop, plus the sticky bottom navigation. There is no sidebar —
+  the layout stays mobile-first (390–430px) at every breakpoint.
+- `src/components/shell/` contains the app bar (`app-header.tsx`) and bottom navigation.
 - `src/components/ui/` contains the primitives: badge, bottom sheet, action form (pending state +
   result feedback), stat tiles, fields and empty states.
-- Design references from the original mockups live in `docs/stitch-design/`.
+- Design tokens live in `src/app/globals.css` (Material 3 `@theme` palette, type scale, spacing) and
+  shared utility class strings in `src/components/styles.ts`. The visual system follows the Google
+  Stitch exports in `docs/stitch-design/`.

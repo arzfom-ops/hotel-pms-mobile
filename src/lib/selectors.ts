@@ -1,4 +1,4 @@
-import { eachDate, formatIDR, formatNumber, nightsBetween } from "./format";
+import { addDays, eachDate, formatIDR, formatNumber, nightsBetween } from "./format";
 import { sum, taxBreakdown } from "./charges";
 import type {
   DashboardData,
@@ -267,6 +267,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
       ? dataset.payments.filter((payment) => payment.shift_id === activeShift.id).length
       : 0,
     shifts: [...dataset.shifts].sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
+    staffNames: Object.fromEntries(dataset.staff.map((member) => [member.id, member.full_name])),
     receivables,
     otaNames: [...new Set(receivables.map((item) => item.otaName))].sort(),
     permissions,
@@ -329,6 +330,20 @@ export function buildReport(
     const adr = soldNights ? roomRevenue / soldNights : 0;
     const revpar = availableNights ? roomRevenue / availableNights : 0;
 
+    const trend = eachDate(from, to)
+      .slice(-14)
+      .map((day) => {
+        const sold = sum(
+          dataset.reservations
+            .filter((reservation) => overlaps(reservation, day, addDays(day, 1)))
+            .map((reservation) => nightsInRange(reservation.check_in, reservation.check_out, day, addDays(day, 1))),
+        );
+        return {
+          label: day.slice(8),
+          value: sellableRooms ? Math.round((sold / sellableRooms) * 1000) / 10 : 0,
+        };
+      });
+
     const bySource = new Map<string, { nights: number; revenue: number }>();
     for (const reservation of reservations) {
       const key = reservation.source === "OTA" ? reservation.ota_name ?? "OTA" : reservation.source;
@@ -371,6 +386,7 @@ export function buildReport(
             ]),
         },
       ],
+      trend,
     };
   }
 

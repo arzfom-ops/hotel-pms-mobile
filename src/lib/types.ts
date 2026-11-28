@@ -309,6 +309,7 @@ export interface FinanceData {
   activeShift: Shift | null;
   activeShiftPaymentCount: number;
   shifts: Shift[];
+  staffNames: Record<string, string>;
   receivables: {
     id: string;
     reservationId: string;
@@ -353,10 +354,16 @@ export interface ReportTable {
   rows: (string | number)[][];
 }
 
+export interface ReportTrendPoint {
+  label: string;
+  value: number;
+}
+
 export interface ReportData {
   module: ReportModule;
   from: string;
   to: string;
   metrics: Metric[];
   tables: ReportTable[];
+  trend?: ReportTrendPoint[];
 }

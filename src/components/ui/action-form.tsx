@@ -35,7 +35,7 @@ export function ActionMessage({ state }: { state: ActionState }) {
     <p
       role="status"
       className={`rounded-lg px-3 py-2 text-xs font-medium ${
-        state.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+        state.ok ? "bg-tertiary-fixed text-on-tertiary-fixed" : "bg-error-container text-on-error-container"
       }`}
     >
       {state.message}
@@ -48,6 +48,7 @@ export function ActionForm({
   children,
   submitLabel,
   pendingLabel,
+  submitIcon,
   className = "space-y-3",
   submitClassName,
   resetOnSuccess = false,
@@ -59,6 +60,7 @@ export function ActionForm({
   children?: ReactNode;
   submitLabel?: string;
   pendingLabel?: string;
+  submitIcon?: ReactNode;
   className?: string;
   submitClassName?: string;
   resetOnSuccess?: boolean;
@@ -87,7 +89,12 @@ export function ActionForm({
       {children}
       {!hideMessage && <ActionMessage state={state} />}
       {submitLabel ? (
-        <SubmitButton label={submitLabel} pendingLabel={pendingLabel} className={submitClassName ?? primaryButton} />
+        <SubmitButton
+          label={submitLabel}
+          pendingLabel={pendingLabel}
+          className={submitClassName ?? primaryButton}
+          icon={submitIcon}
+        />
       ) : null}
     </form>
   );
