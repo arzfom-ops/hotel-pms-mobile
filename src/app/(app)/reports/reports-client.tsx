@@ -2,13 +2,51 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, FileSpreadsheet } from "lucide-react";
-import { PageHeader } from "@/components/ui/primitives";
-import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  CircleCheck,
+  Clock3,
+  Download,
+  Hotel,
+  Landmark,
+  Lightbulb,
+  Percent,
+  ReceiptText,
+  Sparkles,
+  TrendingUp,
+  Wallet,
+  Wrench,
+} from "lucide-react";
+
 import { REPORT_MODULES } from "@/lib/csv";
 import { can } from "@/lib/permissions";
-import { addDays } from "@/lib/format";
-import type { ReportData } from "@/lib/types";
+import { addDays, formatDate } from "@/lib/format";
+import type { ReportData, ReportModule, ReportTable } from "@/lib/types";
+
+const MODULE_ICONS: Record<ReportModule, [typeof Hotel, typeof Hotel, typeof Hotel, typeof Hotel]> = {
+  occupancy: [Hotel, Wallet, TrendingUp, Sparkles],
+  revenue: [Wallet, ReceiptText, TrendingUp, Percent],
+  receivables: [Landmark, CircleCheck, ReceiptText, Landmark],
+  tax: [Percent, Landmark, Wallet, ReceiptText],
+  housekeeping: [Sparkles, Clock3, CircleCheck, Wrench],
+};
+
+const KPI_TONES = ["text-primary-container", "text-secondary", "text-tertiary-container", "text-on-surface-variant"];
+const BAR_COLORS = [
+  "bg-primary-container",
+  "bg-secondary",
+  "bg-tertiary-container",
+  "bg-surface-container-highest",
+  "bg-error",
+];
+
+function toNumber(value: string | number): number {
+  if (typeof value === "number") return value;
+  const digits = value.replace(/[^\d-]/g, "");
+  return digits ? Number(digits) : 0;
+}
 
 export function ReportsClient({
   report,
@@ -22,7 +60,12 @@ export function ReportsClient({
   const router = useRouter();
   const [from, setFrom] = useState(report.from);
   const [to, setTo] = useState(report.to);
+  const [menuOpen, setMenuOpen] = useState(false);
   const canExport = can(permissions, "reports.export");
+
+  const activeModule = REPORT_MODULES.find((item) => item.key === report.module) ?? REPORT_MODULES[0];
+  const moduleIndex = REPORT_MODULES.findIndex((item) => item.key === report.module) + 1;
+  const icons = MODULE_ICONS[report.module];
 
   const exportHref = useMemo(
     () => `/api/reports/export?module=${report.module}&from=${from}&to=${to}`,
@@ -33,74 +76,94 @@ export function ReportsClient({
     router.push(`/reports?module=${module}&from=${nextFrom}&to=${nextTo}`);
   };
 
+  const presets = [
+    { label: "Hari Ini", from: today, to: today },
+    { label: "7 Hari", from: addDays(today, -6), to: today },
+    { label: "30 Hari", from: addDays(today, -29), to: today },
+    { label: "Bulan Ini", from: `${today.slice(0, 7)}-01`, to: today },
+  ];
+  const activePreset = presets.find((preset) => preset.from === from && preset.to === to)?.label;
+
+  const breakdown = report.tables[0];
+  const detailTables = report.tables.slice(breakdown ? 1 : 0);
+
   return (
-    <div className="space-y-4">
-      <PageHeader
-        eyebrow="Analytics"
-        title="Reports"
-        subtitle={`${report.from} → ${report.to}`}
-        action={
-          canExport ? (
-            <a
-              href={exportHref}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink"
-            >
-              <Download className="h-3.5 w-3.5" /> CSV
-            </a>
-          ) : null
-        }
-      />
-
-      <section className={`${cardClass} space-y-3 p-3.5`}>
-        <label className="block">
-          <span className={labelClass}>Module</span>
-          <select
-            className={inputClass}
-            value={report.module}
-            onChange={(event) => apply(event.target.value, from, to)}
-          >
-            {REPORT_MODULES.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <span className="mt-1 block text-[11px] text-muted">
-            {REPORT_MODULES.find((item) => item.key === report.module)?.hint}
-          </span>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block">
-            <span className={labelClass}>From</span>
-            <input
-              className={inputClass}
-              type="date"
-              value={from}
-              max={to}
-              onChange={(event) => setFrom(event.target.value)}
-            />
-          </label>
-          <label className="block">
-            <span className={labelClass}>To</span>
-            <input
-              className={inputClass}
-              type="date"
-              value={to}
-              min={from}
-              max={today}
-              onChange={(event) => setTo(event.target.value)}
-            />
-          </label>
+    <div className="space-y-4 pb-space-md">
+      {/* Title + export */}
+      <section className="flex items-center justify-between gap-space-sm pt-1">
+        <div className="min-w-0">
+          <span className="text-label-sm uppercase tracking-wider text-outline">Laporan Properti</span>
+          <h2 className="line-clamp-2 text-headline-md leading-tight text-on-surface">{activeModule.label}</h2>
         </div>
+        {canExport ? (
+          <a
+            href={exportHref}
+            className="flex h-10 flex-shrink-0 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-primary-container shadow-sm transition hover:bg-surface-container-low active:scale-95"
+          >
+            <Download className="h-[18px] w-[18px]" strokeWidth={1.9} />
+            Export CSV
+          </a>
+        ) : null}
+      </section>
 
-        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1">
-          {[
-            { label: "Today", from: today, to: today },
-            { label: "7 days", from: addDays(today, -6), to: today },
-            { label: "30 days", from: addDays(today, -29), to: today },
-            { label: "This month", from: `${today.slice(0, 7)}-01`, to: today },
-          ].map((preset) => (
+      {/* Module selector */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((value) => !value)}
+          className="flex h-11 w-full items-center justify-between gap-2 rounded-xl bg-surface-container-lowest px-3.5 text-left shadow-sm transition hover:bg-surface-container-low"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="h-2 w-2 flex-shrink-0 rounded-full bg-primary-container" />
+            <span className="truncate text-label-lg text-on-surface">
+              {moduleIndex}. {activeModule.label}
+            </span>
+            <span className="flex-shrink-0 rounded-full bg-surface-container px-1.5 py-0.5 text-label-sm text-on-surface-variant">
+              Modul
+            </span>
+          </div>
+          <ChevronDown
+            className={`h-5 w-5 flex-shrink-0 text-outline transition-transform ${menuOpen ? "rotate-180" : ""}`}
+            strokeWidth={1.9}
+          />
+        </button>
+
+        {menuOpen ? (
+          <div className="fade-in absolute left-0 right-0 top-12 z-30 flex flex-col gap-1 rounded-xl bg-surface-container-lowest p-1.5 shadow-md">
+            {REPORT_MODULES.map((item, index) => {
+              const active = item.key === report.module;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    apply(item.key, from, to);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-label-md transition ${
+                    active
+                      ? "bg-surface-container text-primary-container"
+                      : "text-on-surface hover:bg-surface-container-low"
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate">
+                      {index + 1}. {item.label}
+                    </span>
+                    <span className="block truncate text-label-sm text-on-surface-variant">{item.hint}</span>
+                  </span>
+                  {active ? <Check className="h-4 w-4 flex-shrink-0" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Date range */}
+      <div className="space-y-2">
+        <div className="no-scrollbar -mx-margin-mobile flex items-center gap-1.5 overflow-x-auto px-margin-mobile">
+          {presets.map((preset) => (
             <button
               key={preset.label}
               type="button"
@@ -109,79 +172,280 @@ export function ReportsClient({
                 setTo(preset.to);
                 apply(report.module, preset.from, preset.to);
               }}
-              className="h-8 flex-shrink-0 rounded-full bg-canvas px-3 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-line"
+              className={`flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full px-3 text-label-sm transition ${
+                activePreset === preset.label
+                  ? "bg-primary-container text-on-primary shadow-sm"
+                  : "bg-surface-container-lowest text-on-surface shadow-sm"
+              }`}
             >
+              {activePreset === preset.label ? <CalendarDays className="h-4 w-4" strokeWidth={1.9} /> : null}
               {preset.label}
             </button>
           ))}
         </div>
 
-        <button type="button" onClick={() => apply(report.module, from, to)} className={`${secondaryButton} h-10 w-full text-xs`}>
-          <FileSpreadsheet className="h-3.5 w-3.5" /> Apply date range
-        </button>
+        <div className="flex items-center gap-2 rounded-xl bg-surface-container-lowest p-2.5 shadow-sm">
+          <label className="flex min-w-0 flex-1 flex-col">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Dari</span>
+            <input
+              type="date"
+              value={from}
+              max={to}
+              onChange={(event) => setFrom(event.target.value)}
+              className="w-full bg-transparent text-label-md text-on-surface outline-none"
+            />
+          </label>
+          <span className="h-6 w-px flex-shrink-0 bg-surface-container-high" />
+          <label className="flex min-w-0 flex-1 flex-col">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Sampai</span>
+            <input
+              type="date"
+              value={to}
+              min={from}
+              max={today}
+              onChange={(event) => setTo(event.target.value)}
+              className="w-full bg-transparent text-label-md text-on-surface outline-none"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => apply(report.module, from, to)}
+            className="flex h-9 flex-shrink-0 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+          >
+            <CalendarDays className="h-4 w-4" /> Terapkan
+          </button>
+        </div>
+        <p className="px-space-xs text-label-sm text-outline">
+          {formatDate(report.from)} – {formatDate(report.to)}
+        </p>
+      </div>
+
+      {/* 2x2 KPI grid */}
+      <section className="grid grid-cols-2 gap-gutter-mobile">
+        {report.metrics.slice(0, 4).map((metric, index) => {
+          const Icon = icons[index] ?? Hotel;
+          return (
+            <div
+              key={metric.label}
+              className="relative flex min-h-[110px] flex-col justify-between overflow-hidden rounded-xl bg-surface-container-lowest p-3.5 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-1">
+                <span className="text-label-sm leading-tight text-on-surface-variant">{metric.label}</span>
+                <span className={`flex items-center justify-center rounded-md bg-surface-container-low p-1 ${KPI_TONES[index]}`}>
+                  <Icon className="h-4 w-4" strokeWidth={1.9} />
+                </span>
+              </div>
+              <div className="mt-2 min-w-0">
+                <div
+                  className={`tnum truncate font-bold tracking-tight text-on-surface ${
+                    metric.value.length > 11 ? "text-headline-sm" : "text-headline-lg-mobile"
+                  }`}
+                >
+                  {metric.value}
+                </div>
+                {metric.hint ? (
+                  <p className="mt-0.5 truncate text-label-sm text-outline">{metric.hint}</p>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
       </section>
 
-      <section className={`${cardClass} p-3.5`}>
-        <h2 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted">Key metrics</h2>
-        <div className="grid grid-cols-2 gap-1.5">
-          {report.metrics.map((metric) => (
-            <div key={metric.label} className="rounded-xl bg-canvas px-3 py-2.5">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{metric.label}</p>
-              <p className="tnum mt-0.5 text-sm font-bold leading-tight text-ink">{metric.value}</p>
-              {metric.hint ? <p className="text-[10px] text-muted">{metric.hint}</p> : null}
+      {/* Daily trend */}
+      {report.trend && report.trend.length > 0 ? (
+        <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-headline-sm text-on-surface">Tren Okupansi Harian</h3>
+              <p className="text-body-sm text-on-surface-variant">
+                {report.trend.length} hari terakhir • puncak{" "}
+                {Math.max(...report.trend.map((point) => point.value)).toFixed(1)}%
+              </p>
             </div>
-          ))}
+            <span className="flex-shrink-0 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm text-on-tertiary-fixed">
+              Stabil
+            </span>
+          </div>
+          <div className="flex h-24 w-full items-end gap-1.5 pt-1">
+            {report.trend.map((point, index) => {
+              const last = index === report.trend!.length - 1;
+              return (
+                <div key={`${point.label}-${index}`} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+                  <div
+                    className={`w-full rounded-t-sm ${last ? "bg-primary-container" : "bg-surface-container-high"}`}
+                    style={{ height: `${Math.max(6, Math.min(100, point.value))}%` }}
+                    title={`${point.value}%`}
+                  />
+                  <span className={`text-[10px] ${last ? "font-bold text-primary-container" : "text-outline"}`}>
+                    {point.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Breakdown composition */}
+      {breakdown && breakdown.rows.length > 0 ? (
+        <BreakdownCard table={breakdown} label={report.module === "occupancy" ? "Komposisi Sumber Tamu" : breakdown.title} />
+      ) : null}
+
+      {/* Detail tables */}
+      {detailTables.map((table) => (
+        <TableCard key={table.title} table={table} />
+      ))}
+
+      {/* Insight */}
+      <section className="flex items-start gap-3 rounded-xl bg-surface-container-low p-3.5">
+        <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary">
+          <Lightbulb className="h-[18px] w-[18px]" strokeWidth={1.9} />
+        </span>
+        <div className="min-w-0">
+          <p className="text-label-md text-on-surface">Rekomendasi</p>
+          <p className="mt-0.5 text-body-sm leading-snug text-on-surface-variant">
+            {buildInsight(report, breakdown)}
+          </p>
         </div>
       </section>
 
-      {report.tables.map((table) => (
-        <section key={table.title} className={`${cardClass} overflow-hidden`}>
-          <header className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-muted">{table.title}</h2>
-            <span className="text-[10px] text-muted">{table.rows.length} rows</span>
-          </header>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-[11px]">
-              <thead>
-                <tr className="bg-canvas text-[10px] uppercase tracking-wide text-muted">
-                  {table.columns.map((column) => (
-                    <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold">
-                      {column}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {table.rows.map((row, index) => (
-                  <tr key={index} className="align-top">
-                    {row.map((value, cellIndex) => (
-                      <td
-                        key={cellIndex}
-                        className={`whitespace-nowrap px-3 py-2 ${
-                          cellIndex === 0 ? "font-semibold text-ink" : "text-muted"
-                        }`}
-                      >
-                        {value}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-                {table.rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={table.columns.length} className="px-3 py-6 text-center text-muted">
-                      No data for this range.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
-
       {!canExport ? (
-        <p className="text-[11px] text-muted">Your role can view reports but not export CSV.</p>
+        <p className="px-space-xs text-label-sm text-outline">
+          Role Anda dapat melihat laporan tetapi tidak mengekspor CSV.
+        </p>
       ) : null}
     </div>
   );
+}
+
+function BreakdownCard({ table, label }: { table: ReportTable; label: string }) {
+  const items = table.rows.map((row) => ({
+    name: String(row[0]),
+    meta: row
+      .slice(1, Math.max(1, row.length - 1))
+      .map((cell) => String(cell))
+      .join(" • "),
+    value: String(row[row.length - 1]),
+    raw: Math.abs(toNumber(row[row.length - 1])),
+  }));
+  const total = items.reduce((acc, item) => acc + item.raw, 0);
+  const shares = items.map((item) => (total > 0 ? (item.raw / total) * 100 : 0));
+
+  return (
+    <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-headline-sm text-on-surface">{label}</h3>
+          <p className="text-body-sm text-on-surface-variant">{items.length} baris pada rentang ini</p>
+        </div>
+      </div>
+
+      <div className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-surface-container-high">
+        {shares.map((share, index) => (
+          <div
+            key={`${table.title}-${index}`}
+            className={`${BAR_COLORS[index % BAR_COLORS.length]} ${
+              index === 0 ? "rounded-l-full" : index === shares.length - 1 ? "rounded-r-full" : ""
+            }`}
+            style={{ width: `${Math.max(share, 3)}%` }}
+            title={`${items[index].name}: ${share.toFixed(1)}%`}
+          />
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {items.map((item, index) => (
+          <div
+            key={`${item.name}-${index}`}
+            className="flex items-center justify-between gap-2 rounded-lg bg-surface-container-low/60 p-2.5"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className={`h-3 w-3 flex-shrink-0 rounded-sm ${BAR_COLORS[index % BAR_COLORS.length]}`} />
+              <div className="min-w-0">
+                <p className="truncate text-label-md text-on-surface">{item.name}</p>
+                <p className="truncate text-body-sm text-on-surface-variant">
+                  {shares[index].toFixed(1)}%{item.meta ? ` • ${item.meta}` : ""}
+                </p>
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-col items-end pl-2">
+              <span className="truncate text-label-md text-on-surface">{item.value}</span>
+              <span className="text-label-sm text-outline">Kontribusi</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TableCard({ table }: { table: ReportTable }) {
+  return (
+    <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+      <header className="flex items-center justify-between border-b border-surface-container px-3.5 py-2.5">
+        <h3 className="text-label-md uppercase tracking-wide text-on-surface-variant">{table.title}</h3>
+        <span className="text-label-sm text-outline">{table.rows.length} baris</span>
+      </header>
+      <div className="no-scrollbar overflow-x-auto">
+        <table className="min-w-full text-left text-body-sm">
+          <thead>
+            <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+              {table.columns.map((column) => (
+                <th key={column} className="whitespace-nowrap px-3 py-2 font-bold">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-container">
+            {table.rows.map((row, index) => (
+              <tr key={index} className="align-top">
+                {row.map((value, cellIndex) => (
+                  <td
+                    key={cellIndex}
+                    className={`whitespace-nowrap px-3 py-2 ${
+                      cellIndex === 0 ? "font-semibold text-on-surface" : "text-on-surface-variant"
+                    }`}
+                  >
+                    {value}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {table.rows.length === 0 ? (
+              <tr>
+                <td colSpan={table.columns.length} className="px-3 py-6 text-center text-on-surface-variant">
+                  Tidak ada data untuk rentang ini.
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function buildInsight(report: ReportData, breakdown?: ReportTable): string {
+  const metrics = report.metrics;
+  if (report.module === "occupancy" && breakdown && breakdown.rows.length > 0) {
+    const ranked = [...breakdown.rows]
+      .map((row) => ({ name: String(row[0]), value: Math.abs(toNumber(row[row.length - 1])) }))
+      .sort((a, b) => b.value - a.value);
+    const total = ranked.reduce((acc, item) => acc + item.value, 0);
+    const top = ranked[0];
+    const share = total > 0 ? Math.round((top.value / total) * 100) : 0;
+    return `${top.name} menyumbang ${share}% pendapatan kamar pada rentang ini. Okupansi ${metrics[0]?.value ?? ""} — pertimbangkan penyesuaian tarif akhir pekan untuk memaksimalkan RevPAR.`;
+  }
+  if (report.module === "revenue") {
+    return `Total pendapatan ${metrics[2]?.value ?? "—"} dengan pajak & service ${metrics[3]?.value ?? "—"}. Pastikan setiap metode pembayaran direkonsiliasi saat serah terima shift.`;
+  }
+  if (report.module === "receivables") {
+    return `Piutang OTA belum cair ${metrics[0]?.value ?? "—"} dari ${metrics[2]?.value ?? "0"} invoice. Settle invoice sebelum periode tutup buku agar kas sesuai.`;
+  }
+  if (report.module === "tax") {
+    return `Total pajak ${metrics[2]?.value ?? "—"} dari basis ${metrics[3]?.value ?? "—"}. Setorkan PB1 sesuai jadwal daerah dan simpan bukti setor.`;
+  }
+  return `Rata-rata waktu bersih ${metrics[1]?.value ?? "—"} dengan ${metrics[2]?.value ?? "0"} tugas terbuka. Prioritaskan kamar dengan tamu tiba lebih awal.`;
 }

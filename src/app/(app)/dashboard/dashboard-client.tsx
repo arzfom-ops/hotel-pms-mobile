@@ -3,32 +3,59 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
-  CalendarDays,
+  BadgeCheck,
+  Bell,
+  CalendarRange,
+  CheckCircle2,
+  ChevronRight,
   ClipboardList,
   DoorOpen,
+  Hotel,
+  KeyRound,
+  LogOut,
+  Luggage,
+  MoreVertical,
+  Phone,
+  PlaneTakeoff,
   Plus,
+  QrCode,
+  ReceiptText,
+  Search,
   Sparkles,
   SprayCan,
+  Wallet,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { Badge, RoomStatusBadge, SourceBadge } from "@/components/ui/badge";
-import { EmptyState, Field } from "@/components/ui/primitives";
-import { cardClass, inputClass, labelClass, primaryButton, secondaryButton } from "@/components/styles";
+import { Badge, SourceBadge } from "@/components/ui/badge";
+import { Chip, EmptyState, Field, ProgressBar } from "@/components/ui/primitives";
+import {
+  iconButtonClass,
+  inputClass,
+  labelClass,
+  primaryButton,
+  secondaryButton,
+} from "@/components/styles";
 import { can } from "@/lib/permissions";
-import { addDays, formatDateShort, formatIDR, initials, longToday, nightsBetween, shiftLabel } from "@/lib/format";
+import {
+  addDays,
+  formatDateShort,
+  formatIDR,
+  longToday,
+  nightsBetween,
+  shiftLabel,
+} from "@/lib/format";
 import { computeCharges } from "@/lib/charges";
 import { checkIn, checkOut, createBooking } from "@/app/actions/bookings";
 import type { DashboardData, ReservationCard } from "@/lib/types";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
 
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: "arrivals", label: "Arrivals" },
-  { key: "inHouse", label: "In-House" },
-  { key: "departures", label: "Departures" },
-  { key: "dirty", label: "Dirty" },
+const FILTERS: { key: Filter; label: string; icon: typeof Luggage | null }[] = [
+  { key: "arrivals", label: "Arrivals", icon: Luggage },
+  { key: "inHouse", label: "In-House", icon: Hotel },
+  { key: "departures", label: "Departures", icon: PlaneTakeoff },
+  { key: "dirty", label: "Dirty", icon: null },
 ];
 
 export function DashboardClient({
@@ -42,140 +69,175 @@ export function DashboardClient({
 }) {
   const [filter, setFilter] = useState<Filter>("arrivals");
   const [bookingOpen, setBookingOpen] = useState(initialBookingOpen);
+  const [query, setQuery] = useState("");
   const canBook = can(permissions, "fo.actions");
 
-  const cards = data[filter === "dirty" ? "arrivals" : filter];
+  const needle = query.trim().toLowerCase();
+  const filterCards = (cards: ReservationCard[]) =>
+    needle
+      ? cards.filter((card) =>
+          [card.guestName, card.code, card.roomNumber, card.roomTypeName]
+            .join(" ")
+            .toLowerCase()
+            .includes(needle),
+        )
+      : cards;
+
+  const cards = filterCards(data[filter === "dirty" ? "arrivals" : filter]);
+  const dirtyRooms = needle
+    ? data.dirtyRooms.filter((room) =>
+        [room.roomNumber, room.roomTypeName, `lantai ${room.floor}`]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+    : data.dirtyRooms;
 
   return (
-    <div className="space-y-4">
-      <header>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {data.activeShift ? (
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                <span className="relative flex h-1.5 w-1.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                </span>
-                Shift {shiftLabel(data.activeShift.opened_at, data.property.timezone)} · Active
+    <div className="space-y-4 pb-space-md">
+      {/* Operational status & fast action bar */}
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex min-w-0 flex-col gap-1">
+          {data.activeShift ? (
+            <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm uppercase tracking-wide text-tertiary shadow-sm">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-tertiary opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-tertiary" />
               </span>
-            ) : (
-              <Badge tone="amber">No open shift</Badge>
-            )}
-            <span className="hidden sm:inline-flex">
-              <Badge tone="indigo">{data.roleName}</Badge>
+              Shift: {shiftLabel(data.activeShift.opened_at, data.property.timezone)} (Aktif)
             </span>
-          </div>
-
-          <div className="flex flex-shrink-0 items-center gap-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-              {initials(data.staffName)}
-            </div>
-            {canBook ? (
-              <button
-                type="button"
-                onClick={() => setBookingOpen(true)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-primary-dark"
-              >
-                <Plus className="h-4 w-4" /> Booking
-              </button>
+          ) : (
+            <Badge tone="amber">Belum ada shift</Badge>
+          )}
+          <p className="truncate text-body-sm text-on-surface-variant">
+            {longToday(data.property.timezone)} • {data.staffName}
+          </p>
+        </div>
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <button
+            type="button"
+            aria-label="Notifikasi front desk"
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-surface-container-lowest text-on-surface shadow-sm transition active:scale-95"
+          >
+            <Bell className="h-5 w-5" strokeWidth={1.8} />
+            {data.counts.departures > 0 ? (
+              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-error ring-2 ring-surface-container-lowest" />
             ) : null}
-          </div>
-        </div>
-
-        <div className="mt-2 flex items-center gap-2">
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-bold tracking-tight text-ink">{data.property.name}</h1>
-            <p className="truncate text-xs text-muted">
-              {longToday(data.property.timezone)} · {data.staffName}
-            </p>
-          </div>
-        </div>
-      </header>
-
-      <section className={`${cardClass} p-3`}>
-        <div className="flex items-center justify-between">
-          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
-            <Sparkles className="h-3.5 w-3.5 text-primary" /> Occupancy today
-          </p>
-          <p className="tnum text-xs font-bold text-primary">
-            {data.occupancy.rate}%{" "}
-            <span className="font-medium text-muted">
-              ({data.occupancy.occupied}/{data.occupancy.total})
-            </span>
-          </p>
-        </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${data.occupancy.rate}%` }} />
-        </div>
-        <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
-          {FILTERS.map((item) => (
-            <div key={item.key} className="rounded-lg bg-canvas px-1 py-1.5">
-              <p className="tnum text-sm font-bold text-ink">{data.counts[item.key]}</p>
-              <p className="text-[10px] font-medium text-muted">{item.label}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-        {FILTERS.map((item) => {
-          const active = filter === item.key;
-          return (
+          </button>
+          {canBook ? (
             <button
-              key={item.key}
               type="button"
-              onClick={() => setFilter(item.key)}
-              aria-pressed={active}
-              className={`inline-flex h-9 flex-shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
-                active
-                  ? "bg-primary text-white shadow-sm"
-                  : "bg-surface text-slate-500 ring-1 ring-inset ring-line hover:text-ink"
-              }`}
+              onClick={() => setBookingOpen(true)}
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary active:scale-[0.98]"
             >
-              {item.label}
-              <span
-                className={`tnum rounded-full px-1.5 text-[10px] ${
-                  active ? "bg-white/20" : "bg-slate-100 text-slate-500"
-                }`}
-              >
-                {data.counts[item.key]}
-              </span>
+              <Plus className="h-[18px] w-[18px]" /> Booking
             </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Search & physical key scanner */}
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-on-surface-variant" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Cari tamu, no. kamar, atau ID..."
+            className="h-11 w-full rounded-xl bg-surface-container-lowest pl-10 pr-4 text-body-md text-on-surface shadow-sm outline-none transition placeholder:text-outline focus:ring-2 focus:ring-primary"
+          />
+        </div>
+        <button
+          type="button"
+          aria-label="Scan KTP atau kunci kamar"
+          onClick={() => setQuery("")}
+          className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-surface-container-lowest text-primary shadow-sm transition active:scale-95"
+        >
+          <QrCode className="h-[22px] w-[22px]" strokeWidth={1.8} />
+        </button>
+      </div>
+
+      {/* Filter chips */}
+      <div className="no-scrollbar -mx-margin-mobile flex items-center gap-2 overflow-x-auto px-margin-mobile py-0.5">
+        {FILTERS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Chip key={item.key} active={filter === item.key} onClick={() => setFilter(item.key)}>
+              {Icon ? (
+                <Icon
+                  className={`h-4 w-4 ${filter === item.key ? "text-on-primary" : "text-outline"}`}
+                  strokeWidth={1.9}
+                />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    filter === item.key ? "bg-on-primary" : "bg-secondary-container"
+                  }`}
+                />
+              )}
+              {item.label} ({data.counts[item.key]})
+            </Chip>
           );
         })}
       </div>
 
+      {/* Occupancy glance */}
+      <div className="flex w-full flex-col gap-2 rounded-xl bg-surface-container-lowest p-3 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Sparkles className="h-[18px] w-[18px] flex-shrink-0 text-primary-container" />
+            <span className="truncate text-label-sm uppercase tracking-wide text-on-surface">
+              Occupancy Hari Ini
+            </span>
+          </div>
+          <span className="tnum flex-shrink-0 text-label-md text-primary-container">
+            {data.occupancy.rate}%{" "}
+            <span className="text-body-sm font-normal text-on-surface-variant">
+              ({data.occupancy.occupied}/{data.occupancy.total} Kamar)
+            </span>
+          </span>
+        </div>
+        <ProgressBar value={data.occupancy.rate} />
+      </div>
+
+      {/* Stream */}
       {filter === "dirty" ? (
-        data.dirtyRooms.length === 0 ? (
-          <EmptyState title="No dirty rooms" hint="Housekeeping is on top of the board." icon={<SprayCan className="h-5 w-5" />} />
+        dirtyRooms.length === 0 ? (
+          <EmptyState
+            title="Tidak ada kamar kotor"
+            hint="Housekeeping sudah menyelesaikan semua kamar."
+            icon={<SprayCan className="h-5 w-5" />}
+          />
         ) : (
           <div className="grid grid-cols-2 gap-2">
-            {data.dirtyRooms.map((room) => (
+            {dirtyRooms.map((room) => (
               <Link
                 key={room.id}
                 href="/rooms"
-                className={`${cardClass} flex items-center justify-between p-3 transition hover:border-primary/40`}
+                className="flex items-center justify-between rounded-xl bg-surface-container-lowest p-3 shadow-sm active:scale-[0.98]"
               >
-                <div>
-                  <p className="text-sm font-bold text-ink">Room {room.roomNumber}</p>
-                  <p className="text-[11px] text-muted">
-                    Floor {room.floor} · {room.roomTypeName}
+                <div className="min-w-0">
+                  <p className="text-headline-sm leading-none text-on-surface">{room.roomNumber}</p>
+                  <p className="mt-1 truncate text-label-sm text-on-surface-variant">
+                    Lt {room.floor} • {room.roomTypeName}
                   </p>
                 </div>
-                <RoomStatusBadge status="DIRTY" />
+                <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-error-container text-error">
+                  <SprayCan className="h-4 w-4" />
+                </span>
               </Link>
             ))}
           </div>
         )
       ) : cards.length === 0 ? (
         <EmptyState
-          title={`Nothing in ${FILTERS.find((item) => item.key === filter)?.label}`}
-          hint="New bookings will appear here automatically."
+          title={query ? "Tidak ada hasil" : `Belum ada ${FILTERS.find((item) => item.key === filter)?.label}`}
+          hint="Booking baru akan muncul di sini secara otomatis."
           icon={<ClipboardList className="h-5 w-5" />}
         />
       ) : (
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           {cards.map((card) => (
             <StayCard key={card.id} card={card} tab={filter} permissions={permissions} />
           ))}
@@ -198,55 +260,99 @@ function StayCard({
 }) {
   const canOperate = can(permissions, "fo.actions");
   const settled = card.balanceDue <= 0 || card.hasOtaCollect;
+  const deposit = Math.max(0, Math.round(card.totalCredits - card.paidAmount));
+  const showDeposit = deposit > 0 && !settled && !card.hasOtaCollect;
 
   return (
-    <article className={`${cardClass} p-3.5`}>
+    <article className="flex flex-col gap-3 rounded-xl bg-surface-container-lowest p-4 shadow-sm transition-transform active:scale-[0.995]">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-bold text-ink">{card.guestName}</h2>
-          <p className="mt-0.5 text-[11px] text-muted">
-            {card.code} · {card.guests} guest{card.guests > 1 ? "s" : ""}
-          </p>
+        <div className="flex min-w-0 flex-col">
+          <div className="flex items-center gap-1.5">
+            <h2 className="truncate text-headline-sm text-on-surface">{card.guestName}</h2>
+            {card.source === "OTA" ? (
+              <BadgeCheck
+                className="h-4 w-4 flex-shrink-0 text-secondary"
+                aria-label="Data tamu terverifikasi OTA"
+              />
+            ) : null}
+            {card.source === "WALK_IN" ? (
+              <span className="rounded bg-surface-container px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-on-secondary-fixed-variant">
+                Walk-in
+              </span>
+            ) : null}
+          </div>
+          <span className="truncate text-body-sm text-on-surface-variant">ID: {card.code}</span>
         </div>
         <SourceBadge source={card.source} otaName={card.otaName} />
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1 text-[11px] font-semibold text-ink">
-          <DoorOpen className="h-3.5 w-3.5 text-primary" />
-          {card.roomNumber} · {card.roomTypeName}
-        </span>
-        <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1 text-[11px] text-muted">
-          <CalendarDays className="h-3.5 w-3.5" />
-          {card.nights} night{card.nights > 1 ? "s" : ""} ({formatDateShort(card.checkIn)}–{formatDateShort(card.checkOut)})
-        </span>
-      </div>
-
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Total tagihan</p>
-          <p className="tnum text-sm font-bold text-ink">{formatIDR(card.totalAmount)}</p>
+      <div className="flex flex-wrap items-center gap-2 text-on-surface">
+        <div className="inline-flex items-center gap-1.5 rounded-lg bg-surface-container-low px-2.5 py-1">
+          <DoorOpen className="h-4 w-4 text-primary" strokeWidth={1.9} />
+          <span className="text-label-md">
+            {card.roomNumber} • {card.roomTypeName}
+          </span>
         </div>
-        {settled ? (
-          <Badge tone="emerald">{card.hasOtaCollect ? "OTA collect" : "Settled"}</Badge>
-        ) : (
-          <div className="text-right">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Balance due</p>
-            <p className="tnum text-sm font-bold text-rose-600">{formatIDR(card.balanceDue)}</p>
-          </div>
-        )}
+        <div className="inline-flex items-center gap-1 rounded-lg bg-surface-container-low px-2 py-1 text-on-surface-variant">
+          <CalendarRange className="h-4 w-4" strokeWidth={1.9} />
+          <span className="text-body-sm">
+            {card.nights} Malam ({formatDateShort(card.checkIn)}–{formatDateShort(card.checkOut)})
+          </span>
+        </div>
       </div>
 
-      {card.notes ? <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">{card.notes}</p> : null}
+      {settled ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-tertiary-fixed px-2.5 py-1 text-tertiary">
+            <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+            <span className="text-label-sm">{card.hasOtaCollect ? "Lunas via OTA" : "Lunas"}</span>
+          </div>
+          <span className="truncate text-label-sm text-outline">
+            {card.hasOtaCollect ? "Settlement ke OTA" : "Terverifikasi"}
+          </span>
+        </div>
+      ) : showDeposit ? (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-container-high p-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-on-surface">
+            <Wallet className="h-4 w-4 flex-shrink-0 text-secondary" strokeWidth={1.9} />
+            <span className="truncate text-label-sm">
+              Dep: {formatIDR(deposit)}{" "}
+              <span className="text-on-surface-variant">(Sisa {formatIDR(card.balanceDue)})</span>
+            </span>
+          </div>
+          <span className="flex-shrink-0 pl-2 text-label-sm text-secondary">Pelunasan</span>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-error-container p-2 text-on-error-container">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ReceiptText className="h-4 w-4 flex-shrink-0" strokeWidth={1.9} />
+            <span className="truncate text-label-sm">
+              Tagihan: {formatIDR(card.totalAmount)} <span className="opacity-80">(incl. PB1)</span>
+            </span>
+          </div>
+          <span className="flex-shrink-0 rounded bg-surface-container-lowest px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-error">
+            Belum Bayar
+          </span>
+        </div>
+      )}
 
-      <div className="mt-3 flex items-center gap-2">
+      {card.notes ? (
+        <p className="rounded-lg bg-surface-container-low px-2.5 py-1.5 text-body-sm text-on-surface-variant">
+          {card.notes}
+        </p>
+      ) : null}
+
+      <div className="flex items-center gap-2 pt-1">
         {tab === "arrivals" && canOperate ? (
           <ActionForm
             action={checkIn}
             className="flex-1"
-            submitLabel="Check-in"
-            pendingLabel="Checking in…"
-            submitClassName={`${primaryButton} h-10 flex-1 text-xs`}
+            submitLabel={settled ? "Check-in & Beri Kunci" : "Check-in & Bayar"}
+            submitIcon={
+              settled ? <KeyRound className="h-[18px] w-[18px]" /> : <Wallet className="h-[18px] w-[18px]" />
+            }
+            pendingLabel="Check-in…"
+            submitClassName={`${primaryButton} flex-1`}
           >
             <input type="hidden" name="reservationId" value={card.id} />
           </ActionForm>
@@ -256,23 +362,36 @@ function StayCard({
           <ActionForm
             action={checkOut}
             className="flex-1"
-            submitLabel={settled ? "Check-out" : "Settle & check-out"}
-            pendingLabel="Checking out…"
-            submitClassName={`${settled ? primaryButton : secondaryButton} h-10 flex-1 text-xs`}
+            submitLabel={settled ? "Check-out" : "Settle & Check-out"}
+            submitIcon={<LogOut className="h-[18px] w-[18px]" />}
+            pendingLabel="Check-out…"
+            submitClassName={`${settled ? primaryButton : secondaryButton} flex-1`}
           >
             <input type="hidden" name="reservationId" value={card.id} />
           </ActionForm>
         ) : null}
 
-        <Link
-          href={`/reservations/${card.id}`}
-          className={`inline-flex h-10 items-center justify-center gap-1 rounded-xl px-3 text-xs font-semibold transition ${
-            tab === "inHouse" || !canOperate
-              ? "bg-primary text-white hover:bg-primary-dark"
-              : "border border-line bg-surface text-ink hover:bg-slate-50"
-          } ${tab === "inHouse" ? "flex-1" : ""}`}
-        >
-          Open folio <ArrowRight className="h-3.5 w-3.5" />
+        {tab === "inHouse" || !canOperate ? (
+          <Link href={`/reservations/${card.id}`} className={`${primaryButton} flex-1`}>
+            Buka Folio <ChevronRight className="h-4 w-4" />
+          </Link>
+        ) : null}
+
+        {card.guestPhone ? (
+          <a
+            href={`tel:${card.guestPhone.replace(/[^\d+]/g, "")}`}
+            aria-label={`Hubungi ${card.guestName}`}
+            className={iconButtonClass}
+          >
+            <Phone className="h-5 w-5 text-secondary" strokeWidth={1.9} />
+          </a>
+        ) : (
+          <span className={`${iconButtonClass} opacity-40`} aria-hidden="true">
+            <Phone className="h-5 w-5" />
+          </span>
+        )}
+        <Link href={`/reservations/${card.id}`} aria-label="Opsi lain" className={iconButtonClass}>
+          <MoreVertical className="h-5 w-5" strokeWidth={1.9} />
         </Link>
       </div>
     </article>
@@ -286,12 +405,12 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
   );
   const [source, setSource] = useState<"WALK_IN" | "DIRECT_WA" | "OTA">("WALK_IN");
   const [roomId, setRoomId] = useState(cleanRooms[0]?.id ?? "");
-  const [checkIn, setCheckIn] = useState(data.today);
-  const [checkOut, setCheckOut] = useState(addDays(data.today, 1));
+  const [checkInDate, setCheckInDate] = useState(data.today);
+  const [checkOutDate, setCheckOutDate] = useState(addDays(data.today, 1));
   const selectedRoom = cleanRooms.find((room) => room.id === roomId) ?? cleanRooms[0];
   const [rate, setRate] = useState(String(selectedRoom?.roomType.base_rate ?? 0));
 
-  const nights = nightsBetween(checkIn || data.today, checkOut || addDays(data.today, 1));
+  const nights = nightsBetween(checkInDate || data.today, checkOutDate || addDays(data.today, 1));
   const preview = computeCharges(Number(rate) || 0, nights, {
     pb1Rate: data.property.pb1_rate,
     serviceChargeEnabled: data.property.service_charge_enabled,
@@ -303,18 +422,18 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="Quick booking"
-      subtitle={`${data.property.name} · ${data.today}`}
+      title="Booking Baru"
+      subtitle={`${data.property.name} • ${data.today}`}
     >
       <ActionForm
         action={createBooking}
-        submitLabel="Create reservation"
-        pendingLabel="Creating…"
+        submitLabel="Simpan Reservasi"
+        pendingLabel="Menyimpan…"
         className="space-y-3.5"
       >
         <div>
-          <span className={labelClass}>Source</span>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-canvas p-1">
+          <span className={labelClass}>Sumber</span>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface-container-low p-1">
             {[
               { key: "WALK_IN", label: "Walk-in" },
               { key: "DIRECT_WA", label: "Direct WA" },
@@ -324,8 +443,10 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
                 key={option.key}
                 type="button"
                 onClick={() => setSource(option.key as typeof source)}
-                className={`h-8 rounded-lg text-xs font-semibold transition ${
-                  source === option.key ? "bg-surface text-primary shadow-sm" : "text-muted"
+                className={`h-9 rounded-lg text-label-md transition ${
+                  source === option.key
+                    ? "bg-surface-container-lowest text-primary shadow-sm"
+                    : "text-on-surface-variant"
                 }`}
               >
                 {option.label}
@@ -336,21 +457,21 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Guest name">
+          <Field label="Nama tamu">
             <input className={inputClass} name="guestName" placeholder="Budi Santoso" required />
           </Field>
-          <Field label="Phone / WA">
+          <Field label="Telepon / WA">
             <input className={inputClass} name="phone" inputMode="tel" placeholder="0812…" />
           </Field>
         </div>
 
         {source === "OTA" ? (
-          <Field label="OTA name">
+          <Field label="Nama OTA">
             <input className={inputClass} name="otaName" placeholder="Traveloka / Booking.com" required />
           </Field>
         ) : null}
 
-        <Field label="Room">
+        <Field label="Kamar">
           <select
             className={inputClass}
             name="roomId"
@@ -376,8 +497,8 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
               className={inputClass}
               type="date"
               name="checkIn"
-              value={checkIn}
-              onChange={(event) => setCheckIn(event.target.value)}
+              value={checkInDate}
+              onChange={(event) => setCheckInDate(event.target.value)}
               required
             />
           </Field>
@@ -386,15 +507,15 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
               className={inputClass}
               type="date"
               name="checkOut"
-              value={checkOut}
-              onChange={(event) => setCheckOut(event.target.value)}
+              value={checkOutDate}
+              onChange={(event) => setCheckOutDate(event.target.value)}
               required
             />
           </Field>
         </div>
 
         <div className="grid grid-cols-3 gap-3">
-          <Field label="Rate / night">
+          <Field label="Tarif / malam">
             <input
               className={inputClass}
               name="roomRate"
@@ -404,7 +525,7 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
               required
             />
           </Field>
-          <Field label="Adults">
+          <Field label="Dewasa">
             <input className={inputClass} type="number" name="adults" min={1} defaultValue={2} />
           </Field>
           <Field label="Deposit">
@@ -412,36 +533,37 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
           </Field>
         </div>
 
-        <div className="rounded-xl bg-canvas p-3">
-          <div className="flex items-center justify-between text-[11px] text-muted">
+        <div className="rounded-xl bg-surface-container-low p-3">
+          <div className="flex items-center justify-between gap-2 text-label-sm text-on-surface-variant">
             <span>
-              {nights} night{nights > 1 ? "s" : ""} · {data.property.tax_mode.toLowerCase()} tax
+              {nights} malam • {data.property.tax_mode.toLowerCase()}
             </span>
             <span>
-              PB1 {data.property.pb1_rate}% · SC {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"}
+              PB1 {data.property.pb1_rate}% • SC{" "}
+              {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"}
             </span>
           </div>
-          <dl className="mt-2 space-y-1 text-xs">
-            <div className="flex justify-between text-muted">
-              <dt>Room total</dt>
+          <dl className="mt-2 space-y-1 text-body-sm">
+            <div className="flex justify-between text-on-surface-variant">
+              <dt>Total kamar</dt>
               <dd className="tnum">{formatIDR(preview.roomTotal)}</dd>
             </div>
-            <div className="flex justify-between text-muted">
+            <div className="flex justify-between text-on-surface-variant">
               <dt>Service charge</dt>
               <dd className="tnum">{formatIDR(preview.serviceCharge)}</dd>
             </div>
-            <div className="flex justify-between text-muted">
+            <div className="flex justify-between text-on-surface-variant">
               <dt>PB1</dt>
               <dd className="tnum">{formatIDR(preview.pb1)}</dd>
             </div>
-            <div className="flex justify-between border-t border-line pt-1 text-sm font-bold text-ink">
-              <dt>Total</dt>
+            <div className="flex justify-between border-t border-surface-container pt-1 text-label-lg text-on-surface">
+              <dt>Total tagihan</dt>
               <dd className="tnum">{formatIDR(preview.total)}</dd>
             </div>
           </dl>
         </div>
 
-        <Field label="Notes">
+        <Field label="Catatan">
           <textarea className={inputClass} name="notes" rows={2} placeholder="Late check-out, extra bed…" />
         </Field>
       </ActionForm>

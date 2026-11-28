@@ -1,306 +1,389 @@
 "use client";
 
 import { useState } from "react";
-import { Banknote, Clock3, EyeOff, Landmark, Lock, ShieldCheck, Wallet } from "lucide-react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Banknote,
+  CalendarDays,
+  Calculator,
+  CheckCircle2,
+  Clock3,
+  Landmark,
+  Lock,
+  LockKeyhole,
+  ReceiptText,
+  ShieldCheck,
+  Wallet,
+  X,
+} from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { Badge, ShiftStatusBadge } from "@/components/ui/badge";
-import { EmptyState, PageHeader } from "@/components/ui/primitives";
-import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState, Field, SectionTitle } from "@/components/ui/primitives";
+import { inputClass } from "@/components/styles";
 import { can } from "@/lib/permissions";
-import { formatDateTime, formatIDR, shiftLabel } from "@/lib/format";
-import type { FinanceData } from "@/lib/types";
+import { formatDate, formatDateTime, formatIDR, formatTime, shiftLabel } from "@/lib/format";
+import type { FinanceData, Shift } from "@/lib/types";
 import { closeShift, openShift, settleReceivable, verifyShift } from "@/app/actions/finance";
 
 type Tab = "shift" | "ota";
+
+const DENOMINATIONS = [100000, 50000, 20000, 10000];
+
+function formatThousands(raw: string) {
+  const digits = raw.replace(/\D/g, "");
+  return digits ? Number(digits).toLocaleString("id-ID") : "";
+}
+
+function denominationBreakdown(amount: number) {
+  let rest = amount;
+  const notes = DENOMINATIONS.map((value) => {
+    const count = Math.floor(rest / value);
+    rest -= count * value;
+    return { value, count };
+  });
+  return { notes, coins: rest };
+}
 
 export function FinanceClient({ data }: { data: FinanceData }) {
   const [tab, setTab] = useState<Tab>("shift");
   const [otaFilter, setOtaFilter] = useState<string>("all");
   const [settleTarget, setSettleTarget] = useState<FinanceData["receivables"][number] | null>(null);
+  const [verifyTarget, setVerifyTarget] = useState<Shift | null>(null);
+  const [actualCash, setActualCash] = useState("");
+  const [showDenoms, setShowDenoms] = useState(true);
 
   const canVerify = can(data.permissions, "finance.verify");
   const closedShifts = data.shifts.filter((shift) => shift.id !== data.activeShift?.id);
+  const pendingShifts = closedShifts.filter((shift) => shift.status === "PENDING_VERIFICATION");
+  const verifiedShifts = closedShifts.filter((shift) => shift.status === "VERIFIED");
   const receivables =
     otaFilter === "all" ? data.receivables : data.receivables.filter((item) => item.otaName === otaFilter);
   const unsettled = data.receivables.filter((item) => item.status === "UNSETTLED");
   const unsettledTotal = unsettled.reduce((total, item) => total + item.amount, 0);
+  const verifiedTotal = verifiedShifts.reduce((total, shift) => total + (shift.actual_cash ?? 0), 0);
+  const denomination = denominationBreakdown(Number(actualCash.replace(/\D/g, "")) || 0);
+  const activeStaffName = data.activeShift?.opened_by
+    ? data.staffNames[data.activeShift.opened_by] ?? "Kasir"
+    : "Kasir";
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        eyebrow="Cashier & receivables"
-        title="Finance"
-        subtitle={`${unsettled.length} open OTA item${unsettled.length === 1 ? "" : "s"} · ${formatIDR(unsettledTotal)}`}
-        action={
-          data.activeShift ? (
-            <Badge tone="emerald">Shift open</Badge>
-          ) : (
-            <Badge tone="amber">No shift</Badge>
-          )
-        }
-      />
+    <div className="space-y-4 pb-space-md">
+      {/* Realtime context bar */}
+      <div className="flex items-center justify-between gap-2 px-space-xs pt-1">
+        <div className="flex min-w-0 items-center gap-space-xs">
+          <span className="h-2 w-2 flex-shrink-0 animate-pulse rounded-full bg-tertiary-container" />
+          <span className="truncate text-label-md text-on-surface-variant">
+            Pembukuan realtime • Buku Kas Front Office
+          </span>
+        </div>
+        <span className="flex flex-shrink-0 items-center gap-1 rounded-full bg-surface-container px-2.5 py-1 text-label-sm text-on-surface">
+          <CalendarDays className="h-4 w-4 text-primary" strokeWidth={1.9} /> Hari Ini
+        </span>
+      </div>
 
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1 ring-1 ring-inset ring-line">
-        {[
-          { key: "shift" as Tab, label: "Shift Handover", icon: Clock3 },
-          { key: "ota" as Tab, label: "Piutang OTA", icon: Landmark },
-        ].map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            onClick={() => setTab(item.key)}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-[11px] font-semibold transition ${
-              tab === item.key ? "bg-primary text-white shadow-sm" : "text-muted"
-            }`}
-          >
-            <item.icon className="h-3.5 w-3.5" />
-            {item.label}
-          </button>
-        ))}
+      {/* Segmented control */}
+      <div className="flex w-full items-center gap-1 rounded-xl bg-surface-container-high p-1 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setTab("shift")}
+          aria-pressed={tab === "shift"}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-all ${
+            tab === "shift"
+              ? "bg-surface-container-lowest text-primary shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Shift Handover
+          <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-primary-fixed px-1.5 py-0.5 text-[10px] font-bold text-on-primary-fixed">
+            {pendingShifts.length} Pending
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("ota")}
+          aria-pressed={tab === "ota"}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-all ${
+            tab === "ota"
+              ? "bg-surface-container-lowest text-primary shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Piutang OTA
+          <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-surface-variant px-1.5 py-0.5 text-[10px] font-bold text-on-surface-variant">
+            {unsettled.length} Invoice
+          </span>
+        </button>
       </div>
 
       {tab === "shift" ? (
         <div className="space-y-4">
           {data.activeShift ? (
-            <section className={`${cardClass} p-3.5`}>
-              <div className="flex items-start justify-between">
-                <div>
-                  <h2 className="text-sm font-bold text-ink">
-                    Shift {shiftLabel(data.activeShift.opened_at)} · open
-                  </h2>
-                  <p className="text-[11px] text-muted">Opened {formatDateTime(data.activeShift.opened_at)}</p>
+            <section className="space-y-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="flex items-start justify-between gap-space-sm">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm uppercase tracking-wider text-on-tertiary-fixed">
+                      <span className="h-1.5 w-1.5 animate-ping rounded-full bg-tertiary" />
+                      Shift Aktif
+                    </span>
+                    <span className="text-label-md text-on-surface">Shift {shiftLabel(data.activeShift.opened_at)}</span>
+                  </div>
+                  <p className="text-body-md text-on-surface-variant">
+                    Kasir: <span className="font-medium text-on-surface">{activeStaffName}</span>
+                  </p>
                 </div>
-                <ShiftStatusBadge status={data.activeShift.status} />
+                <span className="flex flex-shrink-0 items-center gap-1 rounded-md bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant">
+                  <Wallet className="h-3.5 w-3.5" strokeWidth={1.9} /> Laci #1
+                </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-1.5">
-                <div className="rounded-lg bg-canvas px-2.5 py-2">
-                  <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Opening cash</p>
-                  <p className="tnum text-xs font-bold text-ink">{formatIDR(data.activeShift.opening_cash)}</p>
+              <div className="flex items-center gap-1 text-body-sm text-on-surface-variant">
+                <Clock3 className="h-4 w-4 text-outline" strokeWidth={1.9} />
+                <span>
+                  Buka {formatTime(data.activeShift.opened_at)} WIB • Float{" "}
+                  {formatIDR(data.activeShift.opening_cash)} • {data.activeShiftPaymentCount} transaksi
+                </span>
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-xl bg-surface-container p-3">
+                <div className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-primary-fixed">
+                  <ShieldCheck className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
                 </div>
-                <div className="rounded-lg bg-canvas px-2.5 py-2">
-                  <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Cash payments</p>
-                  <p className="tnum text-xs font-bold text-ink">{data.activeShiftPaymentCount} txn</p>
+                <div className="space-y-0.5">
+                  <p className="text-label-md text-on-surface">Mode Blind Count Aktif</p>
+                  <p className="text-body-sm leading-relaxed text-on-surface-variant">
+                    Hitung uang tunai fisik di laci secara independen sebelum sistem menampilkan rekonsiliasi
+                    transaksi folio.
+                  </p>
                 </div>
               </div>
 
-              <div className="mt-3 rounded-xl border border-dashed border-line p-3">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
-                  <EyeOff className="h-3.5 w-3.5 text-primary" /> Blind cash count
-                </p>
-                <p className="mt-1 text-[11px] text-muted">
-                  Enter the physical cash in the drawer. Expected cash stays hidden until Finance opens the
-                  handover — variance is calculated on submit.
-                </p>
-                <ActionForm
-                  action={closeShift}
-                  submitLabel="Close shift & submit count"
-                  pendingLabel="Submitting…"
-                  className="mt-3 space-y-2.5"
-                >
-                  <input type="hidden" name="shiftId" value={data.activeShift.id} />
-                  <label className="block">
-                    <span className={labelClass}>Actual cash counted</span>
+              <ActionForm
+                action={closeShift}
+                submitLabel="Tutup Shift & Serahkan Kas"
+                submitIcon={<LockKeyhole className="h-5 w-5" />}
+                pendingLabel="Mengirim…"
+                className="space-y-3"
+              >
+                <input type="hidden" name="shiftId" value={data.activeShift.id} />
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-label-md text-on-surface">Uang Tunai Fisik di Laci</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDenoms((value) => !value)}
+                      className="flex items-center gap-1 text-label-sm text-primary"
+                    >
+                      <Calculator className="h-4 w-4" strokeWidth={1.9} /> Rincian Denominasi
+                    </button>
+                  </div>
+                  <div className="flex items-center rounded-xl bg-surface-container-low px-3 py-2.5 shadow-inner transition focus-within:bg-surface-container-lowest focus-within:ring-2 focus-within:ring-primary">
+                    <span className="select-none pr-2 text-headline-sm text-on-surface-variant">Rp</span>
                     <input
-                      className={`${inputClass} tnum`}
                       name="actualCash"
                       inputMode="numeric"
                       placeholder="0"
+                      value={actualCash}
+                      onChange={(event) => setActualCash(formatThousands(event.target.value))}
+                      className="tnum w-full bg-transparent text-headline-sm font-bold text-on-surface outline-none placeholder:text-outline-variant"
                       required
                     />
-                  </label>
-                  <label className="block">
-                    <span className={labelClass}>Closing notes</span>
-                    <input className={inputClass} name="closingNotes" placeholder="Optional handover note" />
-                  </label>
-                </ActionForm>
-              </div>
+                    {actualCash ? (
+                      <button
+                        type="button"
+                        aria-label="Bersihkan input"
+                        onClick={() => setActualCash("")}
+                        className="p-1 text-on-surface-variant"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="text-body-sm text-outline">
+                    Hitung seluruh lembaran uang tunai serta koin fisik sebelum tutup buku.
+                  </p>
+                </div>
+
+                <div className={`flex flex-wrap gap-1.5 transition-opacity ${showDenoms ? "opacity-100" : "opacity-40"}`}>
+                  {denomination.notes.map((note) => (
+                    <span
+                      key={note.value}
+                      className="rounded-lg bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant"
+                    >
+                      {note.value / 1000}k <span className="font-bold text-on-surface">×{note.count}</span>
+                    </span>
+                  ))}
+                  <span className="rounded-lg bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant">
+                    Logam <span className="font-bold text-on-surface">{formatIDR(denomination.coins)}</span>
+                  </span>
+                </div>
+
+                <Field label="Catatan serah terima kasir (opsional)">
+                  <textarea
+                    className={inputClass}
+                    name="closingNotes"
+                    rows={2}
+                    placeholder="Titipan uang jaminan, nota manual, pesan untuk kasir berikutnya…"
+                  />
+                </Field>
+              </ActionForm>
             </section>
           ) : (
-            <section className={`${cardClass} p-3.5`}>
-              <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
-                <Wallet className="h-4 w-4 text-primary" /> No shift is open
+            <section className="space-y-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <h2 className="flex items-center gap-1.5 text-headline-sm text-on-surface">
+                <Wallet className="h-4 w-4 text-primary" strokeWidth={1.9} /> Belum ada shift aktif
               </h2>
-              <p className="mt-1 text-[11px] text-muted">
-                Open a shift to start capturing cash payments. Cash recorded outside a shift stays in the folio
-                but is not counted at handover.
+              <p className="text-body-sm text-on-surface-variant">
+                Buka shift untuk mulai mencatat pembayaran tunai. Uang tunai di luar shift tetap masuk ke folio
+                tetapi tidak dihitung saat serah terima.
               </p>
               <ActionForm
                 action={openShift}
-                submitLabel="Open shift"
-                pendingLabel="Opening…"
-                className="mt-3 space-y-2.5"
+                submitLabel="Buka Shift"
+                submitIcon={<LockKeyhole className="h-5 w-5" />}
+                pendingLabel="Membuka…"
+                className="space-y-2.5"
               >
-                <label className="block">
-                  <span className={labelClass}>Opening cash (float)</span>
+                <Field label="Modal awal (float)">
                   <input className={inputClass} name="openingCash" inputMode="numeric" placeholder="0" />
-                </label>
+                </Field>
               </ActionForm>
             </section>
           )}
 
-          <section className="space-y-2">
-            <h2 className="px-1 text-[11px] font-bold uppercase tracking-wide text-muted">Handover history</h2>
+          {/* Verification queue */}
+          <div className="space-y-2">
+            <SectionTitle
+              title="Perlu Verifikasi Finance"
+              badge={
+                <span className="rounded-full bg-secondary-fixed px-2 py-0.5 text-label-sm text-on-secondary-fixed">
+                  {pendingShifts.length} Riwayat
+                </span>
+              }
+              subtitle="Audit kas fisik laci vs transaksi pembayaran masuk pada folio kamar."
+            />
             {closedShifts.length === 0 ? (
-              <EmptyState title="No handovers yet" hint="Closed shifts will appear here for verification." />
+              <EmptyState
+                title="Belum ada serah terima"
+                hint="Shift yang ditutup akan muncul di sini untuk diverifikasi."
+                icon={<Clock3 className="h-5 w-5" />}
+              />
             ) : (
-              closedShifts.map((shift) => (
-                <article key={shift.id} className={`${cardClass} p-3`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-bold text-ink">
-                        Shift {shiftLabel(shift.opened_at)}
-                        {shift.closed_at ? ` · closed ${formatDateTime(shift.closed_at)}` : ""}
-                      </p>
-                      <p className="text-[10px] text-muted">Opened {formatDateTime(shift.opened_at)}</p>
-                    </div>
-                    <ShiftStatusBadge status={shift.status} />
-                  </div>
-
-                  <div className="mt-2 grid grid-cols-3 gap-1.5 text-[10px]">
-                    <div className="rounded-lg bg-canvas px-2 py-1.5">
-                      <p className="font-semibold uppercase tracking-wide text-muted">Expected</p>
-                      <p className="tnum text-[11px] font-bold text-ink">
-                        {shift.expected_cash === null ? "—" : formatIDR(shift.expected_cash)}
-                      </p>
-                    </div>
-                    <div className="rounded-lg bg-canvas px-2 py-1.5">
-                      <p className="font-semibold uppercase tracking-wide text-muted">Actual</p>
-                      <p className="tnum text-[11px] font-bold text-ink">
-                        {shift.actual_cash === null ? "—" : formatIDR(shift.actual_cash)}
-                      </p>
-                    </div>
-                    <div
-                      className={`rounded-lg px-2 py-1.5 ${
-                        (shift.variance ?? 0) === 0
-                          ? "bg-emerald-50"
-                          : (shift.variance ?? 0) > 0
-                            ? "bg-amber-50"
-                            : "bg-rose-50"
-                      }`}
-                    >
-                      <p className="font-semibold uppercase tracking-wide text-muted">Variance</p>
-                      <p className="tnum text-[11px] font-bold text-ink">
-                        {shift.variance === null ? "—" : formatIDR(shift.variance)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {shift.closing_notes ? (
-                    <p className="mt-2 text-[10px] text-muted">Note: {shift.closing_notes}</p>
-                  ) : null}
-                  {shift.audit_notes ? (
-                    <p className="mt-1 rounded bg-blue-50 px-2 py-1 text-[10px] text-blue-700">
-                      Audit: {shift.audit_notes}
-                    </p>
-                  ) : null}
-
-                  {shift.status === "PENDING_VERIFICATION" ? (
-                    canVerify ? (
-                      <ActionForm
-                        action={verifyShift}
-                        submitLabel="Verify handover"
-                        pendingLabel="Verifying…"
-                        submitClassName={`${secondaryButton} mt-2 h-9 w-full text-[11px]`}
-                        className="mt-2 space-y-2"
-                      >
-                        <input type="hidden" name="shiftId" value={shift.id} />
-                        <input
-                          className={`${inputClass} h-9 py-1.5 text-[11px]`}
-                          name="auditNotes"
-                          placeholder="Audit note (optional)"
-                        />
-                      </ActionForm>
-                    ) : (
-                      <p className="mt-2 flex items-center gap-1.5 rounded bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">
-                        <Lock className="h-3 w-3" /> Waiting for Finance verification.
-                      </p>
-                    )
-                  ) : null}
-
-                  {shift.status === "VERIFIED" ? (
-                    <p className="mt-2 flex items-center gap-1.5 text-[10px] text-emerald-700">
-                      <ShieldCheck className="h-3 w-3" /> Verified{" "}
-                      {shift.verified_at ? formatDateTime(shift.verified_at) : ""}
-                    </p>
-                  ) : null}
-                </article>
-              ))
+              <div className="space-y-2">
+                {closedShifts.map((shift) => (
+                  <ShiftAuditCard
+                    key={shift.id}
+                    shift={shift}
+                    canVerify={canVerify}
+                    staffNames={data.staffNames}
+                    onVerify={() => setVerifyTarget(shift)}
+                  />
+                ))}
+              </div>
             )}
-          </section>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-high p-3.5 shadow-sm">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-secondary-fixed text-on-secondary-fixed">
+                <Landmark className="h-5 w-5" strokeWidth={1.9} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-label-md text-on-surface">Total Setoran Kasir Terverifikasi</p>
+                <p className="text-body-sm text-on-surface-variant">
+                  {verifiedShifts.length} shift selesai • disetor ke brankas
+                </p>
+              </div>
+            </div>
+            <span className="tnum flex-shrink-0 text-headline-sm font-bold text-primary">
+              {formatIDR(verifiedTotal)}
+            </span>
+          </div>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
+          <div className="no-scrollbar -mx-margin-mobile flex gap-1.5 overflow-x-auto px-margin-mobile py-0.5">
             {["all", ...data.otaNames].map((name) => (
               <button
                 key={name}
                 type="button"
                 onClick={() => setOtaFilter(name)}
-                className={`h-8 flex-shrink-0 rounded-full px-3 text-[11px] font-semibold transition ${
+                className={`h-8 flex-shrink-0 rounded-full px-3 text-label-sm transition ${
                   otaFilter === name
-                    ? "bg-primary text-white"
-                    : "bg-surface text-slate-500 ring-1 ring-inset ring-line"
+                    ? "bg-primary-container text-on-primary shadow-sm"
+                    : "bg-surface-container-lowest text-on-surface-variant shadow-sm"
                 }`}
               >
-                {name === "all" ? "All OTA" : name}
+                {name === "all" ? "Semua OTA" : name}
               </button>
             ))}
           </div>
 
+          <div className="flex items-center justify-between rounded-xl bg-surface-container-lowest p-3 shadow-sm">
+            <div>
+              <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Piutang belum cair</p>
+              <p className="tnum text-headline-md text-on-surface">{formatIDR(unsettledTotal)}</p>
+            </div>
+            <Badge tone={unsettled.length ? "rose" : "emerald"}>
+              {unsettled.length} invoice
+            </Badge>
+          </div>
+
           {receivables.length === 0 ? (
             <EmptyState
-              title="No OTA receivables"
-              hint="OTA Collect payments create a receivable automatically."
+              title="Tidak ada piutang OTA"
+              hint="Pembayaran OTA Collect otomatis membuat piutang."
               icon={<Banknote className="h-5 w-5" />}
             />
           ) : (
             <div className="space-y-2">
               {receivables.map((item) => (
-                <article key={item.id} className={`${cardClass} p-3`}>
+                <article key={item.id} className="space-y-2 rounded-xl bg-surface-container-lowest p-3.5 shadow-sm">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-ink">{item.guestName}</p>
-                      <p className="truncate text-[10px] text-muted">
-                        {item.otaName} · {item.reservationCode}
+                      <p className="truncate text-label-lg text-on-surface">{item.guestName}</p>
+                      <p className="truncate text-body-sm text-on-surface-variant">
+                        {item.otaName} • {item.reservationCode}
                       </p>
                     </div>
                     <Badge tone={item.status === "UNSETTLED" ? "rose" : "emerald"}>
                       {item.status === "UNSETTLED" ? "Unsettled" : "Settled"}
                     </Badge>
                   </div>
-                  <div className="mt-2 flex items-end justify-between gap-2">
+
+                  <div className="flex items-end justify-between gap-2 rounded-lg bg-surface-container-low px-2.5 py-2">
                     <div>
-                      <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Amount</p>
-                      <p className="tnum text-sm font-bold text-ink">{formatIDR(item.amount)}</p>
+                      <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Nilai invoice</p>
+                      <p className="tnum text-headline-sm text-on-surface">{formatIDR(item.amount)}</p>
                     </div>
                     {item.status === "UNSETTLED" ? (
                       canVerify ? (
                         <button
                           type="button"
                           onClick={() => setSettleTarget(item)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white"
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
                         >
-                          Mark as settled
+                          Settle <ArrowRight className="h-3.5 w-3.5" />
                         </button>
                       ) : (
-                        <span className="text-[10px] text-muted">Finance action</span>
+                        <span className="text-label-sm text-on-surface-variant">Aksi Finance</span>
                       )
                     ) : (
                       <div className="text-right">
-                        <p className="text-[9px] font-bold uppercase tracking-wide text-muted">Bank ref</p>
-                        <p className="text-[11px] font-semibold text-emerald-700">
-                          {item.bankReference ?? "—"}
-                        </p>
+                        <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Bank ref</p>
+                        <p className="text-label-md text-tertiary">{item.bankReference ?? "—"}</p>
                       </div>
                     )}
                   </div>
-                  {item.settledAt ? (
-                    <p className="mt-1 text-[10px] text-muted">Settled {formatDateTime(item.settledAt)}</p>
-                  ) : (
-                    <p className="mt-1 text-[10px] text-muted">Check-out {item.checkOut || "—"}</p>
-                  )}
+
+                  <p className="text-label-sm text-outline">
+                    {item.settledAt
+                      ? `Settled ${formatDateTime(item.settledAt)}`
+                      : `Check-out ${item.checkOut ? formatDate(item.checkOut) : "—"}`}
+                  </p>
                 </article>
               ))}
             </div>
@@ -311,36 +394,220 @@ export function FinanceClient({ data }: { data: FinanceData }) {
       <BottomSheet
         open={settleTarget !== null}
         onClose={() => setSettleTarget(null)}
-        title="Settle OTA receivable"
-        subtitle={settleTarget ? `${settleTarget.otaName} · ${settleTarget.reservationCode}` : undefined}
+        title="Settle Piutang OTA"
+        subtitle={settleTarget ? `${settleTarget.otaName} • ${settleTarget.reservationCode}` : undefined}
       >
         {settleTarget ? (
           <ActionForm
             action={settleReceivable}
-            submitLabel="Confirm settlement"
-            pendingLabel="Saving…"
+            submitLabel="Konfirmasi Settlement"
+            pendingLabel="Menyimpan…"
             onSuccess={() => setSettleTarget(null)}
           >
             <input type="hidden" name="receivableId" value={settleTarget.id} />
-            <div className="rounded-xl bg-canvas p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Amount</p>
-              <p className="tnum text-lg font-bold text-ink">{formatIDR(settleTarget.amount)}</p>
+            <div className="rounded-xl bg-surface-container-low p-3">
+              <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Nilai piutang</p>
+              <p className="tnum text-headline-md text-on-surface">{formatIDR(settleTarget.amount)}</p>
             </div>
-            <label className="block">
-              <span className={labelClass}>Bank reference</span>
-              <input
-                className={inputClass}
-                name="bankReference"
-                placeholder="e.g. BR-20261128-0031"
-                required
-              />
-            </label>
-            <p className="text-[11px] text-muted">
-              Settling closes the receivable for reporting. The OTA payment stays attached to the folio.
+            <Field label="Referensi bank">
+              <input className={inputClass} name="bankReference" placeholder="BR-20261128-0031" required />
+            </Field>
+            <p className="text-body-sm text-on-surface-variant">
+              Settlement menutup piutang untuk pelaporan. Pembayaran OTA tetap melekat pada folio.
             </p>
           </ActionForm>
         ) : null}
       </BottomSheet>
+
+      <BottomSheet
+        open={verifyTarget !== null}
+        onClose={() => setVerifyTarget(null)}
+        title="Verifikasi Handover"
+        subtitle={verifyTarget ? `Shift ${shiftLabel(verifyTarget.opened_at)} • ${formatDate(verifyTarget.opened_at)}` : undefined}
+      >
+        {verifyTarget ? (
+          <ActionForm
+            action={verifyShift}
+            submitLabel="Verifikasi & Catat Audit"
+            submitIcon={<ShieldCheck className="h-5 w-5" />}
+            pendingLabel="Memverifikasi…"
+            onSuccess={() => setVerifyTarget(null)}
+          >
+            <input type="hidden" name="shiftId" value={verifyTarget.id} />
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface-container-low p-2.5">
+              <Metric label="Sistem" value={verifyTarget.expected_cash === null ? "—" : formatIDR(verifyTarget.expected_cash)} />
+              <Metric label="Fisik" value={verifyTarget.actual_cash === null ? "—" : formatIDR(verifyTarget.actual_cash)} />
+              <Metric
+                label="Selisih"
+                value={verifyTarget.variance === null ? "—" : formatIDR(verifyTarget.variance)}
+                negative={(verifyTarget.variance ?? 0) !== 0}
+              />
+            </div>
+            {verifyTarget.closing_notes ? (
+              <p className="rounded-lg bg-surface-container-low p-2.5 text-body-sm text-on-surface-variant">
+                <span className="font-semibold text-on-surface">Catatan kasir: </span>
+                {verifyTarget.closing_notes}
+              </p>
+            ) : null}
+            <Field label="Catatan audit" hint="Tersimpan pada riwayat shift dan laporan.">
+              <textarea className={inputClass} name="auditNotes" rows={2} placeholder="Kas dihitung bersama kasir…" />
+            </Field>
+          </ActionForm>
+        ) : null}
+      </BottomSheet>
     </div>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  negative = false,
+}: {
+  label: string;
+  value: string;
+  negative?: boolean;
+}) {
+  return (
+    <div className="min-w-0 space-y-1">
+      <span className="block text-label-sm text-on-surface-variant">{label}</span>
+      <span className={`tnum block truncate text-label-md font-bold ${negative ? "text-error" : "text-on-surface"}`}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function ShiftAuditCard({
+  shift,
+  canVerify,
+  staffNames,
+  onVerify,
+}: {
+  shift: Shift;
+  canVerify: boolean;
+  staffNames: Record<string, string>;
+  onVerify: () => void;
+}) {
+  const pending = shift.status === "PENDING_VERIFICATION";
+  const verified = shift.status === "VERIFIED";
+  const variance = shift.variance ?? 0;
+  const staff = shift.opened_by ? staffNames[shift.opened_by] ?? "Kasir" : "Kasir";
+  const verifier = shift.verified_by ? staffNames[shift.verified_by] ?? "Finance" : "Finance";
+
+  return (
+    <article className="space-y-2.5 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+      <div className="flex items-start justify-between gap-space-sm">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-headline-sm text-on-surface">Shift {shiftLabel(shift.opened_at)}</span>
+            <span className="text-label-sm text-outline-variant">
+              • {formatDate(shift.closed_at ?? shift.opened_at)}
+            </span>
+          </div>
+          <p className="text-body-sm text-on-surface-variant">
+            Staf: <span className="font-medium text-on-surface">{staff}</span> •{" "}
+            {formatTime(shift.opened_at)} – {shift.closed_at ? formatTime(shift.closed_at) : "—"} WIB
+          </p>
+        </div>
+        {pending ? (
+          <Badge tone="rose">
+            <span className="h-1.5 w-1.5 rounded-full bg-error" /> Pending
+          </Badge>
+        ) : (
+          <Badge tone="emerald">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Verified
+          </Badge>
+        )}
+      </div>
+
+      <div
+        className={`grid grid-cols-3 gap-2 rounded-xl p-2.5 ${
+          pending ? "bg-surface-container" : "bg-surface-container-low"
+        }`}
+      >
+        <div className="min-w-0 space-y-1">
+          <span className="block text-label-sm text-on-surface-variant">Sistem Folio</span>
+          <span className="tnum block truncate text-label-md font-bold text-on-surface">
+            {shift.expected_cash === null ? "—" : formatIDR(shift.expected_cash)}
+          </span>
+        </div>
+        <div className="min-w-0 space-y-1">
+          <span className="block text-label-sm text-on-surface-variant">Fisik Laci</span>
+          <span className="tnum block truncate text-label-md font-bold text-on-surface">
+            {shift.actual_cash === null ? "—" : formatIDR(shift.actual_cash)}
+          </span>
+        </div>
+        <div className="min-w-0 space-y-1">
+          <span className={`block text-label-sm ${variance !== 0 ? "text-error" : "text-tertiary-container"}`}>
+            Selisih Kas
+          </span>
+          <span
+            className={`tnum block truncate text-label-md font-bold ${
+              variance !== 0 ? "text-error" : "text-tertiary-container"
+            }`}
+          >
+            {shift.variance === null
+              ? "—"
+              : variance === 0
+                ? "Rp 0 (Sesuai)"
+                : `${variance < 0 ? "-" : "+"}${formatIDR(Math.abs(variance))}`}
+          </span>
+        </div>
+      </div>
+
+      {shift.closing_notes ? (
+        <div className="flex items-start gap-2 rounded-lg bg-surface-container-low p-2">
+          <ReceiptText className="mt-0.5 h-4 w-4 flex-shrink-0 text-error" strokeWidth={1.9} />
+          <p className="text-body-sm leading-snug text-on-surface-variant">
+            <span className="font-semibold text-on-surface">Catatan kasir: </span>
+            {shift.closing_notes}
+          </p>
+        </div>
+      ) : null}
+
+      {pending ? (
+        <div className="flex items-center gap-2 pt-1">
+          {canVerify ? (
+            <button
+              type="button"
+              onClick={onVerify}
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary-container text-label-md text-on-primary shadow-sm transition active:scale-[0.99]"
+            >
+              <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={1.9} /> Verifikasi & Catat Audit
+            </button>
+          ) : (
+            <p className="flex flex-1 items-center gap-1.5 rounded-lg bg-surface-container-low px-2 py-2 text-label-sm text-on-surface-variant">
+              <Lock className="h-3.5 w-3.5" /> Menunggu verifikasi Finance
+            </p>
+          )}
+          <Link
+            href="/reports?module=revenue"
+            aria-label="Rincian folio"
+            className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-surface-container text-on-surface-variant"
+          >
+            <ReceiptText className="h-5 w-5" strokeWidth={1.8} />
+          </Link>
+        </div>
+      ) : verified ? (
+        <div className="flex items-center justify-between gap-2 pt-1 text-on-surface-variant">
+          <span className="flex min-w-0 items-center gap-1.5 text-label-sm">
+            <ShieldCheck className="h-4 w-4 flex-shrink-0 text-tertiary-container" strokeWidth={1.9} />
+            <span className="truncate">
+              Diverifikasi oleh <span className="font-medium text-on-surface">{verifier}</span>
+            </span>
+          </span>
+          <span className="flex-shrink-0 text-label-sm text-outline">
+            {shift.verified_at ? formatDateTime(shift.verified_at) : ""}
+          </span>
+        </div>
+      ) : null}
+
+      {shift.audit_notes ? (
+        <p className="rounded-lg bg-primary-fixed/50 px-2 py-1.5 text-body-sm text-on-primary-fixed">
+          Audit: {shift.audit_notes}
+        </p>
+      ) : null}
+    </article>
   );
 }

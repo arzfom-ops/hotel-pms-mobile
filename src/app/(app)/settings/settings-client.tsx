@@ -17,7 +17,7 @@ import {
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge, RoomStatusBadge } from "@/components/ui/badge";
-import { EmptyState, Field, PageHeader } from "@/components/ui/primitives";
+import { EmptyState, Field } from "@/components/ui/primitives";
 import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { formatIDR } from "@/lib/format";
@@ -62,33 +62,41 @@ export function SettingsClient({
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        eyebrow="Configuration"
-        title="Settings"
-        subtitle={data.property.name}
-        action={<Badge tone="indigo">{data.roles.length} roles</Badge>}
-      />
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="min-w-0">
+          <span className="text-label-sm uppercase tracking-wider text-outline">Konfigurasi Properti</span>
+          <h2 className="truncate text-headline-md text-on-surface">{data.property.name}</h2>
+          <p className="truncate text-body-sm text-on-surface-variant">
+            {data.staff.length} staf • {data.roomTypes.length} tipe kamar • {data.rooms.length} kamar
+          </p>
+        </div>
+        <Badge tone="indigo">{data.roles.length} roles</Badge>
+      </div>
 
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="no-scrollbar -mx-margin-mobile flex gap-1.5 overflow-x-auto px-margin-mobile">
         {TABS.map((item) => (
           <button
             key={item.key}
             type="button"
             onClick={() => setTab(item.key)}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-[11px] font-semibold transition ${
-              tab === item.key ? "bg-primary text-white" : "bg-surface text-slate-500 ring-1 ring-inset ring-line"
+            aria-pressed={tab === item.key}
+            className={`inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-label-sm transition ${
+              tab === item.key
+                ? "bg-primary-container text-on-primary shadow-sm"
+                : "bg-surface-container-lowest text-on-surface-variant shadow-sm"
             }`}
           >
-            <item.icon className="h-3.5 w-3.5" />
+            <item.icon className="h-4 w-4" strokeWidth={1.9} />
             {item.label}
           </button>
         ))}
       </div>
 
       {!canManage ? (
-        <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-          <Lock className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
-          Your role can view configuration but not change it. Ask the Owner for “Manage property & master data”.
+        <p className="flex items-start gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-body-sm text-on-surface-variant">
+          <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" strokeWidth={1.9} />
+          Role Anda dapat melihat konfigurasi tetapi tidak mengubahnya. Minta Owner memberikan akses “Manage
+          property &amp; master data”.
         </p>
       ) : null}
 
@@ -115,7 +123,7 @@ export function SettingsClient({
       <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
 
       <form action={signOut}>
-        <button type="submit" className={`${secondaryButton} w-full text-xs text-rose-600`}>
+        <button type="submit" className={`${secondaryButton} w-full text-xs text-error`}>
           <LogOut className="h-3.5 w-3.5" /> {isDemo ? "Back to sign in" : "Sign out"}
         </button>
       </form>
@@ -216,8 +224,8 @@ export function SettingsClient({
         {editingRole ? (
           editingRole.is_system_owner ? (
             <div className="space-y-3">
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-                The Owner role always keeps every permission and cannot be deleted or downgraded.
+              <p className="rounded-lg bg-surface-container-high px-3 py-2 text-body-sm text-on-surface-variant">
+                Role Owner selalu menyimpan seluruh izin dan tidak dapat dihapus atau diturunkan.
               </p>
               <PermissionChecklist role={editingRole} disabled />
             </div>
@@ -268,25 +276,25 @@ function ChannelManagerSection({
   return (
     <section className={`${cardClass} p-3.5`}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Channel Manager</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Channel Manager</h2>
         <Badge tone="indigo">API key</Badge>
       </div>
-      <p className="mt-1 text-[11px] text-muted">
-        Send this key in the <code className="rounded bg-canvas px-1">x-cm-api-key</code> header when calling{" "}
-        <code className="rounded bg-canvas px-1">/api/v1/cm/ari</code> and{" "}
-        <code className="rounded bg-canvas px-1">/api/v1/cm/webhook</code>. Each property has its own key.
+      <p className="mt-1 text-[11px] text-on-surface-variant">
+        Send this key in the <code className="rounded bg-surface-container-low px-1">x-cm-api-key</code> header when calling{" "}
+        <code className="rounded bg-surface-container-low px-1">/api/v1/cm/ari</code> and{" "}
+        <code className="rounded bg-surface-container-low px-1">/api/v1/cm/webhook</code>. Each property has its own key.
       </p>
       <div className="mt-2 flex items-center gap-2">
-        <code className="min-w-0 flex-1 break-all rounded-lg bg-canvas px-3 py-2 font-mono text-[11px] text-ink">
+        <code className="min-w-0 flex-1 break-all rounded-lg bg-surface-container-low px-3 py-2 font-mono text-[11px] text-on-surface">
           {apiKey}
         </code>
         <button
           type="button"
           onClick={copyKey}
           aria-label="Copy channel manager API key"
-          className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[11px] font-semibold text-ink transition hover:bg-slate-50"
+          className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-surface-container-low px-3 text-label-sm text-on-surface transition hover:bg-surface-container"
         >
-          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? <Check className="h-3.5 w-3.5 text-tertiary" /> : <Copy className="h-3.5 w-3.5" />}
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -296,11 +304,11 @@ function ChannelManagerSection({
           className="mt-2 space-y-2"
           submitLabel="Regenerate Key"
           pendingLabel="Regenerating…"
-          submitClassName="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-100"
+          submitClassName="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-surface-container-low px-3 text-label-sm text-error transition hover:bg-surface-container"
           confirmMessage="Regenerate the channel manager API key? The current key stops working immediately."
         />
       ) : (
-        <p className="mt-2 text-[10px] text-muted">
+        <p className="mt-2 text-[10px] text-on-surface-variant">
           {isDemo
             ? "Regenerate the key once Supabase credentials are configured."
             : "Only roles with “Manage property & master data” can regenerate the key."}
@@ -316,22 +324,22 @@ function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled
     <div className="space-y-3">
       <span className={labelClass}>Permissions</span>
       {groups.map((group) => (
-        <fieldset key={group} className="rounded-xl bg-canvas p-3">
-          <legend className="px-1 text-[10px] font-bold uppercase tracking-wide text-muted">{group}</legend>
+        <fieldset key={group} className="rounded-xl bg-surface-container-low p-3">
+          <legend className="px-1 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">{group}</legend>
           <div className="mt-1 space-y-1.5">
             {ALL_PERMISSIONS.filter((item) => item.group === group).map((item) => (
-              <label key={item.key} className="flex items-start gap-2 text-[11px] text-ink">
+              <label key={item.key} className="flex items-start gap-2 text-[11px] text-on-surface">
                 <input
                   type="checkbox"
                   name="permissions"
                   value={item.key}
                   defaultChecked={role ? role.permissions.includes(item.key) : false}
                   disabled={disabled}
-                  className="mt-0.5 h-4 w-4 rounded border-line text-primary"
+                  className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary"
                 />
                 <span>
                   {item.label}
-                  <span className="block text-[10px] text-muted">{item.key}</span>
+                  <span className="block text-[10px] text-on-surface-variant">{item.key}</span>
                 </span>
               </label>
             ))}
@@ -345,8 +353,8 @@ function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled
 function PropertySection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
   return (
     <section className={`${cardClass} p-3.5`}>
-      <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Tax configuration</h2>
-      <p className="mt-1 text-[11px] text-muted">
+      <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Tax configuration</h2>
+      <p className="mt-1 text-[11px] text-on-surface-variant">
         Snapshotted into every new booking: PB1 {data.property.pb1_rate}% · service charge{" "}
         {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"} ·{" "}
         {data.property.tax_mode.toLowerCase()}.
@@ -388,12 +396,12 @@ function PropertySection({ data, canManage }: { data: SettingsData; canManage: b
               </select>
             </Field>
           </div>
-          <label className="flex items-center gap-2 rounded-xl bg-canvas px-3 py-2.5 text-[11px] font-semibold text-ink">
+          <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
             <input
               type="checkbox"
               name="serviceChargeEnabled"
               defaultChecked={data.property.service_charge_enabled}
-              className="h-4 w-4 rounded border-line text-primary"
+              className="h-4 w-4 rounded border-outline-variant text-primary"
             />
             Apply service charge on room and add-on charges
           </label>
@@ -415,9 +423,9 @@ function RoomTypeSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Master room types</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Master room types</h2>
         {canManage ? (
-          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
         ) : null}
@@ -428,14 +436,14 @@ function RoomTypeSection({
         data.roomTypes.map((type) => (
           <article key={type.id} className={`${cardClass} flex items-center justify-between p-3`}>
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-ink">
-                {type.name} <span className="font-mono text-[10px] text-muted">{type.code}</span>
+              <p className="truncate text-xs font-bold text-on-surface">
+                {type.name} <span className="font-mono text-[10px] text-on-surface-variant">{type.code}</span>
               </p>
-              <p className="truncate text-[10px] text-muted">
+              <p className="truncate text-[10px] text-on-surface-variant">
                 {type.capacity} guests · {type.description ?? "—"}
               </p>
             </div>
-            <p className="tnum text-xs font-semibold text-ink">{formatIDR(type.base_rate)}</p>
+            <p className="tnum text-xs font-semibold text-on-surface">{formatIDR(type.base_rate)}</p>
           </article>
         ))
       )}
@@ -455,9 +463,9 @@ function RoomSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Physical rooms ({data.rooms.length})</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Physical rooms ({data.rooms.length})</h2>
         {canManage ? (
-          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
         ) : null}
@@ -466,10 +474,10 @@ function RoomSection({
         {data.rooms.map((room) => (
           <article key={room.id} className={`${cardClass} p-2.5`}>
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-ink">{room.room_number}</p>
-              <span className="text-[9px] font-semibold uppercase tracking-wide text-muted">F{room.floor}</span>
+              <p className="text-xs font-bold text-on-surface">{room.room_number}</p>
+              <span className="text-[9px] font-semibold uppercase tracking-wide text-on-surface-variant">F{room.floor}</span>
             </div>
-            <p className="mt-0.5 truncate text-[10px] text-muted">{room.roomTypeName}</p>
+            <p className="mt-0.5 truncate text-[10px] text-on-surface-variant">{room.roomTypeName}</p>
             <div className="mt-1.5">
               <RoomStatusBadge status={room.status} />
             </div>
@@ -492,9 +500,9 @@ function RatePlanSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Rate plans</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Rate plans</h2>
         {canManage ? (
-          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
         ) : null}
@@ -502,10 +510,10 @@ function RatePlanSection({
       {data.ratePlans.map((plan) => (
         <article key={plan.id} className={`${cardClass} flex items-center justify-between p-3`}>
           <div>
-            <p className="text-xs font-bold text-ink">
-              {plan.name} <span className="font-mono text-[10px] text-muted">{plan.code}</span>
+            <p className="text-xs font-bold text-on-surface">
+              {plan.name} <span className="font-mono text-[10px] text-on-surface-variant">{plan.code}</span>
             </p>
-            <p className="text-[10px] text-muted">
+            <p className="text-[10px] text-on-surface-variant">
               {plan.room_type_id
                 ? data.roomTypes.find((type) => type.id === plan.room_type_id)?.name ?? "Room type"
                 : "All room types"}
@@ -536,9 +544,9 @@ function RoleSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Custom roles</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Custom roles</h2>
         {canManage ? (
-          <button type="button" onClick={onCreate} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+          <button type="button" onClick={onCreate} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
             <Plus className="h-3.5 w-3.5" /> New role
           </button>
         ) : null}
@@ -551,11 +559,11 @@ function RoleSection({
           <article key={role.id} className={`${cardClass} p-3`}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-on-surface">
                   {role.name}
                   {role.is_system_owner ? <Badge tone="indigo">System owner</Badge> : null}
                 </p>
-                <p className="truncate text-[10px] text-muted">{role.description ?? "No description"}</p>
+                <p className="truncate text-[10px] text-on-surface-variant">{role.description ?? "No description"}</p>
               </div>
               <Badge tone="slate">{role.staffCount} staff</Badge>
             </div>
@@ -566,14 +574,14 @@ function RoleSection({
                 </span>
               ))}
               {role.permissions.length - modules.length > 0 ? (
-                <span className="rounded bg-canvas px-1.5 py-0.5 text-[9px] font-semibold text-muted">
+                <span className="rounded bg-surface-container-low px-1.5 py-0.5 text-[9px] font-semibold text-on-surface-variant">
                   +{role.permissions.length - modules.length} actions
                 </span>
               ) : null}
             </div>
             {canManage ? (
               <div className="mt-2.5 flex gap-2">
-                <button type="button" onClick={() => onEdit(role)} className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink">
+                <button type="button" onClick={() => onEdit(role)} className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-surface-container-low text-label-sm text-on-surface">
                   {role.is_system_owner ? <Lock className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
                   {role.is_system_owner ? "View" : "Edit"}
                 </button>
@@ -583,7 +591,7 @@ function RoleSection({
                     className="flex-1"
                     submitLabel="Delete"
                     pendingLabel="Deleting…"
-                    submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+                    submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-error-container text-label-sm text-on-error-container"
                     confirmMessage={`Delete the ${role.name} role? Staff members must be reassigned first.`}
                   >
                     <input type="hidden" name="roleId" value={role.id} />
@@ -594,7 +602,7 @@ function RoleSection({
           </article>
         );
       })}
-      <p className="px-1 text-[10px] text-muted">
+      <p className="px-1 text-[10px] text-on-surface-variant">
         The Owner role is protected: it always keeps every permission, cannot be deleted, and cannot be
         reassigned away from lock-out.
       </p>
@@ -605,25 +613,25 @@ function RoleSection({
 function TeamSection({ data }: { data: SettingsData }) {
   return (
     <section className="space-y-2">
-      <h2 className="px-1 text-xs font-bold uppercase tracking-wide text-muted">Team ({data.staff.length})</h2>
+      <h2 className="px-1 text-label-sm uppercase tracking-wider text-on-surface-variant">Team ({data.staff.length})</h2>
       {data.staff.map((member) => {
         const role = data.roles.find((item) => item.id === member.role_id);
         return (
           <article key={member.id} className={`${cardClass} flex items-center justify-between p-3`}>
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-ink">{member.full_name}</p>
-              <p className="truncate text-[10px] text-muted">{member.email}</p>
+              <p className="truncate text-xs font-bold text-on-surface">{member.full_name}</p>
+              <p className="truncate text-[10px] text-on-surface-variant">{member.email}</p>
             </div>
             <div className="flex flex-col items-end gap-1">
               <Badge tone={role?.is_system_owner ? "indigo" : "blue"}>{role?.name ?? "—"}</Badge>
-              <span className="text-[9px] font-semibold uppercase tracking-wide text-muted">
+              <span className="text-[9px] font-semibold uppercase tracking-wide text-on-surface-variant">
                 {member.is_active ? "Active" : "Inactive"}
               </span>
             </div>
           </article>
         );
       })}
-      <p className="px-1 text-[10px] text-muted">
+      <p className="px-1 text-[10px] text-on-surface-variant">
         Staff accounts are created in Supabase Auth; assign the matching role to each account in the
         <code className="mx-1 rounded bg-surface px-1">staff</code> table.
       </p>

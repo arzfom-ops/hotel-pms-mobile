@@ -38,7 +38,7 @@ export function DemoEntry() {
   return (
     <a
       href="/dashboard"
-      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-dark"
+      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-container px-4 text-label-lg text-on-primary shadow-sm transition hover:bg-primary active:scale-[0.99]"
     >
       Open the demo workspace
       <ArrowRight className="h-4 w-4" />
