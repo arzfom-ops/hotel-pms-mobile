@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Hotel PMS">
+  <rect width="64" height="64" rx="14" fill="#4F46E5"/>
+  <path d="M16 42V22h6v8h20v-8h6v20h-6v-6H22v6h-6Z" fill="#fff"/>
+  <circle cx="24" cy="26" r="3.4" fill="#C7D2FE"/>
+  <path d="M38 26h9a5 5 0 0 1 5 5v3H38v-8Z" fill="#C7D2FE"/>
+</svg>
