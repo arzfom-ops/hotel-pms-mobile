@@ -1,0 +1,362 @@
+export type RoomStatus = "CLEAN" | "OCCUPIED" | "DIRTY" | "CLEANING" | "OUT_OF_ORDER";
+export type ReservationStatus = "CONFIRMED" | "IN_HOUSE" | "CHECKED_OUT" | "CANCELLED" | "NO_SHOW";
+export type BookingSource = "WALK_IN" | "DIRECT_WA" | "OTA";
+export type PaymentMethod = "CASH" | "TRANSFER" | "QRIS" | "OTA_COLLECT" | "DEPOSIT" | "DEPOSIT_REFUND";
+export type ShiftStatus = "OPEN" | "PENDING_VERIFICATION" | "VERIFIED";
+export type ReceivableStatus = "UNSETTLED" | "SETTLED";
+export type ChargeCategory =
+  | "ROOM"
+  | "EXTRA_BED"
+  | "EARLY_CHECKOUT"
+  | "LATE_CHECKOUT"
+  | "FNB"
+  | "MINIBAR"
+  | "LAUNDRY"
+  | "OTHER";
+export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
+export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
+
+export type Permission =
+  | ModuleKey
+  | "fo.actions"
+  | "hk.actions"
+  | "finance.verify"
+  | "settings.manage"
+  | "reports.export";
+
+export interface Property {
+  id: string;
+  name: string;
+  legal_name: string | null;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  timezone: string;
+  currency: string;
+  pb1_rate: number;
+  service_charge_enabled: boolean;
+  service_charge_rate: number;
+  tax_mode: TaxMode;
+  cm_api_key: string;
+}
+
+export interface Role {
+  id: string;
+  property_id: string;
+  name: string;
+  description: string | null;
+  is_system_owner: boolean;
+  permissions: string[];
+}
+
+export interface StaffMember {
+  id: string;
+  property_id: string;
+  role_id: string;
+  full_name: string;
+  email: string;
+  is_active: boolean;
+}
+
+export interface RoomType {
+  id: string;
+  property_id: string;
+  name: string;
+  code: string;
+  capacity: number;
+  base_rate: number;
+  description: string | null;
+}
+
+export interface Room {
+  id: string;
+  property_id: string;
+  room_number: string;
+  floor: number;
+  room_type_id: string;
+  status: RoomStatus;
+  notes: string | null;
+  ooo_reason: string | null;
+}
+
+export interface RatePlan {
+  id: string;
+  property_id: string;
+  room_type_id: string | null;
+  name: string;
+  code: string;
+  modifier_type: "PERCENT" | "AMOUNT";
+  modifier_value: number;
+  is_active: boolean;
+}
+
+export interface Guest {
+  id: string;
+  property_id: string;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  id_number: string | null;
+  address: string | null;
+}
+
+export interface Reservation {
+  id: string;
+  property_id: string;
+  code: string;
+  guest_id: string;
+  room_id: string | null;
+  room_type_id: string;
+  rate_plan_id: string | null;
+  check_in: string;
+  check_out: string;
+  nights: number;
+  adults: number;
+  children: number;
+  source: BookingSource;
+  ota_name: string | null;
+  status: ReservationStatus;
+  room_rate: number;
+  room_total: number;
+  service_charge: number;
+  pb1: number;
+  total_amount: number;
+  deposit_amount: number;
+  notes: string | null;
+  external_ref: string | null;
+  checked_in_at: string | null;
+  checked_out_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface FolioCharge {
+  id: string;
+  property_id: string;
+  reservation_id: string;
+  category: ChargeCategory;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  amount: number;
+  tax_amount: number;
+  created_at: string;
+}
+
+export interface Payment {
+  id: string;
+  property_id: string;
+  reservation_id: string | null;
+  shift_id: string | null;
+  method: PaymentMethod;
+  amount: number;
+  reference: string | null;
+  notes: string | null;
+  received_by: string | null;
+  created_at: string;
+}
+
+export interface Shift {
+  id: string;
+  property_id: string;
+  opened_by: string | null;
+  opened_at: string;
+  closed_at: string | null;
+  opening_cash: number;
+  expected_cash: number | null;
+  actual_cash: number | null;
+  variance: number | null;
+  status: ShiftStatus;
+  closing_notes: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  audit_notes: string | null;
+}
+
+export interface OtaReceivable {
+  id: string;
+  property_id: string;
+  reservation_id: string;
+  ota_name: string;
+  amount: number;
+  status: ReceivableStatus;
+  bank_reference: string | null;
+  settled_at: string | null;
+  created_at: string;
+}
+
+export interface HousekeepingLog {
+  id: string;
+  property_id: string;
+  room_id: string;
+  staff_id: string | null;
+  started_at: string;
+  completed_at: string | null;
+  duration_minutes: number | null;
+  notes: string | null;
+}
+
+export interface DailyAri {
+  id: string;
+  property_id: string;
+  room_type_id: string;
+  date: string;
+  available_count: number;
+  rate: number;
+  closed: boolean;
+  min_stay: number;
+}
+
+export interface Dataset {
+  property: Property;
+  roles: Role[];
+  staff: StaffMember[];
+  currentStaff: StaffMember;
+  roomTypes: RoomType[];
+  rooms: Room[];
+  ratePlans: RatePlan[];
+  guests: Guest[];
+  reservations: Reservation[];
+  charges: FolioCharge[];
+  payments: Payment[];
+  shifts: Shift[];
+  receivables: OtaReceivable[];
+  housekeeping: HousekeepingLog[];
+  ari: DailyAri[];
+}
+
+export type SourceLabel = "Walk-in" | "Direct WA" | "OTA";
+
+export interface ReservationCard {
+  id: string;
+  code: string;
+  guestName: string;
+  guestPhone: string | null;
+  source: BookingSource;
+  otaName: string | null;
+  roomId: string | null;
+  roomNumber: string;
+  roomTypeName: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  guests: number;
+  totalAmount: number;
+  paidAmount: number;
+  totalCredits: number;
+  balanceDue: number;
+  status: ReservationStatus;
+  notes: string | null;
+  hasOtaCollect: boolean;
+}
+
+export interface DashboardData {
+  today: string;
+  activeShift: Shift | null;
+  property: Property;
+  staffName: string;
+  roleName: string;
+  occupancy: { occupied: number; total: number; rate: number };
+  counts: { arrivals: number; inHouse: number; departures: number; dirty: number };
+  arrivals: ReservationCard[];
+  inHouse: ReservationCard[];
+  departures: ReservationCard[];
+  dirtyRooms: { id: string; roomNumber: string; floor: number; roomTypeName: string }[];
+  rooms: RoomWithType[];
+  roomTypes: RoomType[];
+  ratePlans: RatePlan[];
+}
+
+export interface RoomWithType extends Room {
+  roomType: RoomType;
+  activeReservation: ReservationCard | null;
+  lastCleanedAt: string | null;
+  cleaningStartedAt: string | null;
+}
+
+export interface RoomsData {
+  today: string;
+  rooms: RoomWithType[];
+  roomTypes: RoomType[];
+  floors: number[];
+  counts: Record<RoomStatus, number>;
+}
+
+export interface FolioSummary {
+  chargesTotal: number;
+  roomCharges: number;
+  addOnCharges: number;
+  taxTotal: number;
+  depositLiability: number;
+  paymentsReceived: number;
+  balanceDue: number;
+  hasOtaCollect: boolean;
+  otaReceivable: OtaReceivable | null;
+}
+
+export interface FolioData {
+  reservation: Reservation;
+  guest: Guest;
+  room: Room | null;
+  roomType: RoomType;
+  property: Property;
+  charges: FolioCharge[];
+  payments: Payment[];
+  summary: FolioSummary;
+}
+
+export interface FinanceData {
+  activeShift: Shift | null;
+  activeShiftPaymentCount: number;
+  shifts: Shift[];
+  receivables: {
+    id: string;
+    reservationId: string;
+    reservationCode: string;
+    guestName: string;
+    otaName: string;
+    amount: number;
+    status: ReceivableStatus;
+    bankReference: string | null;
+    settledAt: string | null;
+    checkOut: string;
+  }[];
+  otaNames: string[];
+  permissions: string[];
+}
+
+export interface SettingsData {
+  property: Property;
+  roles: (Role & { staffCount: number })[];
+  roomTypes: RoomType[];
+  rooms: (Room & { roomTypeName: string })[];
+  ratePlans: RatePlan[];
+  staff: StaffMember[];
+}
+
+export type ReportModule =
+  | "occupancy"
+  | "revenue"
+  | "receivables"
+  | "tax"
+  | "housekeeping";
+
+export interface Metric {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+export interface ReportTable {
+  title: string;
+  columns: string[];
+  rows: (string | number)[][];
+}
+
+export interface ReportData {
+  module: ReportModule;
+  from: string;
+  to: string;
+  metrics: Metric[];
+  tables: ReportTable[];
+}

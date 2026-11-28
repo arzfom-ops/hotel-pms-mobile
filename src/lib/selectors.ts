@@ -1,0 +1,583 @@
+import { eachDate, formatIDR, formatNumber, nightsBetween } from "./format";
+import { sum, taxBreakdown } from "./charges";
+import type {
+  DashboardData,
+  Dataset,
+  FinanceData,
+  FolioData,
+  Guest,
+  Payment,
+  ReportData,
+  ReportModule,
+  Reservation,
+  ReservationCard,
+  Room,
+  RoomWithType,
+  RoomsData,
+  SettingsData,
+} from "./types";
+
+const CREDIT_METHODS = new Set(["CASH", "TRANSFER", "QRIS", "OTA_COLLECT"]);
+
+const taxConfig = (property: Dataset["property"]) => ({
+  pb1Rate: property.pb1_rate,
+  serviceChargeEnabled: property.service_charge_enabled,
+  serviceChargeRate: property.service_charge_rate,
+  taxMode: property.tax_mode,
+});
+
+export function guestOf(dataset: Dataset, guestId: string): Guest | undefined {
+  return dataset.guests.find((guest) => guest.id === guestId);
+}
+
+export function roomOf(dataset: Dataset, roomId: string | null): Room | undefined {
+  if (!roomId) return undefined;
+  return dataset.rooms.find((room) => room.id === roomId);
+}
+
+export function chargesOf(dataset: Dataset, reservationId: string) {
+  return dataset.charges.filter((charge) => charge.reservation_id === reservationId);
+}
+
+export function paymentsOf(dataset: Dataset, reservationId: string) {
+  return dataset.payments.filter((payment) => payment.reservation_id === reservationId);
+}
+
+export function creditTotals(payments: Payment[]) {
+  const depositLiability = sum(
+    payments
+      .filter((payment) => payment.method === "DEPOSIT")
+      .map((payment) => payment.amount)
+      .concat(
+        payments
+          .filter((payment) => payment.method === "DEPOSIT_REFUND")
+          .map((payment) => -payment.amount),
+      ),
+  );
+  const paymentsReceived = sum(
+    payments.filter((payment) => CREDIT_METHODS.has(payment.method)).map((payment) => payment.amount),
+  );
+  const hasOtaCollect = payments.some((payment) => payment.method === "OTA_COLLECT");
+  return { depositLiability, paymentsReceived, credits: depositLiability + paymentsReceived, hasOtaCollect };
+}
+
+export function chargesTotalOf(dataset: Dataset, reservationId: string) {
+  return sum(
+    chargesOf(dataset, reservationId).map((charge) => charge.amount + charge.tax_amount),
+  );
+}
+
+export function cardFor(dataset: Dataset, reservation: Reservation): ReservationCard {
+  const guest = guestOf(dataset, reservation.guest_id);
+  const room = roomOf(dataset, reservation.room_id);
+  const roomType = dataset.roomTypes.find((type) => type.id === reservation.room_type_id);
+  const chargesTotal = chargesTotalOf(dataset, reservation.id);
+  const { credits, paymentsReceived, hasOtaCollect } = creditTotals(paymentsOf(dataset, reservation.id));
+
+  return {
+    id: reservation.id,
+    code: reservation.code,
+    guestName: guest?.full_name ?? "Guest",
+    guestPhone: guest?.phone ?? null,
+    source: reservation.source,
+    otaName: reservation.ota_name,
+    roomId: reservation.room_id,
+    roomNumber: room?.room_number ?? "—",
+    roomTypeName: roomType?.name ?? "—",
+    checkIn: reservation.check_in,
+    checkOut: reservation.check_out,
+    nights: reservation.nights,
+    guests: reservation.adults + reservation.children,
+    totalAmount: chargesTotal,
+    paidAmount: paymentsReceived,
+    totalCredits: credits,
+    balanceDue: Math.max(0, Math.round((chargesTotal - credits) * 100) / 100),
+    status: reservation.status,
+    notes: reservation.notes,
+    hasOtaCollect,
+  };
+}
+
+export function buildDashboard(dataset: Dataset, today: string): DashboardData {
+  const sellableRooms = dataset.rooms.filter((room) => room.status !== "OUT_OF_ORDER");
+  const occupied = dataset.rooms.filter((room) => room.status === "OCCUPIED").length;
+  const arrivals = dataset.reservations
+    .filter((reservation) => reservation.status === "CONFIRMED" && reservation.check_in <= today)
+    .map((reservation) => cardFor(dataset, reservation))
+    .sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+  const inHouse = dataset.reservations
+    .filter((reservation) => reservation.status === "IN_HOUSE" && reservation.check_out > today)
+    .map((reservation) => cardFor(dataset, reservation))
+    .sort((a, b) => a.checkOut.localeCompare(b.checkOut));
+  const departures = dataset.reservations
+    .filter((reservation) => reservation.status === "IN_HOUSE" && reservation.check_out <= today)
+    .map((reservation) => cardFor(dataset, reservation));
+  const dirtyRooms = dataset.rooms
+    .filter((room) => room.status === "DIRTY" || room.status === "CLEANING")
+    .map((room) => ({
+      id: room.id,
+      roomNumber: room.room_number,
+      floor: room.floor,
+      roomTypeName: dataset.roomTypes.find((type) => type.id === room.room_type_id)?.name ?? "—",
+    }));
+
+  return {
+    today,
+    activeShift: dataset.shifts.find((shift) => shift.status === "OPEN") ?? null,
+    property: dataset.property,
+    staffName: dataset.currentStaff.full_name,
+    roleName: dataset.roles.find((role) => role.id === dataset.currentStaff.role_id)?.name ?? "Staff",
+    occupancy: {
+      occupied,
+      total: sellableRooms.length,
+      rate: sellableRooms.length ? Math.round((occupied / sellableRooms.length) * 100) : 0,
+    },
+    counts: {
+      arrivals: arrivals.length,
+      inHouse: inHouse.length,
+      departures: departures.length,
+      dirty: dirtyRooms.length,
+    },
+    arrivals,
+    inHouse,
+    departures,
+    dirtyRooms,
+    rooms: buildRoomRows(dataset, today),
+    roomTypes: dataset.roomTypes,
+    ratePlans: dataset.ratePlans.filter((plan) => plan.is_active),
+  };
+}
+
+export function buildRoomRows(dataset: Dataset, today: string): RoomWithType[] {
+  return dataset.rooms
+    .map((room) => {
+      const roomType = dataset.roomTypes.find((type) => type.id === room.room_type_id);
+      const active = dataset.reservations.find(
+        (reservation) =>
+          reservation.room_id === room.id &&
+          (reservation.status === "IN_HOUSE" ||
+            (reservation.status === "CONFIRMED" && reservation.check_in <= today && reservation.check_out > today)),
+      );
+      const logs = dataset.housekeeping
+        .filter((log) => log.room_id === room.id)
+        .sort((a, b) => b.started_at.localeCompare(a.started_at));
+      return {
+        ...room,
+        roomType: roomType ?? dataset.roomTypes[0],
+        activeReservation: active ? cardFor(dataset, active) : null,
+        lastCleanedAt: logs.find((log) => log.completed_at)?.completed_at ?? null,
+        cleaningStartedAt: logs.find((log) => !log.completed_at)?.started_at ?? null,
+      };
+    })
+    .sort((a, b) => a.floor - b.floor || a.room_number.localeCompare(b.room_number));
+}
+
+export function buildRoomsData(dataset: Dataset, today: string): RoomsData {
+  const rooms = buildRoomRows(dataset, today);
+  const counts = {
+    CLEAN: 0,
+    OCCUPIED: 0,
+    DIRTY: 0,
+    CLEANING: 0,
+    OUT_OF_ORDER: 0,
+  } as Record<Room["status"], number>;
+  for (const room of rooms) counts[room.status] += 1;
+
+  return {
+    today,
+    rooms,
+    roomTypes: dataset.roomTypes,
+    floors: [...new Set(rooms.map((room) => room.floor))].sort((a, b) => a - b),
+    counts,
+  };
+}
+
+export function buildFolio(dataset: Dataset, reservationId: string): FolioData | null {
+  const reservation = dataset.reservations.find((item) => item.id === reservationId);
+  if (!reservation) return null;
+  const guest = guestOf(dataset, reservation.guest_id);
+  if (!guest) return null;
+  const charges = chargesOf(dataset, reservation.id).sort((a, b) =>
+    a.created_at.localeCompare(b.created_at),
+  );
+  const payments = paymentsOf(dataset, reservation.id).sort((a, b) =>
+    a.created_at.localeCompare(b.created_at),
+  );
+  const chargesTotal = sum(charges.map((charge) => charge.amount + charge.tax_amount));
+  const roomCharges = sum(
+    charges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount),
+  );
+  const addOnCharges = sum(
+    charges.filter((charge) => charge.category !== "ROOM").map((charge) => charge.amount),
+  );
+  const taxTotal = sum(charges.map((charge) => charge.tax_amount));
+  const { depositLiability, paymentsReceived, credits, hasOtaCollect } = creditTotals(payments);
+
+  return {
+    reservation,
+    guest,
+    room: roomOf(dataset, reservation.room_id) ?? null,
+    roomType:
+      dataset.roomTypes.find((type) => type.id === reservation.room_type_id) ?? dataset.roomTypes[0],
+    property: dataset.property,
+    charges,
+    payments,
+    summary: {
+      chargesTotal,
+      roomCharges,
+      addOnCharges,
+      taxTotal,
+      depositLiability,
+      paymentsReceived,
+      balanceDue: Math.max(0, Math.round((chargesTotal - credits) * 100) / 100),
+      hasOtaCollect,
+      otaReceivable:
+        dataset.receivables.find((item) => item.reservation_id === reservation.id) ?? null,
+    },
+  };
+}
+
+export function buildFinance(dataset: Dataset, permissions: string[]): FinanceData {
+  const activeShift = dataset.shifts.find((shift) => shift.status === "OPEN") ?? null;
+  const receivables = dataset.receivables
+    .map((receivable) => {
+      const reservation = dataset.reservations.find((item) => item.id === receivable.reservation_id);
+      const guest = reservation ? guestOf(dataset, reservation.guest_id) : undefined;
+      return {
+        id: receivable.id,
+        reservationId: receivable.reservation_id,
+        reservationCode: reservation?.code ?? "—",
+        guestName: guest?.full_name ?? "Guest",
+        otaName: receivable.ota_name,
+        amount: receivable.amount,
+        status: receivable.status,
+        bankReference: receivable.bank_reference,
+        settledAt: receivable.settled_at,
+        checkOut: reservation?.check_out ?? "",
+      };
+    })
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "UNSETTLED" ? -1 : 1;
+      return b.checkOut.localeCompare(a.checkOut);
+    });
+
+  return {
+    activeShift,
+    activeShiftPaymentCount: activeShift
+      ? dataset.payments.filter((payment) => payment.shift_id === activeShift.id).length
+      : 0,
+    shifts: [...dataset.shifts].sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
+    receivables,
+    otaNames: [...new Set(receivables.map((item) => item.otaName))].sort(),
+    permissions,
+  };
+}
+
+export function buildSettings(dataset: Dataset): SettingsData {
+  return {
+    property: dataset.property,
+    roles: dataset.roles.map((role) => ({
+      ...role,
+      staffCount: dataset.staff.filter((member) => member.role_id === role.id).length,
+    })),
+    roomTypes: dataset.roomTypes,
+    rooms: dataset.rooms.map((room) => ({
+      ...room,
+      roomTypeName: dataset.roomTypes.find((type) => type.id === room.room_type_id)?.name ?? "—",
+    })),
+    ratePlans: dataset.ratePlans,
+    staff: dataset.staff,
+  };
+}
+
+const overlaps = (reservation: Reservation, from: string, to: string) =>
+  reservation.status !== "CANCELLED" &&
+  reservation.status !== "NO_SHOW" &&
+  reservation.check_in < to &&
+  reservation.check_out > from;
+
+function nightsInRange(checkIn: string, checkOut: string, from: string, to: string) {
+  const start = checkIn > from ? checkIn : from;
+  const end = checkOut < to ? checkOut : to;
+  if (end <= start) return 0;
+  return nightsBetween(start, end);
+}
+
+export function buildReport(
+  dataset: Dataset,
+  module: ReportModule,
+  from: string,
+  to: string,
+): ReportData {
+  const days = eachDate(from, to).length;
+  const inRange = (iso: string) => iso.slice(0, 10) >= from && iso.slice(0, 10) <= to;
+
+  if (module === "occupancy") {
+    const sellableRooms = dataset.rooms.filter((room) => room.status !== "OUT_OF_ORDER").length;
+    const availableNights = sellableRooms * days;
+    const reservations = dataset.reservations.filter((reservation) => overlaps(reservation, from, to));
+    const soldNights = sum(
+      reservations.map((reservation) => nightsInRange(reservation.check_in, reservation.check_out, from, to)),
+    );
+    const roomRevenueOf = (reservation: Reservation) => {
+      const nights = nightsInRange(reservation.check_in, reservation.check_out, from, to);
+      if (!nights || !reservation.nights) return 0;
+      return (reservation.room_total * nights) / reservation.nights;
+    };
+    const roomRevenue = sum(reservations.map(roomRevenueOf));
+    const occupancy = availableNights ? (soldNights / availableNights) * 100 : 0;
+    const adr = soldNights ? roomRevenue / soldNights : 0;
+    const revpar = availableNights ? roomRevenue / availableNights : 0;
+
+    const bySource = new Map<string, { nights: number; revenue: number }>();
+    for (const reservation of reservations) {
+      const key = reservation.source === "OTA" ? reservation.ota_name ?? "OTA" : reservation.source;
+      const entry = bySource.get(key) ?? { nights: 0, revenue: 0 };
+      entry.nights += nightsInRange(reservation.check_in, reservation.check_out, from, to);
+      entry.revenue += roomRevenueOf(reservation);
+      bySource.set(key, entry);
+    }
+
+    return {
+      module,
+      from,
+      to,
+      metrics: [
+        { label: "Occupancy", value: `${formatNumber(occupancy, 1)}%` },
+        { label: "ADR", value: formatIDR(adr) },
+        { label: "RevPAR", value: formatIDR(revpar) },
+        { label: "Room nights sold", value: formatNumber(soldNights) },
+        { label: "Available room nights", value: formatNumber(availableNights) },
+      ],
+      tables: [
+        {
+          title: "Source breakdown",
+          columns: ["Source", "Room nights", "Revenue"],
+          rows: [...bySource.entries()]
+            .sort((a, b) => b[1].revenue - a[1].revenue)
+            .map(([source, entry]) => [source, formatNumber(entry.nights), formatIDR(entry.revenue)]),
+        },
+        {
+          title: "Reservation detail",
+          columns: ["Code", "Guest", "Room", "Nights", "Total"],
+          rows: reservations
+            .slice(0, 40)
+            .map((reservation) => [
+              reservation.code,
+              guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+              roomOf(dataset, reservation.room_id)?.room_number ?? "—",
+              formatNumber(nightsInRange(reservation.check_in, reservation.check_out, from, to)),
+              formatIDR(reservation.total_amount),
+            ]),
+        },
+      ],
+    };
+  }
+
+  if (module === "revenue") {
+    const charges = dataset.charges.filter((charge) => inRange(charge.created_at));
+    const payments = dataset.payments.filter((payment) => inRange(payment.created_at));
+    const roomGross = sum(
+      charges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount + charge.tax_amount),
+    );
+    const addOnGross = sum(
+      charges.filter((charge) => charge.category !== "ROOM").map((charge) => charge.amount + charge.tax_amount),
+    );
+    const taxCollected = sum(charges.map((charge) => charge.tax_amount));
+
+    const byCategory = new Map<string, number>();
+    for (const charge of charges) {
+      byCategory.set(
+        charge.category,
+        (byCategory.get(charge.category) ?? 0) + charge.amount + charge.tax_amount,
+      );
+    }
+    const byMethod = new Map<string, number>();
+    for (const payment of payments) {
+      byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + payment.amount);
+    }
+
+    return {
+      module,
+      from,
+      to,
+      metrics: [
+        { label: "Room revenue", value: formatIDR(roomGross) },
+        { label: "Add-on revenue", value: formatIDR(addOnGross) },
+        { label: "Total revenue", value: formatIDR(roomGross + addOnGross) },
+        { label: "Tax & service", value: formatIDR(taxCollected) },
+        { label: "Cashier collection", value: formatIDR(sum(payments.map((payment) => payment.amount))) },
+      ],
+      tables: [
+        {
+          title: "Revenue by category",
+          columns: ["Category", "Gross"],
+          rows: [...byCategory.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([category, value]) => [category.replaceAll("_", " "), formatIDR(value)]),
+        },
+        {
+          title: "Payments by method",
+          columns: ["Method", "Amount"],
+          rows: [...byMethod.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([method, value]) => [method.replaceAll("_", " "), formatIDR(value)]),
+        },
+        {
+          title: "Shift handover history",
+          columns: ["Opened", "Closed", "Expected", "Actual", "Variance", "Status"],
+          rows: dataset.shifts
+            .filter((shift) => shift.opened_at.slice(0, 10) >= from && shift.opened_at.slice(0, 10) <= to)
+            .map((shift) => [
+              shift.opened_at.slice(0, 16).replace("T", " "),
+              shift.closed_at ? shift.closed_at.slice(0, 16).replace("T", " ") : "—",
+              shift.expected_cash === null ? "—" : formatIDR(shift.expected_cash),
+              shift.actual_cash === null ? "—" : formatIDR(shift.actual_cash),
+              shift.variance === null ? "—" : formatIDR(shift.variance),
+              shift.status.replaceAll("_", " "),
+            ]),
+        },
+      ],
+    };
+  }
+
+  if (module === "receivables") {
+    const rows = dataset.receivables.filter((receivable) => inRange(receivable.created_at));
+    const unsettled = rows.filter((receivable) => receivable.status === "UNSETTLED");
+    const settled = rows.filter((receivable) => receivable.status === "SETTLED");
+
+    return {
+      module,
+      from,
+      to,
+      metrics: [
+        { label: "Unsettled", value: formatIDR(sum(unsettled.map((item) => item.amount))) },
+        { label: "Settled", value: formatIDR(sum(settled.map((item) => item.amount))) },
+        { label: "Open items", value: formatNumber(unsettled.length) },
+        { label: "Settled items", value: formatNumber(settled.length) },
+      ],
+      tables: [
+        {
+          title: "OTA receivable ledger",
+          columns: ["OTA", "Reservation", "Guest", "Amount", "Status", "Bank ref"],
+          rows: rows.map((receivable) => {
+            const reservation = dataset.reservations.find((item) => item.id === receivable.reservation_id);
+            return [
+              receivable.ota_name,
+              reservation?.code ?? "—",
+              reservation ? guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest" : "Guest",
+              formatIDR(receivable.amount),
+              receivable.status,
+              receivable.bank_reference ?? "—",
+            ];
+          }),
+        },
+      ],
+    };
+  }
+
+  if (module === "tax") {
+    const charges = dataset.charges.filter((charge) => inRange(charge.created_at));
+    const serviceCharge = sum(
+      charges.map((charge) => taxBreakdown(charge.amount, taxConfig(dataset.property)).serviceCharge),
+    );
+    const pb1 = sum(charges.map((charge) => taxBreakdown(charge.amount, taxConfig(dataset.property)).pb1));
+    const base = sum(charges.map((charge) => charge.amount));
+
+    const byCategory = new Map<string, { base: number; tax: number }>();
+    for (const charge of charges) {
+      const tax = taxBreakdown(charge.amount, taxConfig(dataset.property));
+      const entry = byCategory.get(charge.category) ?? { base: 0, tax: 0 };
+      entry.base += charge.amount;
+      entry.tax += tax.serviceCharge + tax.pb1;
+      byCategory.set(charge.category, entry);
+    }
+
+    return {
+      module,
+      from,
+      to,
+      metrics: [
+        { label: "Service charge", value: formatIDR(serviceCharge) },
+        { label: `PB1 (${formatNumber(dataset.property.pb1_rate)}%)`, value: formatIDR(pb1) },
+        { label: "Total tax", value: formatIDR(serviceCharge + pb1) },
+        { label: "Taxable base", value: formatIDR(base) },
+        { label: "Tax mode", value: dataset.property.tax_mode },
+      ],
+      tables: [
+        {
+          title: "Tax by category",
+          columns: ["Category", "Base", "Service + PB1"],
+          rows: [...byCategory.entries()]
+            .sort((a, b) => b[1].base - a[1].base)
+            .map(([category, entry]) => [
+              category.replaceAll("_", " "),
+              formatIDR(entry.base),
+              formatIDR(entry.tax),
+            ]),
+        },
+      ],
+    };
+  }
+
+  const logs = dataset.housekeeping.filter((log) => inRange(log.started_at));
+  const completed = logs.filter((log) => log.completed_at);
+  const durations = completed.map((log) => log.duration_minutes ?? 0);
+  const average = durations.length ? sum(durations) / durations.length : 0;
+
+  const byStaff = new Map<string, { rooms: number; minutes: number }>();
+  for (const log of completed) {
+    const staffMember = dataset.staff.find((member) => member.id === log.staff_id);
+    const key = staffMember?.full_name ?? "Unassigned";
+    const entry = byStaff.get(key) ?? { rooms: 0, minutes: 0 };
+    entry.rooms += 1;
+    entry.minutes += log.duration_minutes ?? 0;
+    byStaff.set(key, entry);
+  }
+
+  const oooRooms = dataset.rooms.filter((room) => room.status === "OUT_OF_ORDER");
+
+  return {
+    module,
+    from,
+    to,
+    metrics: [
+      { label: "Rooms cleaned", value: formatNumber(completed.length) },
+      { label: "Avg duration", value: `${formatNumber(average, 1)} min` },
+      { label: "Open tasks", value: formatNumber(logs.filter((log) => !log.completed_at).length) },
+      { label: "OOO rooms", value: formatNumber(oooRooms.length) },
+    ],
+    tables: [
+      {
+        title: "Staff performance",
+        columns: ["Staff", "Rooms cleaned", "Avg duration"],
+        rows: [...byStaff.entries()].map(([name, entry]) => [
+          name,
+          formatNumber(entry.rooms),
+          `${formatNumber(entry.rooms ? entry.minutes / entry.rooms : 0, 1)} min`,
+        ]),
+      },
+      {
+        title: "Cleaning log",
+        columns: ["Room", "Staff", "Started", "Duration", "Notes"],
+        rows: logs.map((log) => [
+          roomOf(dataset, log.room_id)?.room_number ?? "—",
+          dataset.staff.find((member) => member.id === log.staff_id)?.full_name ?? "—",
+          log.started_at.slice(0, 16).replace("T", " "),
+          log.duration_minutes === null ? "In progress" : `${log.duration_minutes} min`,
+          log.notes ?? "—",
+        ]),
+      },
+      {
+        title: "Out of order & notes",
+        columns: ["Room", "Status", "Reason / notes"],
+        rows: [
+          ...oooRooms.map((room) => [room.room_number, "OUT_OF_ORDER", room.ooo_reason ?? "—"]),
+          ...dataset.rooms
+            .filter((room) => room.status !== "OUT_OF_ORDER" && room.notes)
+            .map((room) => [room.room_number, room.status, room.notes ?? "—"]),
+        ],
+      },
+    ],
+  };
+}

@@ -1,0 +1,224 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { normalisePermissions } from "@/lib/permissions";
+import type { TaxMode } from "@/lib/types";
+import {
+  actionContext,
+  readList,
+  readNumber,
+  readText,
+  type ActionState,
+} from "./_context";
+
+const SETTINGS_PATHS = ["/settings", "/dashboard", "/rooms", "/finance", "/reports"];
+
+function revalidateSettings() {
+  for (const path of SETTINGS_PATHS) revalidatePath(path);
+}
+
+export async function updateTaxConfig(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const pb1Rate = readNumber(formData, "pb1Rate", 10);
+  const serviceChargeRate = readNumber(formData, "serviceChargeRate", 0);
+  const serviceChargeEnabled = readText(formData, "serviceChargeEnabled") === "on";
+  const taxMode: TaxMode = readText(formData, "taxMode") === "INCLUSIVE" ? "INCLUSIVE" : "EXCLUSIVE";
+
+  if (pb1Rate < 0 || pb1Rate > 100) return { ok: false, message: "PB1 rate must be between 0 and 100." };
+  if (serviceChargeRate < 0 || serviceChargeRate > 100) {
+    return { ok: false, message: "Service charge must be between 0 and 100." };
+  }
+
+  const { error } = await supabase
+    .from("properties")
+    .update({
+      pb1_rate: pb1Rate,
+      service_charge_enabled: serviceChargeEnabled,
+      service_charge_rate: serviceChargeRate,
+      tax_mode: taxMode,
+      name: readText(formData, "propertyName") || viewer.property.name,
+      phone: readText(formData, "phone") || null,
+      address: readText(formData, "address") || null,
+    })
+    .eq("id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: "Property tax configuration saved." };
+}
+
+export async function createRoomType(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const name = readText(formData, "name");
+  const code = readText(formData, "code").toUpperCase();
+  const capacity = Math.max(1, Math.round(readNumber(formData, "capacity", 2)));
+  const baseRate = Math.max(0, readNumber(formData, "baseRate", 0));
+
+  if (!name || !code) return { ok: false, message: "Room type name and code are required." };
+
+  const { error } = await supabase.from("room_types").insert({
+    property_id: viewer.property.id,
+    name,
+    code,
+    capacity,
+    base_rate: baseRate,
+  });
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Room type ${name} created.` };
+}
+
+export async function createRoom(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const roomNumber = readText(formData, "roomNumber");
+  const floor = Math.round(readNumber(formData, "floor", 1));
+  const roomTypeId = readText(formData, "roomTypeId");
+  if (!roomNumber || !roomTypeId) return { ok: false, message: "Room number and room type are required." };
+
+  const { error } = await supabase.from("rooms").insert({
+    property_id: viewer.property.id,
+    room_number: roomNumber,
+    floor,
+    room_type_id: roomTypeId,
+    status: "CLEAN",
+  });
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Room ${roomNumber} added.` };
+}
+
+export async function createRatePlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const name = readText(formData, "name");
+  const code = readText(formData, "code").toUpperCase();
+  const modifierType = readText(formData, "modifierType") === "AMOUNT" ? "AMOUNT" : "PERCENT";
+  const modifierValue = readNumber(formData, "modifierValue", 0);
+  const roomTypeId = readText(formData, "roomTypeId") || null;
+
+  if (!name || !code) return { ok: false, message: "Rate plan name and code are required." };
+
+  const { error } = await supabase.from("rate_plans").insert({
+    property_id: viewer.property.id,
+    name,
+    code,
+    modifier_type: modifierType,
+    modifier_value: modifierValue,
+    room_type_id: roomTypeId,
+  });
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Rate plan ${name} created.` };
+}
+
+export async function createRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const name = readText(formData, "name");
+  const description = readText(formData, "description");
+  const permissions = normalisePermissions(readList(formData, "permissions"));
+
+  if (!name) return { ok: false, message: "Role name is required." };
+  if (permissions.length === 0) return { ok: false, message: "Pick at least one permission for the role." };
+
+  const { error } = await supabase.from("roles").insert({
+    property_id: viewer.property.id,
+    name,
+    description: description || null,
+    permissions,
+    is_system_owner: false,
+  });
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Role ${name} created.` };
+}
+
+export async function updateRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const roleId = readText(formData, "roleId");
+  const name = readText(formData, "name");
+  const description = readText(formData, "description");
+  const permissions = normalisePermissions(readList(formData, "permissions"));
+
+  const { data: role } = await supabase
+    .from("roles")
+    .select("*")
+    .eq("id", roleId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!role) return { ok: false, message: "Role not found." };
+  if (role.is_system_owner) {
+    return { ok: false, message: "The Owner system role is locked to prevent lock-out." };
+  }
+  if (!name) return { ok: false, message: "Role name is required." };
+  if (permissions.length === 0) return { ok: false, message: "Pick at least one permission for the role." };
+
+  const { error } = await supabase
+    .from("roles")
+    .update({ name, description: description || null, permissions })
+    .eq("id", roleId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Role ${name} updated.` };
+}
+
+export async function deleteRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const roleId = readText(formData, "roleId");
+  const { data: role } = await supabase
+    .from("roles")
+    .select("*")
+    .eq("id", roleId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!role) return { ok: false, message: "Role not found." };
+  if (role.is_system_owner) {
+    return { ok: false, message: "The Owner system role cannot be deleted." };
+  }
+  if (role.id === viewer.role.id) {
+    return { ok: false, message: "You cannot delete the role assigned to your own account." };
+  }
+
+  const { count } = await supabase
+    .from("staff")
+    .select("id", { count: "exact", head: true })
+    .eq("role_id", roleId);
+  if ((count ?? 0) > 0) {
+    return { ok: false, message: `Reassign the ${count} staff member(s) on this role before deleting it.` };
+  }
+
+  const { error } = await supabase
+    .from("roles")
+    .delete()
+    .eq("id", roleId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Role ${role.name} deleted.` };
+}

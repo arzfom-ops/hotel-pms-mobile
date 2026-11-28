@@ -1,0 +1,80 @@
+import { redirect } from "next/navigation";
+import { can, MODULES } from "./permissions";
+import { createDemoDataset } from "./demo-data";
+import { isSupabaseConfigured, createSupabaseServerClient } from "./supabase/server";
+import type { ModuleKey, Property, Role, StaffMember } from "./types";
+
+export interface Viewer {
+  userId: string;
+  staff: StaffMember;
+  property: Property;
+  role: Role;
+  permissions: string[];
+  isDemo: boolean;
+}
+
+export function demoViewer(): Viewer {
+  const dataset = createDemoDataset();
+  const role = dataset.roles.find((item) => item.is_system_owner) ?? dataset.roles[0];
+  return {
+    userId: dataset.currentStaff.id,
+    staff: dataset.currentStaff,
+    property: dataset.property,
+    role,
+    permissions: role.permissions,
+    isDemo: true,
+  };
+}
+
+export async function getViewer(): Promise<Viewer | null> {
+  if (!isSupabaseConfigured()) return demoViewer();
+
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const { data: staffRow } = await supabase
+    .from("staff")
+    .select("*")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (!staffRow) return null;
+
+  const [{ data: roleRow }, { data: propertyRow }] = await Promise.all([
+    supabase.from("roles").select("*").eq("id", staffRow.role_id).maybeSingle(),
+    supabase.from("properties").select("*").eq("id", staffRow.property_id).maybeSingle(),
+  ]);
+  if (!roleRow || !propertyRow) return null;
+
+  const staff = staffRow as unknown as StaffMember;
+  const role = roleRow as unknown as Role;
+  const property = propertyRow as unknown as Property;
+
+  return {
+    userId: user.id,
+    staff,
+    property,
+    role,
+    permissions: Array.isArray(role.permissions) ? role.permissions : [],
+    isDemo: false,
+  };
+}
+
+export async function requireViewer(): Promise<Viewer> {
+  const viewer = await getViewer();
+  if (!viewer) redirect("/login");
+  return viewer;
+}
+
+export function requireModule(viewer: Viewer, module: ModuleKey): void {
+  if (can(viewer.permissions, module)) return;
+  const fallback = MODULES.find((item) => can(viewer.permissions, item.permission));
+  redirect(fallback ? fallback.href : "/login");
+}
+
+export function requireAction(viewer: Viewer, action: string): void {
+  if (can(viewer.permissions, action)) return;
+  redirect("/dashboard?error=forbidden");
+}

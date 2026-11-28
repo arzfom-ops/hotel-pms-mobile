@@ -1,0 +1,572 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Building2,
+  DoorOpen,
+  KeyRound,
+  Layers,
+  LogOut,
+  Lock,
+  Plus,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { ActionForm } from "@/components/ui/action-form";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { Badge, RoomStatusBadge } from "@/components/ui/badge";
+import { EmptyState, Field, PageHeader } from "@/components/ui/primitives";
+import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
+import { ALL_PERMISSIONS, can } from "@/lib/permissions";
+import { formatIDR } from "@/lib/format";
+import type { Role, SettingsData } from "@/lib/types";
+import { signOut } from "@/app/actions/auth";
+import {
+  createRatePlan,
+  createRole,
+  createRoom,
+  createRoomType,
+  deleteRole,
+  updateRole,
+  updateTaxConfig,
+} from "@/app/actions/settings";
+
+type Tab = "property" | "types" | "rooms" | "rates" | "roles" | "team";
+
+const TABS: { key: Tab; label: string; icon: typeof Building2 }[] = [
+  { key: "property", label: "Property", icon: Building2 },
+  { key: "types", label: "Types", icon: Layers },
+  { key: "rooms", label: "Rooms", icon: DoorOpen },
+  { key: "rates", label: "Rates", icon: KeyRound },
+  { key: "roles", label: "Roles", icon: ShieldCheck },
+  { key: "team", label: "Team", icon: Users },
+];
+
+export function SettingsClient({
+  data,
+  permissions,
+  isDemo,
+}: {
+  data: SettingsData;
+  permissions: string[];
+  isDemo: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>("property");
+  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "role">(null);
+  const [editingRole, setEditingRole] = useState<Role | null>(null);
+
+  const canManage = can(permissions, "settings.manage");
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow="Configuration"
+        title="Settings"
+        subtitle={data.property.name}
+        action={<Badge tone="indigo">{data.roles.length} roles</Badge>}
+      />
+
+      <div className="grid grid-cols-3 gap-1.5">
+        {TABS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setTab(item.key)}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-[11px] font-semibold transition ${
+              tab === item.key ? "bg-primary text-white" : "bg-surface text-slate-500 ring-1 ring-inset ring-line"
+            }`}
+          >
+            <item.icon className="h-3.5 w-3.5" />
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {!canManage ? (
+        <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          <Lock className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+          Your role can view configuration but not change it. Ask the Owner for “Manage property & master data”.
+        </p>
+      ) : null}
+
+      {tab === "property" ? <PropertySection data={data} canManage={canManage} /> : null}
+      {tab === "types" ? (
+        <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
+      ) : null}
+      {tab === "rooms" ? (
+        <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
+      ) : null}
+      {tab === "rates" ? (
+        <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
+      ) : null}
+      {tab === "roles" ? (
+        <RoleSection
+          data={data}
+          canManage={canManage}
+          onCreate={() => setSheet("role")}
+          onEdit={(role) => setEditingRole(role)}
+        />
+      ) : null}
+      {tab === "team" ? <TeamSection data={data} /> : null}
+
+      <section className={`${cardClass} p-3.5`}>
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Channel manager API</h2>
+        <p className="mt-1 text-[11px] text-muted">
+          Send this key in the <code className="rounded bg-canvas px-1">x-cm-api-key</code> header when calling{" "}
+          <code className="rounded bg-canvas px-1">/api/v1/cm/ari</code> and{" "}
+          <code className="rounded bg-canvas px-1">/api/v1/cm/webhook</code>.
+        </p>
+        <p className="mt-2 break-all rounded-lg bg-canvas px-3 py-2 font-mono text-[11px] text-ink">
+          {data.property.cm_api_key}
+        </p>
+      </section>
+
+      <form action={signOut}>
+        <button type="submit" className={`${secondaryButton} w-full text-xs text-rose-600`}>
+          <LogOut className="h-3.5 w-3.5" /> {isDemo ? "Back to sign in" : "Sign out"}
+        </button>
+      </form>
+
+      <BottomSheet open={sheet === "roomType"} onClose={() => setSheet(null)} title="New room type">
+        <ActionForm action={createRoomType} submitLabel="Create room type" onSuccess={() => setSheet(null)}>
+          <Field label="Name">
+            <input className={inputClass} name="name" placeholder="Superior" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Code">
+              <input className={inputClass} name="code" placeholder="SUP" required />
+            </Field>
+            <Field label="Capacity">
+              <input className={inputClass} type="number" name="capacity" min={1} defaultValue={2} />
+            </Field>
+          </div>
+          <Field label="Base rate / night">
+            <input className={inputClass} name="baseRate" inputMode="numeric" placeholder="450000" required />
+          </Field>
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet open={sheet === "room"} onClose={() => setSheet(null)} title="New physical room">
+        <ActionForm action={createRoom} submitLabel="Add room" onSuccess={() => setSheet(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Room number">
+              <input className={inputClass} name="roomNumber" placeholder="208" required />
+            </Field>
+            <Field label="Floor">
+              <input className={inputClass} type="number" name="floor" min={1} defaultValue={2} />
+            </Field>
+          </div>
+          <Field label="Room type">
+            <select className={inputClass} name="roomTypeId" required>
+              {data.roomTypes.map((type) => (
+                <option key={type.id} value={type.id}>
+                  {type.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet open={sheet === "ratePlan"} onClose={() => setSheet(null)} title="New rate plan">
+        <ActionForm action={createRatePlan} submitLabel="Create rate plan" onSuccess={() => setSheet(null)}>
+          <Field label="Name">
+            <input className={inputClass} name="name" placeholder="Corporate Rate" required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Code">
+              <input className={inputClass} name="code" placeholder="CORP" required />
+            </Field>
+            <Field label="Room type (optional)">
+              <select className={inputClass} name="roomTypeId">
+                <option value="">All room types</option>
+                {data.roomTypes.map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {type.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Modifier">
+              <select className={inputClass} name="modifierType">
+                <option value="PERCENT">Percent</option>
+                <option value="AMOUNT">Amount</option>
+              </select>
+            </Field>
+            <Field label="Value" hint="Use negative numbers for discounts.">
+              <input className={inputClass} name="modifierValue" inputMode="numeric" placeholder="-10" />
+            </Field>
+          </div>
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet open={sheet === "role"} onClose={() => setSheet(null)} title="New custom role">
+        <ActionForm action={createRole} submitLabel="Create role" onSuccess={() => setSheet(null)}>
+          <Field label="Role name">
+            <input className={inputClass} name="name" placeholder="Night Auditor" required />
+          </Field>
+          <Field label="Description">
+            <input className={inputClass} name="description" placeholder="Overnight front desk" />
+          </Field>
+          <PermissionChecklist />
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editingRole !== null}
+        onClose={() => setEditingRole(null)}
+        title={editingRole ? `Edit ${editingRole.name}` : "Edit role"}
+        subtitle={editingRole?.is_system_owner ? "System role — locked to prevent lock-out" : undefined}
+      >
+        {editingRole ? (
+          editingRole.is_system_owner ? (
+            <div className="space-y-3">
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                The Owner role always keeps every permission and cannot be deleted or downgraded.
+              </p>
+              <PermissionChecklist role={editingRole} disabled />
+            </div>
+          ) : (
+            <ActionForm
+              action={updateRole}
+              submitLabel="Save role"
+              onSuccess={() => setEditingRole(null)}
+            >
+              <input type="hidden" name="roleId" value={editingRole.id} />
+              <Field label="Role name">
+                <input className={inputClass} name="name" defaultValue={editingRole.name} required />
+              </Field>
+              <Field label="Description">
+                <input className={inputClass} name="description" defaultValue={editingRole.description ?? ""} />
+              </Field>
+              <PermissionChecklist role={editingRole} />
+            </ActionForm>
+          )
+        ) : null}
+      </BottomSheet>
+    </div>
+  );
+}
+
+function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled?: boolean }) {
+  const groups = [...new Set(ALL_PERMISSIONS.map((item) => item.group))];
+  return (
+    <div className="space-y-3">
+      <span className={labelClass}>Permissions</span>
+      {groups.map((group) => (
+        <fieldset key={group} className="rounded-xl bg-canvas p-3">
+          <legend className="px-1 text-[10px] font-bold uppercase tracking-wide text-muted">{group}</legend>
+          <div className="mt-1 space-y-1.5">
+            {ALL_PERMISSIONS.filter((item) => item.group === group).map((item) => (
+              <label key={item.key} className="flex items-start gap-2 text-[11px] text-ink">
+                <input
+                  type="checkbox"
+                  name="permissions"
+                  value={item.key}
+                  defaultChecked={role ? role.permissions.includes(item.key) : false}
+                  disabled={disabled}
+                  className="mt-0.5 h-4 w-4 rounded border-line text-primary"
+                />
+                <span>
+                  {item.label}
+                  <span className="block text-[10px] text-muted">{item.key}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+    </div>
+  );
+}
+
+function PropertySection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
+  return (
+    <section className={`${cardClass} p-3.5`}>
+      <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Tax configuration</h2>
+      <p className="mt-1 text-[11px] text-muted">
+        Snapshotted into every new booking: PB1 {data.property.pb1_rate}% · service charge{" "}
+        {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"} ·{" "}
+        {data.property.tax_mode.toLowerCase()}.
+      </p>
+      <ActionForm action={updateTaxConfig} submitLabel="Save configuration" className="mt-3 space-y-3">
+        <fieldset disabled={!canManage} className="space-y-3 disabled:opacity-70">
+          <Field label="Property name">
+            <input className={inputClass} name="propertyName" defaultValue={data.property.name} required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Phone">
+              <input className={inputClass} name="phone" defaultValue={data.property.phone ?? ""} />
+            </Field>
+            <Field label="PB1 %">
+              <input
+                className={inputClass}
+                name="pb1Rate"
+                inputMode="decimal"
+                defaultValue={String(data.property.pb1_rate)}
+              />
+            </Field>
+          </div>
+          <Field label="Address">
+            <input className={inputClass} name="address" defaultValue={data.property.address ?? ""} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Service charge %">
+              <input
+                className={inputClass}
+                name="serviceChargeRate"
+                inputMode="decimal"
+                defaultValue={String(data.property.service_charge_rate)}
+              />
+            </Field>
+            <Field label="Tax mode" hint="Exclusive adds tax on top; inclusive embeds it.">
+              <select className={inputClass} name="taxMode" defaultValue={data.property.tax_mode}>
+                <option value="EXCLUSIVE">Exclusive</option>
+                <option value="INCLUSIVE">Inclusive</option>
+              </select>
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 rounded-xl bg-canvas px-3 py-2.5 text-[11px] font-semibold text-ink">
+            <input
+              type="checkbox"
+              name="serviceChargeEnabled"
+              defaultChecked={data.property.service_charge_enabled}
+              className="h-4 w-4 rounded border-line text-primary"
+            />
+            Apply service charge on room and add-on charges
+          </label>
+        </fieldset>
+      </ActionForm>
+    </section>
+  );
+}
+
+function RoomTypeSection({
+  data,
+  canManage,
+  onAdd,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onAdd: () => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Master room types</h2>
+        {canManage ? (
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        ) : null}
+      </div>
+      {data.roomTypes.length === 0 ? (
+        <EmptyState title="No room types yet" hint="Add a type before creating physical rooms." />
+      ) : (
+        data.roomTypes.map((type) => (
+          <article key={type.id} className={`${cardClass} flex items-center justify-between p-3`}>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-ink">
+                {type.name} <span className="font-mono text-[10px] text-muted">{type.code}</span>
+              </p>
+              <p className="truncate text-[10px] text-muted">
+                {type.capacity} guests · {type.description ?? "—"}
+              </p>
+            </div>
+            <p className="tnum text-xs font-semibold text-ink">{formatIDR(type.base_rate)}</p>
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+
+function RoomSection({
+  data,
+  canManage,
+  onAdd,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onAdd: () => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Physical rooms ({data.rooms.length})</h2>
+        {canManage ? (
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {data.rooms.map((room) => (
+          <article key={room.id} className={`${cardClass} p-2.5`}>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-ink">{room.room_number}</p>
+              <span className="text-[9px] font-semibold uppercase tracking-wide text-muted">F{room.floor}</span>
+            </div>
+            <p className="mt-0.5 truncate text-[10px] text-muted">{room.roomTypeName}</p>
+            <div className="mt-1.5">
+              <RoomStatusBadge status={room.status} />
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function RatePlanSection({
+  data,
+  canManage,
+  onAdd,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onAdd: () => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Rate plans</h2>
+        {canManage ? (
+          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        ) : null}
+      </div>
+      {data.ratePlans.map((plan) => (
+        <article key={plan.id} className={`${cardClass} flex items-center justify-between p-3`}>
+          <div>
+            <p className="text-xs font-bold text-ink">
+              {plan.name} <span className="font-mono text-[10px] text-muted">{plan.code}</span>
+            </p>
+            <p className="text-[10px] text-muted">
+              {plan.room_type_id
+                ? data.roomTypes.find((type) => type.id === plan.room_type_id)?.name ?? "Room type"
+                : "All room types"}
+            </p>
+          </div>
+          <Badge tone={plan.is_active ? "emerald" : "slate"}>
+            {plan.modifier_type === "PERCENT"
+              ? `${plan.modifier_value > 0 ? "+" : ""}${plan.modifier_value}%`
+              : formatIDR(plan.modifier_value)}
+          </Badge>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function RoleSection({
+  data,
+  canManage,
+  onCreate,
+  onEdit,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onCreate: () => void;
+  onEdit: (role: Role) => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-muted">Custom roles</h2>
+        {canManage ? (
+          <button type="button" onClick={onCreate} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-white">
+            <Plus className="h-3.5 w-3.5" /> New role
+          </button>
+        ) : null}
+      </div>
+      {data.roles.map((role) => {
+        const modules = role.permissions.filter((permission) =>
+          ["today", "rooms", "finance", "reports", "settings"].includes(permission),
+        );
+        return (
+          <article key={role.id} className={`${cardClass} p-3`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  {role.name}
+                  {role.is_system_owner ? <Badge tone="indigo">System owner</Badge> : null}
+                </p>
+                <p className="truncate text-[10px] text-muted">{role.description ?? "No description"}</p>
+              </div>
+              <Badge tone="slate">{role.staffCount} staff</Badge>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {modules.map((module) => (
+                <span key={module} className="rounded bg-primary-soft px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">
+                  {module}
+                </span>
+              ))}
+              {role.permissions.length - modules.length > 0 ? (
+                <span className="rounded bg-canvas px-1.5 py-0.5 text-[9px] font-semibold text-muted">
+                  +{role.permissions.length - modules.length} actions
+                </span>
+              ) : null}
+            </div>
+            {canManage ? (
+              <div className="mt-2.5 flex gap-2">
+                <button type="button" onClick={() => onEdit(role)} className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink">
+                  {role.is_system_owner ? <Lock className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+                  {role.is_system_owner ? "View" : "Edit"}
+                </button>
+                {!role.is_system_owner ? (
+                  <ActionForm
+                    action={deleteRole}
+                    className="flex-1"
+                    submitLabel="Delete"
+                    pendingLabel="Deleting…"
+                    submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+                    confirmMessage={`Delete the ${role.name} role? Staff members must be reassigned first.`}
+                  >
+                    <input type="hidden" name="roleId" value={role.id} />
+                  </ActionForm>
+                ) : null}
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
+      <p className="px-1 text-[10px] text-muted">
+        The Owner role is protected: it always keeps every permission, cannot be deleted, and cannot be
+        reassigned away from lock-out.
+      </p>
+    </section>
+  );
+}
+
+function TeamSection({ data }: { data: SettingsData }) {
+  return (
+    <section className="space-y-2">
+      <h2 className="px-1 text-xs font-bold uppercase tracking-wide text-muted">Team ({data.staff.length})</h2>
+      {data.staff.map((member) => {
+        const role = data.roles.find((item) => item.id === member.role_id);
+        return (
+          <article key={member.id} className={`${cardClass} flex items-center justify-between p-3`}>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-ink">{member.full_name}</p>
+              <p className="truncate text-[10px] text-muted">{member.email}</p>
+            </div>
+            <div className="flex flex-col items-end gap-1">
+              <Badge tone={role?.is_system_owner ? "indigo" : "blue"}>{role?.name ?? "—"}</Badge>
+              <span className="text-[9px] font-semibold uppercase tracking-wide text-muted">
+                {member.is_active ? "Active" : "Inactive"}
+              </span>
+            </div>
+          </article>
+        );
+      })}
+      <p className="px-1 text-[10px] text-muted">
+        Staff accounts are created in Supabase Auth; assign the matching role to each account in the
+        <code className="mx-1 rounded bg-surface px-1">staff</code> table.
+      </p>
+    </section>
+  );
+}
