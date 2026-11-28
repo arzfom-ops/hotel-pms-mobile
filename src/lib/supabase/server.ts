@@ -1,16 +1,11 @@
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
+import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/config";
 
-export const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-export const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+export const supabaseUrl = SUPABASE_URL;
+export const supabaseAnonKey = SUPABASE_ANON_KEY;
 
-export function isSupabaseConfigured(): boolean {
-  return (
-    supabaseUrl.startsWith("http") &&
-    supabaseAnonKey.length > 20 &&
-    !supabaseUrl.includes("your-project")
-  );
-}
+export { isSupabaseConfigured };
 
 export async function createSupabaseServerClient() {
   if (!isSupabaseConfigured()) {

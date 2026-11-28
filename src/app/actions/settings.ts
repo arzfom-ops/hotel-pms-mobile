@@ -1,5 +1,6 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { normalisePermissions } from "@/lib/permissions";
 import type { TaxMode } from "@/lib/types";
@@ -221,4 +222,23 @@ export async function deleteRole(_prev: ActionState, formData: FormData): Promis
 
   revalidateSettings();
   return { ok: true, message: `Role ${role.name} deleted.` };
+}
+
+export async function regenerateCmApiKey(): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const cmApiKey = randomBytes(24).toString("hex");
+  const { error } = await supabase
+    .from("properties")
+    .update({ cm_api_key: cmApiKey })
+    .eq("id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return {
+    ok: true,
+    message: "Channel manager API key regenerated. Update every connected channel manager with the new key.",
+  };
 }
