@@ -51,9 +51,9 @@ setup should also run `supabase/migrations/0002_cm_api_key_auth.sql`.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (RLS enforced) |
 
-Both values are read through `src/lib/config.ts`, which falls back to string placeholders in that file
-when the environment variables are absent. Fill the placeholders directly in the file if you are not
-using Vercel Environment Variables. The service role key is never used.
+Both values are read from `process.env` in `src/lib/supabase/env.ts`. There are no credentials in the
+repository: local development uses `.env.local`, and CI injects them from GitHub Secrets. The service
+role key is never used.
 
 ### Demo mode
 
