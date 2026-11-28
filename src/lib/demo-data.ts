@@ -1,0 +1,820 @@
+import { addDays, nightsBetween, todayInTz } from "./format";
+import { computeCharges, taxBreakdown } from "./charges";
+import type {
+  DailyAri,
+  Dataset,
+  FolioCharge,
+  Guest,
+  HousekeepingLog,
+  OtaReceivable,
+  Payment,
+  Property,
+  RatePlan,
+  Reservation,
+  Role,
+  Room,
+  RoomType,
+  Shift,
+  StaffMember,
+} from "./types";
+
+const PROPERTY_ID = "11111111-1111-4111-8111-111111111111";
+
+const property: Property = {
+  id: PROPERTY_ID,
+  name: "Hotel Melina Nusantara",
+  legal_name: "PT Melina Nusantara Hospitality",
+  address: "Jl. Kaliurang Km. 5 No. 88, Sleman, Yogyakarta",
+  phone: "+62 274 881 234",
+  email: "frontdesk@melinanusantara.id",
+  timezone: "Asia/Jakarta",
+  currency: "IDR",
+  pb1_rate: 10,
+  service_charge_enabled: true,
+  service_charge_rate: 5,
+  tax_mode: "EXCLUSIVE",
+  cm_api_key: "demo-cm-api-key",
+};
+
+const roles: Role[] = [
+  {
+    id: "role-owner",
+    property_id: PROPERTY_ID,
+    name: "Owner",
+    description: "Full access to every module. System role, cannot be deleted.",
+    is_system_owner: true,
+    permissions: [
+      "today",
+      "rooms",
+      "finance",
+      "reports",
+      "settings",
+      "fo.actions",
+      "hk.actions",
+      "finance.verify",
+      "settings.manage",
+      "reports.export",
+    ],
+  },
+  {
+    id: "role-fo",
+    property_id: PROPERTY_ID,
+    name: "Front Office",
+    description: "Arrivals, departures, walk-in bookings and folio cashiering.",
+    is_system_owner: false,
+    permissions: ["today", "rooms", "finance", "reports", "fo.actions", "reports.export"],
+  },
+  {
+    id: "role-hk",
+    property_id: PROPERTY_ID,
+    name: "Housekeeping",
+    description: "Room cleaning, OOO reporting and housekeeping history.",
+    is_system_owner: false,
+    permissions: ["today", "rooms", "hk.actions"],
+  },
+  {
+    id: "role-fin",
+    property_id: PROPERTY_ID,
+    name: "Finance",
+    description: "Shift handover verification, OTA receivables and financial reports.",
+    is_system_owner: false,
+    permissions: ["finance", "reports", "finance.verify", "reports.export"],
+  },
+  {
+    id: "role-night",
+    property_id: PROPERTY_ID,
+    name: "Night Auditor",
+    description: "Overnight front desk with blind cash count access.",
+    is_system_owner: false,
+    permissions: ["today", "rooms", "finance", "reports", "fo.actions", "reports.export"],
+  },
+];
+
+const staff: StaffMember[] = [
+  {
+    id: "staff-owner",
+    property_id: PROPERTY_ID,
+    role_id: "role-owner",
+    full_name: "Rani Puspita",
+    email: "rani@melinanusantara.id",
+    is_active: true,
+  },
+  {
+    id: "staff-fo",
+    property_id: PROPERTY_ID,
+    role_id: "role-fo",
+    full_name: "Dewi Anggraini",
+    email: "dewi@melinanusantara.id",
+    is_active: true,
+  },
+  {
+    id: "staff-hk",
+    property_id: PROPERTY_ID,
+    role_id: "role-hk",
+    full_name: "Siti Aminah",
+    email: "siti@melinanusantara.id",
+    is_active: true,
+  },
+  {
+    id: "staff-hk2",
+    property_id: PROPERTY_ID,
+    role_id: "role-hk",
+    full_name: "Bambang Wibowo",
+    email: "bambang@melinanusantara.id",
+    is_active: true,
+  },
+];
+
+const roomTypes: RoomType[] = [
+  {
+    id: "rt-std",
+    property_id: PROPERTY_ID,
+    name: "Standard",
+    code: "STD",
+    capacity: 2,
+    base_rate: 350000,
+    description: "Queen bed, 18 m², garden view",
+  },
+  {
+    id: "rt-sup",
+    property_id: PROPERTY_ID,
+    name: "Superior",
+    code: "SUP",
+    capacity: 2,
+    base_rate: 450000,
+    description: "King bed, 22 m², pool view",
+  },
+  {
+    id: "rt-dlx",
+    property_id: PROPERTY_ID,
+    name: "Deluxe",
+    code: "DLX",
+    capacity: 3,
+    base_rate: 600000,
+    description: "King bed + sofa, 26 m², balcony",
+  },
+];
+
+const ratePlans: RatePlan[] = [
+  {
+    id: "rp-rack",
+    property_id: PROPERTY_ID,
+    room_type_id: null,
+    name: "Rack Rate",
+    code: "RACK",
+    modifier_type: "PERCENT",
+    modifier_value: 0,
+    is_active: true,
+  },
+  {
+    id: "rp-walkin",
+    property_id: PROPERTY_ID,
+    room_type_id: null,
+    name: "Walk-in Lobby",
+    code: "WI",
+    modifier_type: "PERCENT",
+    modifier_value: -5,
+    is_active: true,
+  },
+  {
+    id: "rp-corp",
+    property_id: PROPERTY_ID,
+    room_type_id: null,
+    name: "Corporate",
+    code: "CORP",
+    modifier_type: "PERCENT",
+    modifier_value: -12,
+    is_active: true,
+  },
+  {
+    id: "rp-ota",
+    property_id: PROPERTY_ID,
+    room_type_id: null,
+    name: "OTA Net Rate",
+    code: "OTA",
+    modifier_type: "AMOUNT",
+    modifier_value: -25000,
+    is_active: true,
+  },
+];
+
+function buildRooms(): Room[] {
+  const rooms: Room[] = [];
+  const config: [string, number, string][] = [
+    ["rt-std", 1, "10"],
+    ["rt-sup", 2, "20"],
+    ["rt-dlx", 3, "30"],
+  ];
+  for (const [typeId, floor, prefix] of config) {
+    for (let i = 1; i <= 8; i += 1) {
+      rooms.push({
+        id: `room-${prefix}${i}`,
+        property_id: PROPERTY_ID,
+        room_number: `${prefix}${i}`,
+        floor,
+        room_type_id: typeId,
+        status: "CLEAN",
+        notes: null,
+        ooo_reason: null,
+      });
+    }
+  }
+  return rooms;
+}
+
+function guest(id: string, name: string, phone: string, email: string | null = null): Guest {
+  return {
+    id,
+    property_id: PROPERTY_ID,
+    full_name: name,
+    phone,
+    email,
+    id_number: null,
+    address: null,
+  };
+}
+
+const guests: Guest[] = [
+  guest("g-1", "Budi Santoso", "+628112345671", "budi.santoso@gmail.com"),
+  guest("g-2", "Siti Rahma", "+628112345672"),
+  guest("g-3", "Andi Wijaya", "+628112345673", "andi.w@corp.co.id"),
+  guest("g-4", "Maya Kartika", "+628112345674"),
+  guest("g-5", "Rizky Pratama", "+628112345675"),
+  guest("g-6", "Nadia Islami", "+628112345676"),
+  guest("g-7", "Hendra Gunawan", "+628112345677"),
+  guest("g-8", "Larasati Dewi", "+628112345678"),
+  guest("g-9", "Yusuf Maulana", "+628112345679"),
+  guest("g-10", "Putri Ayu", "+628112345680"),
+  guest("g-11", "Fajar Nugroho", "+628112345681"),
+  guest("g-12", "Intan Permata", "+628112345682"),
+  guest("g-13", "Agus Salim", "+628112345683"),
+  guest("g-14", "Tania Sari", "+628112345684"),
+];
+
+interface Seed {
+  id: string;
+  code: string;
+  guestId: string;
+  roomId: string | null;
+  roomTypeId: string;
+  checkIn: string;
+  checkOut: string;
+  source: Reservation["source"];
+  otaName?: string;
+  status: Reservation["status"];
+  rate: number;
+  adults?: number;
+  notes?: string;
+  checkedInAt?: string;
+  deposit?: number;
+  externalRef?: string;
+}
+
+function reservationFromSeed(seed: Seed): Reservation {
+  const nights = nightsBetween(seed.checkIn, seed.checkOut);
+  const charges = computeCharges(seed.rate, nights, {
+    pb1Rate: property.pb1_rate,
+    serviceChargeEnabled: property.service_charge_enabled,
+    serviceChargeRate: property.service_charge_rate,
+    taxMode: property.tax_mode,
+  });
+  return {
+    id: seed.id,
+    property_id: PROPERTY_ID,
+    code: seed.code,
+    guest_id: seed.guestId,
+    room_id: seed.roomId,
+    room_type_id: seed.roomTypeId,
+    rate_plan_id: seed.source === "OTA" ? "rp-ota" : seed.source === "WALK_IN" ? "rp-walkin" : "rp-rack",
+    check_in: seed.checkIn,
+    check_out: seed.checkOut,
+    nights,
+    adults: seed.adults ?? 2,
+    children: 0,
+    source: seed.source,
+    ota_name: seed.otaName ?? null,
+    status: seed.status,
+    room_rate: seed.rate,
+    room_total: charges.roomTotal,
+    service_charge: charges.serviceCharge,
+    pb1: charges.pb1,
+    total_amount: charges.total,
+    deposit_amount: seed.deposit ?? 0,
+    notes: seed.notes ?? null,
+    external_ref: seed.externalRef ?? null,
+    checked_in_at: seed.checkedInAt ?? null,
+    checked_out_at: null,
+    created_by: "staff-fo",
+    created_at: `${addDays(seed.checkIn, -3)}T04:00:00.000Z`,
+  };
+}
+
+export function createDemoDataset(): Dataset {
+  const today = todayInTz(property.timezone);
+  const rooms = buildRooms();
+
+  const seeds: Seed[] = [
+    // Arrivals today
+    {
+      id: "res-1",
+      code: "BKG-TVL-88219",
+      guestId: "g-1",
+      roomId: "room-102",
+      roomTypeId: "rt-std",
+      checkIn: today,
+      checkOut: addDays(today, 2),
+      source: "OTA",
+      otaName: "Traveloka",
+      status: "CONFIRMED",
+      rate: 350000,
+      notes: "High floor requested, honeymoon cake.",
+      externalRef: "TVL-88219",
+    },
+    {
+      id: "res-2",
+      code: "BKG-WI-0412",
+      guestId: "g-2",
+      roomId: "room-105",
+      roomTypeId: "rt-std",
+      checkIn: today,
+      checkOut: addDays(today, 1),
+      source: "WALK_IN",
+      status: "CONFIRMED",
+      rate: 332500,
+      adults: 1,
+      notes: "Walk-in from lobby, asking for late check-out.",
+    },
+    {
+      id: "res-3",
+      code: "BKG-WA-0413",
+      guestId: "g-3",
+      roomId: "room-203",
+      roomTypeId: "rt-sup",
+      checkIn: today,
+      checkOut: addDays(today, 3),
+      source: "DIRECT_WA",
+      status: "CONFIRMED",
+      rate: 427500,
+      notes: "Corporate rate, invoice to PT Sinar Abadi.",
+    },
+    {
+      id: "res-4",
+      code: "BKG-BKG-0414",
+      guestId: "g-4",
+      roomId: "room-303",
+      roomTypeId: "rt-dlx",
+      checkIn: today,
+      checkOut: addDays(today, 2),
+      source: "OTA",
+      otaName: "Booking.com",
+      status: "CONFIRMED",
+      rate: 575000,
+      externalRef: "BDC-7712034",
+    },
+    {
+      id: "res-5",
+      code: "BKG-WI-0415",
+      guestId: "g-5",
+      roomId: "room-106",
+      roomTypeId: "rt-std",
+      checkIn: today,
+      checkOut: addDays(today, 1),
+      source: "WALK_IN",
+      status: "CONFIRMED",
+      rate: 332500,
+      adults: 1,
+    },
+    // In-house
+    {
+      id: "res-6",
+      code: "BKG-TVL-88120",
+      guestId: "g-6",
+      roomId: "room-101",
+      roomTypeId: "rt-std",
+      checkIn: addDays(today, -2),
+      checkOut: addDays(today, 1),
+      source: "OTA",
+      otaName: "Traveloka",
+      status: "IN_HOUSE",
+      rate: 350000,
+      checkedInAt: `${addDays(today, -2)}T06:30:00.000Z`,
+      externalRef: "TVL-88120",
+    },
+    {
+      id: "res-7",
+      code: "BKG-WA-0409",
+      guestId: "g-7",
+      roomId: "room-201",
+      roomTypeId: "rt-sup",
+      checkIn: addDays(today, -1),
+      checkOut: addDays(today, 2),
+      source: "DIRECT_WA",
+      status: "IN_HOUSE",
+      rate: 450000,
+      checkedInAt: `${addDays(today, -1)}T08:15:00.000Z`,
+      deposit: 500000,
+    },
+    {
+      id: "res-8",
+      code: "BKG-AIR-0408",
+      guestId: "g-8",
+      roomId: "room-202",
+      roomTypeId: "rt-sup",
+      checkIn: addDays(today, -3),
+      checkOut: addDays(today, 1),
+      source: "OTA",
+      otaName: "Airbnb",
+      status: "IN_HOUSE",
+      rate: 430000,
+      checkedInAt: `${addDays(today, -3)}T09:00:00.000Z`,
+      externalRef: "ABB-33921",
+    },
+    {
+      id: "res-9",
+      code: "BKG-WI-0407",
+      guestId: "g-9",
+      roomId: "room-301",
+      roomTypeId: "rt-dlx",
+      checkIn: addDays(today, -1),
+      checkOut: addDays(today, 1),
+      source: "WALK_IN",
+      status: "IN_HOUSE",
+      rate: 540000,
+      checkedInAt: `${addDays(today, -1)}T10:20:00.000Z`,
+    },
+    {
+      id: "res-10",
+      code: "BKG-AGD-0406",
+      guestId: "g-10",
+      roomId: "room-302",
+      roomTypeId: "rt-dlx",
+      checkIn: addDays(today, -2),
+      checkOut: addDays(today, 2),
+      source: "OTA",
+      otaName: "Agoda",
+      status: "IN_HOUSE",
+      rate: 585000,
+      checkedInAt: `${addDays(today, -2)}T11:00:00.000Z`,
+      externalRef: "AGD-55210",
+    },
+    {
+      id: "res-11",
+      code: "BKG-WA-0405",
+      guestId: "g-11",
+      roomId: "room-103",
+      roomTypeId: "rt-std",
+      checkIn: addDays(today, -1),
+      checkOut: addDays(today, 2),
+      source: "DIRECT_WA",
+      status: "IN_HOUSE",
+      rate: 350000,
+      checkedInAt: `${addDays(today, -1)}T12:00:00.000Z`,
+    },
+    {
+      id: "res-12",
+      code: "BKG-WI-0404",
+      guestId: "g-12",
+      roomId: "room-205",
+      roomTypeId: "rt-sup",
+      checkIn: addDays(today, -1),
+      checkOut: addDays(today, 3),
+      source: "WALK_IN",
+      status: "IN_HOUSE",
+      rate: 427500,
+      checkedInAt: `${addDays(today, -1)}T13:30:00.000Z`,
+    },
+    {
+      id: "res-13",
+      code: "BKG-WA-0403",
+      guestId: "g-13",
+      roomId: "room-306",
+      roomTypeId: "rt-dlx",
+      checkIn: addDays(today, -2),
+      checkOut: addDays(today, 2),
+      source: "DIRECT_WA",
+      status: "IN_HOUSE",
+      rate: 570000,
+      checkedInAt: `${addDays(today, -2)}T15:00:00.000Z`,
+    },
+    // Departures today
+    {
+      id: "res-14",
+      code: "BKG-TVL-88101",
+      guestId: "g-14",
+      roomId: "room-104",
+      roomTypeId: "rt-std",
+      checkIn: addDays(today, -2),
+      checkOut: today,
+      source: "OTA",
+      otaName: "Traveloka",
+      status: "IN_HOUSE",
+      rate: 350000,
+      checkedInAt: `${addDays(today, -2)}T07:45:00.000Z`,
+      externalRef: "TVL-88101",
+    },
+    {
+      id: "res-15",
+      code: "BKG-WI-0401",
+      guestId: "g-2",
+      roomId: "room-204",
+      roomTypeId: "rt-sup",
+      checkIn: addDays(today, -3),
+      checkOut: today,
+      source: "WALK_IN",
+      status: "IN_HOUSE",
+      rate: 450000,
+      checkedInAt: `${addDays(today, -3)}T08:20:00.000Z`,
+      deposit: 300000,
+    },
+    {
+      id: "res-16",
+      code: "BKG-BKG-0399",
+      guestId: "g-6",
+      roomId: "room-304",
+      roomTypeId: "rt-dlx",
+      checkIn: addDays(today, -4),
+      checkOut: today,
+      source: "OTA",
+      otaName: "Booking.com",
+      status: "IN_HOUSE",
+      rate: 600000,
+      checkedInAt: `${addDays(today, -4)}T06:10:00.000Z`,
+      externalRef: "BDC-7711980",
+    },
+  ];
+
+  const reservations = seeds.map(reservationFromSeed);
+
+  // Physical room status follows the live reservation state.
+  const inHouseRoomIds = new Set(
+    reservations.filter((r) => r.status === "IN_HOUSE").map((r) => r.room_id),
+  );
+  for (const room of rooms) {
+    if (inHouseRoomIds.has(room.id)) room.status = "OCCUPIED";
+  }
+  const setRoom = (id: string, status: Room["status"], reason: string | null = null) => {
+    const room = rooms.find((r) => r.id === id);
+    if (room) {
+      room.status = status;
+      room.ooo_reason = reason;
+    }
+  };
+  setRoom("room-107", "DIRTY");
+  setRoom("room-108", "DIRTY");
+  setRoom("room-206", "DIRTY");
+  setRoom("room-305", "DIRTY");
+  setRoom("room-207", "CLEANING");
+  setRoom("room-308", "OUT_OF_ORDER", "AC compressor leak — technician scheduled 14:00");
+  {
+    const room = rooms.find((r) => r.id === "room-107");
+    if (room) room.notes = "Bathroom drain slow";
+  }
+
+  const charges: FolioCharge[] = [];
+  const payments: Payment[] = [];
+  const receivables: OtaReceivable[] = [];
+  let chargeSeq = 1;
+  let paymentSeq = 1;
+
+  for (const reservation of reservations) {
+    charges.push({
+      id: `chg-${chargeSeq++}`,
+      property_id: PROPERTY_ID,
+      reservation_id: reservation.id,
+      category: "ROOM",
+      description: `Room charge · ${reservation.nights} night${reservation.nights > 1 ? "s" : ""}`,
+      quantity: reservation.nights,
+      unit_price: reservation.room_rate,
+      amount: reservation.room_total,
+      tax_amount: reservation.service_charge + reservation.pb1,
+      created_at: `${reservation.check_in}T04:00:00.000Z`,
+    });
+
+    if (reservation.source === "OTA") {
+      payments.push({
+        id: `pay-${paymentSeq++}`,
+        property_id: PROPERTY_ID,
+        reservation_id: reservation.id,
+        shift_id: null,
+        method: "OTA_COLLECT",
+        amount: reservation.total_amount,
+        reference: reservation.ota_name,
+        notes: "Collected by channel — awaiting settlement",
+        received_by: null,
+        created_at: `${reservation.check_in}T04:00:00.000Z`,
+      });
+      const settled = reservation.external_ref === "TVL-88101" || reservation.external_ref === "BDC-7711980";
+      receivables.push({
+        id: `rcv-${reservation.id}`,
+        property_id: PROPERTY_ID,
+        reservation_id: reservation.id,
+        ota_name: reservation.ota_name ?? "OTA",
+        amount: reservation.total_amount,
+        status: settled ? "SETTLED" : "UNSETTLED",
+        bank_reference: settled ? `BR-${reservation.external_ref}` : null,
+        settled_at: settled ? `${today}T03:00:00.000Z` : null,
+        created_at: `${reservation.check_in}T04:00:00.000Z`,
+      });
+    }
+
+    if ((reservation.deposit_amount ?? 0) > 0) {
+      payments.push({
+        id: `pay-${paymentSeq++}`,
+        property_id: PROPERTY_ID,
+        reservation_id: reservation.id,
+        shift_id: "shift-open",
+        method: "DEPOSIT",
+        amount: reservation.deposit_amount,
+        reference: "Deposit at check-in",
+        notes: null,
+        received_by: "staff-owner",
+        created_at: `${reservation.checked_in_at ?? reservation.check_in}T05:00:00.000Z`,
+      });
+    }
+  }
+
+  // One settled cash payment inside the active shift (blind count source of truth).
+  payments.push({
+    id: `pay-${paymentSeq++}`,
+    property_id: PROPERTY_ID,
+    reservation_id: "res-15",
+    shift_id: "shift-open",
+    method: "CASH",
+    amount: 1350000,
+    reference: "Settlement room 204",
+    notes: "Guest paid remaining balance in cash",
+    received_by: "staff-owner",
+    created_at: `${today}T02:30:00.000Z`,
+  });
+  payments.push({
+    id: `pay-${paymentSeq++}`,
+    property_id: PROPERTY_ID,
+    reservation_id: "res-11",
+    shift_id: "shift-open",
+    method: "QRIS",
+    amount: 402500,
+    reference: "QRIS-882031",
+    notes: null,
+    received_by: "staff-owner",
+    created_at: `${today}T03:10:00.000Z`,
+  });
+
+  const addOns: [string, FolioCharge["category"], string, number, number][] = [
+    ["res-6", "MINIBAR", "Minibar — 2 sparkling water", 60000, 2],
+    ["res-6", "FNB", "Room service dinner", 95000, 1],
+    ["res-7", "LAUNDRY", "Express laundry 3 pcs", 75000, 1],
+    ["res-9", "EXTRA_BED", "Extra bed", 150000, 1],
+    ["res-10", "EARLY_CHECKOUT", "Early check-out fee", 200000, 1],
+    ["res-13", "FNB", "Breakfast x2", 70000, 2],
+  ];
+  for (const [reservationId, category, description, unitPrice, quantity] of addOns) {
+    const amount = unitPrice * quantity;
+    const tax = taxBreakdown(amount, {
+      pb1Rate: property.pb1_rate,
+      serviceChargeEnabled: property.service_charge_enabled,
+      serviceChargeRate: property.service_charge_rate,
+      taxMode: property.tax_mode,
+    });
+    charges.push({
+      id: `chg-${chargeSeq++}`,
+      property_id: PROPERTY_ID,
+      reservation_id: reservationId,
+      category,
+      description,
+      quantity,
+      unit_price: unitPrice,
+      amount,
+      tax_amount: tax.serviceCharge + tax.pb1,
+      created_at: `${addDays(today, -1)}T12:00:00.000Z`,
+    });
+  }
+
+  const shifts: Shift[] = [
+    {
+      id: "shift-verified",
+      property_id: PROPERTY_ID,
+      opened_by: "staff-fo",
+      opened_at: `${addDays(today, -2)}T00:00:00.000Z`,
+      closed_at: `${addDays(today, -2)}T08:00:00.000Z`,
+      opening_cash: 300000,
+      expected_cash: 2750000,
+      actual_cash: 2750000,
+      variance: 0,
+      status: "VERIFIED",
+      closing_notes: "Serah terima shift pagi",
+      verified_by: "staff-owner",
+      verified_at: `${addDays(today, -1)}T02:00:00.000Z`,
+      audit_notes: "Cash counted with Finance, no discrepancy.",
+    },
+    {
+      id: "shift-pending",
+      property_id: PROPERTY_ID,
+      opened_by: "staff-fo",
+      opened_at: `${addDays(today, -1)}T00:00:00.000Z`,
+      closed_at: `${addDays(today, -1)}T08:00:00.000Z`,
+      opening_cash: 300000,
+      expected_cash: 3185000,
+      actual_cash: 3150000,
+      variance: -35000,
+      status: "PENDING_VERIFICATION",
+      closing_notes: "Kurang Rp 35.000, kemungkinan kembalian tamu.",
+      verified_by: null,
+      verified_at: null,
+      audit_notes: null,
+    },
+    {
+      id: "shift-open",
+      property_id: PROPERTY_ID,
+      opened_by: "staff-owner",
+      opened_at: `${today}T00:00:00.000Z`,
+      closed_at: null,
+      opening_cash: 350000,
+      expected_cash: null,
+      actual_cash: null,
+      variance: null,
+      status: "OPEN",
+      closing_notes: null,
+      verified_by: null,
+      verified_at: null,
+      audit_notes: null,
+    },
+  ];
+
+  const housekeeping: HousekeepingLog[] = [
+    {
+      id: "hk-1",
+      property_id: PROPERTY_ID,
+      room_id: "room-101",
+      staff_id: "staff-hk",
+      started_at: `${addDays(today, -1)}T01:00:00.000Z`,
+      completed_at: `${addDays(today, -1)}T01:32:00.000Z`,
+      duration_minutes: 32,
+      notes: null,
+    },
+    {
+      id: "hk-2",
+      property_id: PROPERTY_ID,
+      room_id: "room-201",
+      staff_id: "staff-hk",
+      started_at: `${addDays(today, -1)}T01:40:00.000Z`,
+      completed_at: `${addDays(today, -1)}T02:18:00.000Z`,
+      duration_minutes: 38,
+      notes: "Deep clean requested",
+    },
+    {
+      id: "hk-3",
+      property_id: PROPERTY_ID,
+      room_id: "room-301",
+      staff_id: "staff-hk2",
+      started_at: `${addDays(today, -1)}T02:00:00.000Z`,
+      completed_at: `${addDays(today, -1)}T02:45:00.000Z`,
+      duration_minutes: 45,
+      notes: null,
+    },
+    {
+      id: "hk-4",
+      property_id: PROPERTY_ID,
+      room_id: "room-207",
+      staff_id: "staff-hk2",
+      started_at: `${today}T00:30:00.000Z`,
+      completed_at: null,
+      duration_minutes: null,
+      notes: null,
+    },
+  ];
+
+  const ari: DailyAri[] = [];
+  for (let day = 0; day < 30; day += 1) {
+    const date = addDays(today, day);
+    for (const roomType of roomTypes) {
+      ari.push({
+        id: `ari-${roomType.id}-${date}`,
+        property_id: PROPERTY_ID,
+        room_type_id: roomType.id,
+        date,
+        available_count: Math.max(0, 8 - (day % 5) - (roomType.code === "DLX" ? 1 : 0)),
+        rate: roomType.base_rate,
+        closed: false,
+        min_stay: day % 7 === 5 ? 2 : 1,
+      });
+    }
+  }
+
+  return {
+    property,
+    roles,
+    staff,
+    currentStaff: staff[0],
+    roomTypes,
+    rooms,
+    ratePlans,
+    guests,
+    reservations,
+    charges,
+    payments,
+    shifts,
+    receivables,
+    housekeeping,
+    ari,
+  };
+}
