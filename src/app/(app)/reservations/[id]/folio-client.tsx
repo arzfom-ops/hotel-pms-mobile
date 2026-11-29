@@ -118,7 +118,411 @@ export function FolioClient({
   const statusLabel = reservation.status.replaceAll("_", " ");
 
   return (
-    <div className="space-y-4 pb-32">
+    <div className="pb-32 lg:pb-12">
+      {/* ===================== DESKTOP (>= lg) ===================== */}
+      <div className="hidden lg:flex lg:flex-col lg:gap-space-md">
+        <div className="flex flex-wrap items-start justify-between gap-space-md pt-space-md">
+          <div className="flex min-w-0 items-start gap-2">
+            <Link
+              href="/dashboard"
+              aria-label="Kembali"
+              className="-ml-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-on-surface-variant transition hover:bg-surface-container-low hover:text-on-surface"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </Link>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-headline-lg tracking-tight text-on-surface">
+                  Folio • Kamar {room?.room_number ?? "—"}
+                </h1>
+                <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 text-label-sm uppercase tracking-wide text-primary">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
+                  {statusLabel}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-body-md text-on-surface-variant">
+                {guest.full_name} • {roomType.name} •{" "}
+                <span className="font-mono text-label-md">{reservation.code}</span>
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {waLink ? (
+              <a
+                href={waLink}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-tertiary shadow-sm transition hover:bg-surface-container"
+              >
+                <MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.9} /> Kirim WA
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
+            >
+              <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak Invoice
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddOnOpen(true)}
+              disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary disabled:opacity-50"
+            >
+              <Plus className="h-[18px] w-[18px]" /> Tambah Add-on
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentOpen(true)}
+              disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container disabled:opacity-50"
+            >
+              <Wallet className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} /> Catat Bayar
+            </button>
+          </div>
+        </div>
+
+        {created ? (
+          <p className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3 py-2 text-label-md text-on-tertiary-fixed">
+            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Biaya kamar sudah masuk ke folio.
+          </p>
+        ) : null}
+
+        {reservation.status === "CONFIRMED" ? (
+          <p className="flex items-center gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-label-md text-on-surface-variant">
+            <Info className="h-4 w-4 flex-shrink-0 text-primary" /> Tamu belum check-in — proses dari Today
+            → Arrivals.
+          </p>
+        ) : null}
+
+        {/* KPI row */}
+        <div className="grid grid-cols-2 gap-space-md lg:grid-cols-4">
+          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
+              Tagihan Bruto
+            </span>
+            <p className="tnum mt-1 text-headline-md font-bold text-on-surface">{formatIDR(summary.chargesTotal)}</p>
+            <p className="mt-0.5 text-label-sm text-outline">{charges.length} rincian tagihan</p>
+          </div>
+          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Terbayar</span>
+            <p className="tnum mt-1 text-headline-md font-bold text-tertiary">{formatIDR(summary.paymentsReceived)}</p>
+            <p className="mt-0.5 text-label-sm text-outline">{Math.round(paidPercent)}% dari tagihan</p>
+          </div>
+          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Deposit Jaminan</span>
+            <p className="tnum mt-1 text-headline-md font-bold text-secondary">{formatIDR(summary.depositLiability)}</p>
+            <p className="mt-0.5 text-label-sm text-outline">Liabilitas fisik kasir</p>
+          </div>
+          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Sisa Tagihan</span>
+            <p className={`tnum mt-1 text-headline-md font-bold ${summary.balanceDue > 0 ? "text-error" : "text-tertiary"}`}>
+              {formatIDR(summary.balanceDue)}
+            </p>
+            <p className="mt-0.5 text-label-sm text-outline">
+              {summary.balanceDue > 0 ? "Wajib lunas sebelum check-out" : "Lunas"}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
+          <div className="flex flex-col gap-space-md lg:col-span-8">
+            {/* Itemised charges */}
+            <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-md">
+              <header className="flex items-center justify-between border-b border-surface-container px-space-md py-3">
+                <div>
+                  <h2 className="text-headline-sm text-on-surface">Rincian Layanan &amp; Kamar</h2>
+                  <p className="text-label-sm text-on-surface-variant">{charges.length} rincian tagihan tercatat</p>
+                </div>
+                {canCashier && reservation.status !== "CHECKED_OUT" ? (
+                  <button
+                    type="button"
+                    onClick={() => setAddOnOpen(true)}
+                    className="flex h-8 items-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-primary transition hover:bg-surface-container"
+                  >
+                    <Plus className="h-4 w-4" /> Item Baru
+                  </button>
+                ) : null}
+              </header>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+                      <th className="px-space-md py-2.5 font-semibold">Deskripsi</th>
+                      <th className="px-space-md py-2.5 text-center font-semibold">Qty</th>
+                      <th className="hidden px-space-md py-2.5 text-right font-semibold xl:table-cell">Harga</th>
+                      <th className="hidden px-space-md py-2.5 text-right font-semibold xl:table-cell">Pajak</th>
+                      <th className="px-space-md py-2.5 text-right font-semibold">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-surface-container">
+                    {charges.map((charge) => {
+                      const Icon = CATEGORY_ICON[charge.category] ?? ReceiptText;
+                      const tone = CATEGORY_TONE[charge.category] ?? "text-on-surface-variant";
+                      return (
+                        <tr key={charge.id} className="hover:bg-surface-container-low/50">
+                          <td className="px-space-md py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-surface-container ${tone}`}>
+                                <Icon className="h-4 w-4" strokeWidth={1.9} />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-label-lg text-on-surface">{charge.description}</p>
+                                <p className="text-label-sm text-outline">{formatDateTime(charge.created_at)}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="tnum px-space-md py-2.5 text-center text-body-sm text-on-surface-variant">
+                            {charge.quantity}
+                          </td>
+                          <td className="tnum hidden px-space-md py-2.5 text-right text-body-sm text-on-surface-variant xl:table-cell">
+                            {formatIDR(charge.unit_price)}
+                          </td>
+                          <td className="tnum hidden px-space-md py-2.5 text-right text-body-sm text-on-surface-variant xl:table-cell">
+                            {formatIDR(charge.tax_amount)}
+                          </td>
+                          <td className="tnum px-space-md py-2.5 text-right text-label-lg font-semibold text-on-surface">
+                            {formatIDR(charge.amount + charge.tax_amount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {charges.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-space-md py-6 text-center text-body-sm text-on-surface-variant">
+                          Belum ada tagihan diposting.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-surface-container-low">
+                      <td colSpan={2} className="px-space-md py-3 text-right text-label-lg text-on-surface">
+                        Subtotal Tagihan Folio
+                      </td>
+                      <td className="hidden xl:table-cell" />
+                      <td className="hidden xl:table-cell" />
+                      <td className="tnum px-space-md py-3 text-right text-headline-sm font-bold text-on-surface">
+                        {formatIDR(summary.chargesTotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+
+            {/* Payments ledger */}
+            <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-md">
+              <div className="mb-space-sm flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-headline-sm text-on-surface">Riwayat Pembayaran &amp; Titipan</h2>
+                  <span className="rounded-full bg-surface-container px-2 py-0.5 text-label-sm text-on-surface-variant">
+                    {payments.length} Transaksi
+                  </span>
+                </div>
+                <span className="flex items-center gap-0.5 text-label-sm text-tertiary">
+                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.9} /> Terverifikasi
+                </span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {payments.map((payment) => {
+                  const Icon = METHOD_ICON[payment.method] ?? CreditCard;
+                  const refund = payment.method === "DEPOSIT_REFUND";
+                  return (
+                    <div
+                      key={payment.id}
+                      className="flex items-center justify-between gap-3 rounded-lg bg-surface-container-low p-space-sm"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full ${
+                            refund ? "bg-error-container text-error" : "bg-tertiary-container/20 text-tertiary"
+                          }`}
+                        >
+                          <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-label-lg text-on-surface">
+                            {METHOD_LABEL[payment.method] ?? payment.method}
+                          </p>
+                          <p className="truncate text-label-sm text-on-surface-variant">
+                            {payment.reference ? `Ref: ${payment.reference} • ` : ""}
+                            {formatDateTime(payment.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={`tnum flex-shrink-0 text-body-lg font-bold ${refund ? "text-error" : "text-tertiary"}`}>
+                        -{formatIDR(payment.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
+                {payments.length === 0 ? (
+                  <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
+                    Belum ada pembayaran tercatat.
+                  </p>
+                ) : null}
+              </div>
+              {summary.depositLiability > 0 ? (
+                <div className="mt-2 flex items-start gap-3 rounded-lg bg-surface-container p-space-sm">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-secondary" strokeWidth={1.9} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-label-md font-bold text-on-secondary-container">
+                        Titipan Deposit Fisik
+                      </span>
+                      <span className="tnum text-body-md font-bold text-secondary">
+                        {formatIDR(summary.depositLiability)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-body-sm text-on-surface-variant">
+                      Disimpan di laci kasir dan dikembalikan penuh saat penyerahan kunci serta pengecekan
+                      minibar selesai.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+
+            {/* Operational notes */}
+            <section className="rounded-xl bg-surface-container-low p-space-md">
+              <div className="mb-1.5 flex items-center gap-2">
+                <Info className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
+                <h3 className="text-label-md font-bold text-on-surface">Catatan Operasional Resepsionis</h3>
+              </div>
+              <p className="text-body-sm leading-relaxed text-on-surface-variant">
+                {reservation.notes ??
+                  `Tamu dijadwalkan check-out ${formatDate(reservation.check_out)} pukul 12:00. Minta housekeeping memeriksa kelengkapan handuk dan kondisi minibar sebelum pengembalian deposit.`}
+              </p>
+            </section>
+          </div>
+
+          <aside className="flex flex-col gap-space-md lg:col-span-4 lg:sticky lg:top-20">
+            <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
+              <div className="flex items-center gap-1.5">
+                <Wallet className="h-5 w-5 text-primary" strokeWidth={1.9} />
+                <h2 className="text-headline-sm text-on-surface">Kasir &amp; Pelunasan</h2>
+              </div>
+              <div className="rounded-xl bg-surface-container-low p-space-md text-center">
+                <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
+                  Sisa Harus Bayar
+                </span>
+                <p
+                  className={`tnum mt-1 text-headline-lg font-extrabold tracking-tight ${
+                    summary.balanceDue > 0 ? "text-error" : "text-tertiary"
+                  }`}
+                >
+                  {formatIDR(summary.balanceDue)}
+                </p>
+                <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-surface-container">
+                  <div className="h-full rounded-l-full bg-tertiary" style={{ width: `${paidPercent}%` }} />
+                  <div className="h-full flex-1 rounded-r-full bg-error" />
+                </div>
+                <p className="mt-1 text-label-sm text-on-surface-variant">
+                  Terbayar {Math.round(paidPercent)}% • {summary.balanceDue > 0 ? "Belum lunas" : "Lunas"}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPaymentOpen(true)}
+                disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-container text-label-lg text-on-primary shadow-sm transition hover:bg-primary disabled:opacity-50"
+              >
+                <Wallet className="h-[18px] w-[18px]" strokeWidth={1.9} /> Catat Pembayaran
+              </button>
+
+              {canCheckout ? (
+                checkoutBlocked ? (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentOpen(true)}
+                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-surface-variant text-label-md text-on-surface-variant opacity-90"
+                  >
+                    <LogOut className="h-[18px] w-[18px]" /> Lunasi dulu untuk Check-out
+                  </button>
+                ) : (
+                  <ActionForm
+                    action={checkOut}
+                    submitLabel="Check-out Tamu"
+                    submitIcon={<LogOut className="h-[18px] w-[18px]" />}
+                    pendingLabel="Check-out…"
+                    submitClassName="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-tertiary text-label-lg text-on-tertiary shadow-sm transition hover:bg-tertiary-container"
+                  >
+                    <input type="hidden" name="reservationId" value={reservation.id} />
+                  </ActionForm>
+                )
+              ) : null}
+
+              {canCheckout ? (
+                <p className="text-center text-label-sm text-error">
+                  {checkoutBlocked
+                    ? `* Lunasi sisa ${formatIDR(summary.balanceDue)} untuk menyelesaikan check-out`
+                    : `* Check-out menandai kamar ${room?.room_number ?? "—"} sebagai Kotor`}
+                </p>
+              ) : null}
+            </section>
+
+            <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
+              <h2 className="text-headline-sm text-on-surface">Posting Biaya Baru</h2>
+              <div className="grid grid-cols-2 gap-2">
+                {ADD_ONS.map((item) => {
+                  const Icon = CATEGORY_ICON[item.category] ?? ReceiptText;
+                  return (
+                    <button
+                      key={item.category}
+                      type="button"
+                      onClick={() => setAddOnOpen(true)}
+                      disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+                      className="flex flex-col gap-1 rounded-lg bg-surface-container-low p-2.5 text-left transition hover:bg-surface-container disabled:opacity-50"
+                    >
+                      <Icon className="h-4 w-4 text-on-surface-variant" strokeWidth={1.9} />
+                      <span className="text-label-md text-on-surface">{item.label}</span>
+                      <span className="text-label-sm text-on-surface-variant">{formatIDR(item.price)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {summary.otaReceivable ? (
+              <p className="rounded-xl bg-surface-container-highest px-3 py-2 text-label-md text-secondary">
+                Piutang OTA · {summary.otaReceivable.ota_name} ·{" "}
+                {formatIDR(summary.otaReceivable.amount)} · {summary.otaReceivable.status}
+              </p>
+            ) : null}
+
+            <section className="rounded-xl bg-surface-container-low p-space-md">
+              <div className="mb-1.5 flex items-center gap-2">
+                <Building2 className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
+                <h3 className="text-label-md font-bold text-on-surface">Informasi Reservasi</h3>
+              </div>
+              <dl className="space-y-1 text-body-sm">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Check-in</dt>
+                  <dd className="text-on-surface">{formatDate(reservation.check_in)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Check-out</dt>
+                  <dd className="text-on-surface">{formatDate(reservation.check_out)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Malam</dt>
+                  <dd className="text-on-surface">{reservation.nights}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Sumber</dt>
+                  <dd className="text-on-surface">{reservation.ota_name ?? reservation.source}</dd>
+                </div>
+              </dl>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
+      <div className="space-y-4 lg:hidden">
       {/* Sub navigation header */}
       <div className="flex items-center justify-between gap-2 pb-1">
         <div className="flex min-w-0 items-center gap-1">
@@ -474,6 +878,7 @@ export function FolioClient({
           </p>
         </div>
       ) : null}
+      </div>
 
       <AddOnSheet open={addOnOpen} onClose={() => setAddOnOpen(false)} reservationId={reservation.id} />
       <PaymentSheet

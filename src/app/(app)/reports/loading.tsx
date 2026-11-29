@@ -3,6 +3,48 @@ import { Skeleton, SkeletonScreen } from "@/components/ui/skeleton";
 export default function ReportsLoading() {
   return (
     <SkeletonScreen label="Memuat laporan properti">
+      <div className="hidden lg:block space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 py-4">
+          <div className="space-y-2">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-8 w-80" />
+            <Skeleton className="h-3.5 w-64" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-32 rounded-lg" />
+            <Skeleton className="h-10 w-28 rounded-lg" />
+          </div>
+        </div>
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((index) => (
+            <div key={index} className="min-h-[128px] rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="mt-4 h-8 w-28" />
+              <Skeleton className="mt-2 h-3 w-20" />
+            </div>
+          ))}
+        </section>
+        <div className="grid grid-cols-12 gap-4">
+          <div className="col-span-7 rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+            <Skeleton className="h-5 w-48" />
+            <Skeleton className="mt-4 h-48 w-full rounded-lg" />
+          </div>
+          <div className="col-span-5 rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="mt-4 h-3 w-full rounded-full" />
+            <div className="mt-4 space-y-2">
+              {[0, 1, 2].map((index) => (
+                <Skeleton key={index} className="h-10 w-full rounded-lg" />
+              ))}
+            </div>
+          </div>
+        </div>
+        <Skeleton className="h-48 w-full rounded-xl" />
+      </div>
+
+      <div className="space-y-4 lg:hidden">
       <section className="flex items-center justify-between gap-space-sm pt-1">
         <div className="min-w-0 space-y-1.5">
           <Skeleton className="h-3 w-32" />
@@ -57,6 +99,7 @@ export default function ReportsLoading() {
           ))}
         </div>
       </section>
+      </div>
     </SkeletonScreen>
   );
 }

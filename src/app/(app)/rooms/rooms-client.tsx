@@ -88,8 +88,270 @@ export function RoomsClient({
     setOOOMode(false);
   };
 
+  const floorGroups = data.floors
+    .map((floorNumber) => ({
+      floor: floorNumber,
+      rooms: rooms.filter((room) => room.floor === floorNumber),
+    }))
+    .filter((group) => group.rooms.length > 0);
+  const inspector = selected ?? rooms[0] ?? null;
+
   return (
-    <div className="space-y-3 pb-space-md">
+    <div className="pb-space-md">
+      {/* ===================== DESKTOP (>= lg) ===================== */}
+      <div className="hidden lg:flex lg:flex-col lg:gap-space-md">
+        <div className="flex flex-wrap items-end justify-between gap-space-md pt-space-md">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-headline-lg tracking-tight text-on-surface">Rooms — Room Rack</h1>
+              <span className="rounded-full bg-surface-container-high px-2.5 py-0.5 text-label-sm text-primary">
+                {data.rooms.length} Unit
+              </span>
+            </div>
+            <p className="mt-0.5 text-body-md text-on-surface-variant">
+              <span className="font-semibold text-secondary">{data.counts.OCCUPIED} terisi</span> •{" "}
+              <span className="font-semibold text-tertiary">{data.counts.CLEAN} siap</span> •{" "}
+              <span className="font-semibold text-error">{data.counts.DIRTY} kotor</span> •{" "}
+              <span className="font-semibold text-outline">{data.counts.OUT_OF_ORDER} OOO</span>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[240px]">
+              <Search className="absolute left-2.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-outline" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari kamar, tipe, lantai…"
+                className="h-10 w-full rounded-lg bg-surface-container-lowest pl-8 pr-3 text-body-sm text-on-surface shadow-sm outline-none placeholder:text-outline focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <Link
+              href="/dashboard?new=1"
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary"
+            >
+              <Plus className="h-4 w-4" /> Booking
+            </Link>
+          </div>
+        </div>
+
+        {/* Metrics */}
+        <div className="grid grid-cols-2 gap-space-md lg:grid-cols-5">
+          {[
+            { label: "Total Kamar", value: data.rooms.length, hint: "Semua unit", tone: "bg-surface-container-low text-on-surface", icon: BedDouble, iconTone: "text-primary" },
+            { label: "Terisi", value: data.counts.OCCUPIED, hint: "In-house", tone: "bg-primary-fixed text-on-primary-fixed", icon: UserRound, iconTone: "text-primary" },
+            { label: "Siap Pakai", value: data.counts.CLEAN, hint: "Clean & inspected", tone: "bg-tertiary-fixed text-on-tertiary-fixed", icon: CalendarClock, iconTone: "text-tertiary" },
+            { label: "Kotor", value: data.counts.DIRTY, hint: "Housekeeping queue", tone: "bg-error-container text-on-error-container", icon: SprayCan, iconTone: "text-error" },
+            { label: "Out of Order", value: data.counts.OUT_OF_ORDER, hint: "Maintenance", tone: "bg-surface-container-high text-on-surface", icon: Wrench, iconTone: "text-outline" },
+          ].map((metric) => (
+            <div key={metric.label} className="flex items-start justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div>
+                <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+                  {metric.label}
+                </span>
+                <p className="tnum mt-1 text-headline-lg text-on-surface">{metric.value}</p>
+                <p className="text-label-sm text-on-surface-variant">{metric.hint}</p>
+              </div>
+              <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${metric.tone}`}>
+                <metric.icon className={`h-5 w-5 ${metric.iconTone}`} strokeWidth={1.9} />
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Filter bar */}
+        <div className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-label-sm text-on-surface-variant">Lantai:</span>
+            <button
+              type="button"
+              onClick={() => setFloor("all")}
+              className={`rounded-lg px-space-md py-1.5 text-label-md transition ${
+                floor === "all"
+                  ? "bg-primary-container text-on-primary shadow-sm"
+                  : "text-on-surface-variant hover:bg-surface-container"
+              }`}
+            >
+              Semua
+            </button>
+            {data.floors.map((floorNumber) => (
+              <button
+                key={floorNumber}
+                type="button"
+                onClick={() => setFloor(floorNumber)}
+                className={`rounded-lg px-space-md py-1.5 text-label-md transition ${
+                  floor === floorNumber
+                    ? "bg-primary-container text-on-primary shadow-sm"
+                    : "text-on-surface-variant hover:bg-surface-container"
+                }`}
+              >
+                Lantai {floorNumber}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg bg-surface-container-low p-1">
+              <span className="px-space-xs text-label-sm text-on-surface-variant">Tipe:</span>
+              <button
+                type="button"
+                onClick={() => setTypeId("all")}
+                className={`rounded px-space-sm py-1 text-label-sm transition ${
+                  typeId === "all" ? "bg-surface-container-lowest text-on-surface shadow-sm" : "text-on-surface-variant"
+                }`}
+              >
+                Semua
+              </button>
+              {data.roomTypes.map((type) => (
+                <button
+                  key={type.id}
+                  type="button"
+                  onClick={() => setTypeId(type.id)}
+                  className={`rounded px-space-sm py-1 text-label-sm transition ${
+                    typeId === type.id
+                      ? "bg-surface-container-lowest text-on-surface shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface"
+                  }`}
+                >
+                  {type.code}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setStatus("all")}
+                className={`rounded-full px-2.5 py-1 text-label-sm transition ${
+                  status === "all" ? "bg-surface-container-high text-on-surface" : "bg-surface-container-lowest text-on-surface-variant"
+                }`}
+              >
+                Semua
+              </button>
+              {STATUS_ORDER.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setStatus(status === item ? "all" : item)}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-label-sm transition ${
+                    status === item ? ACTIVE_CHIP[item] : "bg-surface-container-lowest text-on-surface-variant"
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${roomStatusMeta[item].dot}`} />
+                  {roomStatusMeta[item].label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Rack + inspector */}
+        <div className="grid grid-cols-1 items-start gap-space-lg xl:grid-cols-12">
+          <div className="flex flex-col gap-space-lg xl:col-span-8">
+            {floorGroups.length === 0 ? (
+              <EmptyState
+                title="Tidak ada kamar"
+                hint="Ubah filter lantai, tipe, atau status."
+                icon={<BedDouble className="h-5 w-5" />}
+              />
+            ) : (
+              floorGroups.map((group) => (
+                <div key={group.floor} className="flex flex-col gap-space-sm">
+                  <div className="flex items-center justify-between px-space-xs">
+                    <div className="flex items-center gap-space-xs">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-primary" />
+                      <h2 className="text-headline-md text-on-surface">Lantai {group.floor}</h2>
+                      <span className="text-body-sm text-on-surface-variant">
+                        • {group.rooms.length} Kamar
+                      </span>
+                    </div>
+                    <span className="text-label-sm text-on-surface-variant">
+                      {group.rooms.filter((room) => room.status === "CLEAN").length} siap
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-space-sm sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                    {group.rooms.map((room) => (
+                      <DesktopRoomTile
+                        key={room.id}
+                        room={room}
+                        active={inspector?.id === room.id}
+                        onSelect={() => setSelectedId(room.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-low p-space-sm text-on-surface-variant">
+              <div className="flex flex-wrap items-center gap-space-md">
+                {STATUS_ORDER.map((item) => (
+                  <span key={item} className="flex items-center gap-1.5 text-label-sm">
+                    <span className={`h-3 w-3 rounded-full ${roomStatusMeta[item].dot}`} />
+                    {roomStatusMeta[item].label}
+                  </span>
+                ))}
+              </div>
+              <span className="text-label-sm font-semibold text-secondary">
+                Klik kartu kamar untuk inspeksi cepat →
+              </span>
+            </div>
+          </div>
+
+          <aside className="xl:col-span-4 xl:sticky xl:top-20">
+            {inspector ? (
+              <div className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-md">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-headline-md text-on-surface">Kamar {inspector.room_number}</h2>
+                      <RoomStatusBadge status={inspector.status} />
+                    </div>
+                    <p className="mt-0.5 truncate text-body-sm text-on-surface-variant">
+                      {inspector.roomType.name} • {inspector.roomType.code} • Lantai {inspector.floor}
+                    </p>
+                  </div>
+                  <span className="tnum flex-shrink-0 text-label-lg font-bold text-on-surface">
+                    {formatIDR(inspector.roomType.base_rate)}
+                    <span className="block text-right text-label-sm font-normal text-on-surface-variant">/malam</span>
+                  </span>
+                </div>
+
+                <div className="rounded-xl bg-surface-container-low p-space-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-label-sm text-on-surface-variant">Status housekeeping</span>
+                    <span className={`text-label-md font-semibold ${roomStatusMeta[inspector.status].text}`}>
+                      {roomStatusMeta[inspector.status].label}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="text-label-sm text-on-surface-variant">Tamu aktif</span>
+                    <span className="truncate text-label-md text-on-surface">
+                      {inspector.activeReservation?.guestName ?? "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <RoomDetail
+                  room={inspector}
+                  property={property}
+                  permissions={permissions}
+                  oooMode={oooMode}
+                  setOOOMode={setOOOMode}
+                  onDone={closeSheet}
+                />
+              </div>
+            ) : (
+              <EmptyState
+                title="Pilih kamar"
+                hint="Klik kartu kamar di rack untuk melihat detail dan aksi."
+                icon={<BedDouble className="h-5 w-5" />}
+              />
+            )}
+          </aside>
+        </div>
+      </div>
+
+      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
+      <div className="space-y-3 lg:hidden">
       {/* Operational context strip */}
       <div className="flex items-center justify-between gap-2 pt-1">
         <div className="flex min-w-0 flex-col">
@@ -260,7 +522,79 @@ export function RoomsClient({
           />
         ) : null}
       </BottomSheet>
+      </div>
     </div>
+  );
+}
+
+function DesktopRoomTile({
+  room,
+  active,
+  onSelect,
+}: {
+  room: RoomWithType;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const meta = roomStatusMeta[room.status];
+  const showGuest = room.status === "OCCUPIED" && Boolean(room.activeReservation?.guestName);
+  const guest = showGuest ? room.activeReservation?.guestName : null;
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl p-space-sm text-left shadow-sm transition-all hover:shadow-md ${
+        active ? "ring-2 ring-primary" : ""
+      } ${
+        room.status === "OUT_OF_ORDER"
+          ? "bg-surface-container-low opacity-90"
+          : room.status === "DIRTY"
+            ? "bg-error-container/20"
+            : "bg-surface-container-lowest"
+      }`}
+    >
+      <div className={`absolute left-0 right-0 top-0 h-1 ${BAR_TONE[room.status]}`} />
+      <div className="flex items-start justify-between gap-1">
+        <div className="min-w-0">
+          <span className="rounded bg-surface-container-low px-1.5 py-0.5 text-label-sm font-semibold text-on-surface-variant">
+            {room.roomType.code}
+          </span>
+          <p className="mt-1 text-headline-sm text-on-surface">{room.room_number}</p>
+        </div>
+        <span className={`flex h-5 w-5 flex-shrink-0 items-center justify-center ${meta.text}`}>
+          {room.status === "CLEAN" ? (
+            <CheckIcon className="h-5 w-5" />
+          ) : room.status === "OCCUPIED" ? (
+            <UserRound className="h-4 w-4" strokeWidth={1.9} />
+          ) : room.status === "DIRTY" ? (
+            <SprayCan className="h-5 w-5" strokeWidth={1.9} />
+          ) : room.status === "CLEANING" ? (
+            <RefreshCw className="h-4 w-4 animate-spin" strokeWidth={1.9} />
+          ) : (
+            <Wrench className="h-4 w-4" strokeWidth={1.9} />
+          )}
+        </span>
+      </div>
+      <div className="mt-2 min-w-0">
+        <p
+          className={`truncate text-label-md ${
+            room.status === "DIRTY" ? "font-bold text-error" : "text-on-surface"
+          }`}
+        >
+          {guest ?? meta.label}
+        </p>
+        <p className="truncate text-label-sm text-on-surface-variant">
+          {showGuest ? "In-house" : `Lantai ${room.floor}`}
+        </p>
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-1 border-t border-surface-container pt-1.5">
+        <span className={`text-label-sm font-bold ${meta.text}`}>{meta.label}</span>
+        <span className="tnum text-label-sm text-on-surface-variant">
+          {formatIDR(room.roomType.base_rate)}
+        </span>
+      </div>
+    </button>
   );
 }
 

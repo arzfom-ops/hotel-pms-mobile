@@ -3,6 +3,48 @@ import { Skeleton, SkeletonScreen } from "@/components/ui/skeleton";
 export default function FinanceLoading() {
   return (
     <SkeletonScreen label="Memuat buku kas dan piutang">
+      <div className="hidden lg:block space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 py-4">
+          <div className="space-y-2">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-8 w-72" />
+            <Skeleton className="h-3.5 w-80" />
+          </div>
+          <Skeleton className="h-11 w-80 rounded-xl" />
+        </div>
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+          <div className="space-y-4">
+            <div className="rounded-xl bg-surface-container-lowest p-6 shadow-md">
+              <div className="flex items-center gap-3">
+                <Skeleton className="h-12 w-12 rounded-xl" />
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-48" />
+                  <Skeleton className="h-3 w-64" />
+                </div>
+              </div>
+              <Skeleton className="mt-4 h-16 w-full rounded-xl" />
+              <div className="mt-4 space-y-2">
+                {[0, 1, 2, 3].map((index) => (
+                  <Skeleton key={index} className="h-12 w-full rounded-lg" />
+                ))}
+              </div>
+              <Skeleton className="mt-4 h-16 w-full rounded-xl" />
+              <Skeleton className="mt-4 h-11 w-full rounded-xl" />
+            </div>
+          </div>
+          <div className="rounded-xl bg-surface-container-lowest p-6 shadow-md">
+            <Skeleton className="h-5 w-64" />
+            <Skeleton className="mt-2 h-3 w-72" />
+            <div className="mt-4 space-y-3">
+              {[0, 1, 2].map((index) => (
+                <Skeleton key={index} className="h-32 w-full rounded-xl" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4 lg:hidden">
       <div className="flex items-center justify-between gap-2 px-space-xs pt-1">
         <Skeleton className="h-3.5 w-52" />
         <Skeleton className="h-6 w-20 flex-shrink-0 rounded-full" />
@@ -60,6 +102,7 @@ export default function FinanceLoading() {
           </div>
         </div>
       ))}
+      </div>
     </SkeletonScreen>
   );
 }

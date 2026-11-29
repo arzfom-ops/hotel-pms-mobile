@@ -27,7 +27,7 @@ export function AppHeader({
   const title = TITLES.find((item) => pathname.startsWith(item.match))?.title ?? "Hotel PMS";
 
   return (
-    <header className="fixed left-1/2 top-0 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/90 pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl">
+    <header className="fixed left-1/2 top-0 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/90 pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:hidden">
       <div className="flex h-16 items-center justify-between px-margin-mobile">
         <div className="flex min-w-0 flex-col pr-space-sm">
           <span className="truncate text-label-sm uppercase tracking-wider text-on-surface-variant">

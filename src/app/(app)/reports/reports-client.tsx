@@ -13,6 +13,7 @@ import {
   Landmark,
   Lightbulb,
   Percent,
+  Printer,
   ReceiptText,
   Sparkles,
   TrendingUp,
@@ -88,7 +89,215 @@ export function ReportsClient({
   const detailTables = report.tables.slice(breakdown ? 1 : 0);
 
   return (
-    <div className="space-y-4 pb-space-md">
+    <div className="pb-space-md">
+      {/* ===================== DESKTOP (>= lg) ===================== */}
+      <div className="hidden lg:flex lg:flex-col lg:gap-space-md">
+        <div className="flex flex-wrap items-end justify-between gap-space-md pt-space-md">
+          <div className="min-w-0">
+            <span className="text-label-sm uppercase tracking-wider text-outline">Laporan &amp; Analisis</span>
+            <h1 className="text-headline-lg tracking-tight text-on-surface">Laporan &amp; Analisis Properti</h1>
+            <p className="mt-0.5 text-body-md text-on-surface-variant">
+              {activeModule.label} • {formatDate(report.from)} – {formatDate(report.to)}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {canExport ? (
+              <a
+                href={exportHref}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary"
+              >
+                <Download className="h-[18px] w-[18px]" strokeWidth={1.9} /> Export CSV
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container-low"
+            >
+              <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Module tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-surface-container-lowest p-1.5 shadow-sm">
+          {REPORT_MODULES.map((item, index) => {
+            const active = item.key === report.module;
+            const Icon = MODULE_ICONS[item.key][0];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => apply(item.key, from, to)}
+                aria-pressed={active}
+                className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-label-md transition-all ${
+                  active
+                    ? "bg-primary-container text-on-primary shadow-sm"
+                    : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+                }`}
+              >
+                <Icon className="h-4 w-4" strokeWidth={1.9} />
+                <span>
+                  {index + 1}. {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Date range */}
+        <div className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {presets.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setFrom(preset.from);
+                  setTo(preset.to);
+                  apply(report.module, preset.from, preset.to);
+                }}
+                className={`flex h-9 items-center gap-1.5 rounded-full px-3.5 text-label-sm transition ${
+                  activePreset === preset.label
+                    ? "bg-primary-container text-on-primary shadow-sm"
+                    : "bg-surface-container-low text-on-surface hover:bg-surface-container"
+                }`}
+              >
+                {activePreset === preset.label ? <CalendarDays className="h-4 w-4" strokeWidth={1.9} /> : null}
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 rounded-lg bg-surface-container-low px-2.5 py-1.5">
+              <span className="text-label-sm text-on-surface-variant">Dari</span>
+              <input
+                type="date"
+                value={from}
+                max={to}
+                onChange={(event) => setFrom(event.target.value)}
+                className="bg-transparent text-label-md text-on-surface outline-none"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 rounded-lg bg-surface-container-low px-2.5 py-1.5">
+              <span className="text-label-sm text-on-surface-variant">Sampai</span>
+              <input
+                type="date"
+                value={to}
+                min={from}
+                max={today}
+                onChange={(event) => setTo(event.target.value)}
+                className="bg-transparent text-label-md text-on-surface outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => apply(report.module, from, to)}
+              className="flex h-9 items-center gap-1 rounded-lg bg-primary-container px-3 text-label-sm text-on-primary shadow-sm"
+            >
+              <CalendarDays className="h-4 w-4" /> Terapkan
+            </button>
+          </div>
+        </div>
+
+        {/* KPI row */}
+        <section className="grid grid-cols-2 gap-space-md lg:grid-cols-4">
+          {report.metrics.slice(0, 4).map((metric, index) => {
+            const Icon = icons[index] ?? Hotel;
+            return (
+              <div
+                key={metric.label}
+                className="relative flex min-h-[128px] flex-col justify-between overflow-hidden rounded-xl bg-surface-container-lowest p-space-md shadow-sm"
+              >
+                <div className="flex items-start justify-between gap-1">
+                  <span className="text-label-sm leading-tight text-on-surface-variant">{metric.label}</span>
+                  <span className={`flex items-center justify-center rounded-md bg-surface-container-low p-1.5 ${KPI_TONES[index]}`}>
+                    <Icon className="h-4 w-4" strokeWidth={1.9} />
+                  </span>
+                </div>
+                <div className="mt-2 min-w-0">
+                  <div className="tnum truncate text-headline-lg font-bold tracking-tight text-on-surface">
+                    {metric.value}
+                  </div>
+                  {metric.hint ? (
+                    <p className="mt-0.5 truncate text-label-sm text-outline">{metric.hint}</p>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* Trend + composition */}
+        <div className="grid grid-cols-1 items-start gap-space-md lg:grid-cols-12">
+          {report.trend && report.trend.length > 0 ? (
+            <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-sm lg:col-span-7">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-headline-sm text-on-surface">Tren Okupansi Harian</h2>
+                  <p className="text-body-sm text-on-surface-variant">
+                    {report.trend.length} hari terakhir • puncak{" "}
+                    {Math.max(...report.trend.map((point) => point.value)).toFixed(1)}%
+                  </p>
+                </div>
+                <span className="flex-shrink-0 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm text-on-tertiary-fixed">
+                  Stabil
+                </span>
+              </div>
+              <div className="flex h-48 w-full items-end gap-1.5 pt-1">
+                {report.trend.map((point, index) => {
+                  const last = index === report.trend!.length - 1;
+                  return (
+                    <div
+                      key={`${point.label}-${index}`}
+                      className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+                    >
+                      <div
+                        className={`w-full rounded-t-sm ${last ? "bg-primary-container" : "bg-surface-container-high"}`}
+                        style={{ height: `${Math.max(6, Math.min(100, point.value))}%` }}
+                        title={`${point.value}%`}
+                      />
+                      <span className={`text-[10px] ${last ? "font-bold text-primary-container" : "text-outline"}`}>
+                        {point.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {breakdown && breakdown.rows.length > 0 ? (
+            <div className={report.trend && report.trend.length > 0 ? "lg:col-span-5" : "lg:col-span-12"}>
+              <BreakdownCard
+                table={breakdown}
+                label={report.module === "occupancy" ? "Komposisi Sumber Tamu" : breakdown.title}
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {/* Detail tables */}
+        {detailTables.map((table) => (
+          <TableCard key={table.title} table={table} />
+        ))}
+
+        {/* Insight */}
+        <section className="flex items-start gap-3 rounded-xl bg-surface-container-low p-space-md">
+          <span className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary">
+            <Lightbulb className="h-[18px] w-[18px]" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-label-lg text-on-surface">Rekomendasi Operasional</p>
+            <p className="mt-0.5 text-body-md leading-relaxed text-on-surface-variant">
+              {buildInsight(report, breakdown)}
+            </p>
+          </div>
+        </section>
+      </div>
+
+      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
+      <div className="space-y-4 lg:hidden">
       {/* Title + export */}
       <section className="flex items-center justify-between gap-space-sm pt-1">
         <div className="min-w-0">
@@ -315,6 +524,7 @@ export function ReportsClient({
           Role Anda dapat melihat laporan tetapi tidak mengekspor CSV.
         </p>
       ) : null}
+      </div>
     </div>
   );
 }

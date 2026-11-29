@@ -33,7 +33,7 @@ export function BottomNav({ modules }: { modules: ModuleKey[] }) {
   const activeHref = pendingHref ?? pathname;
 
   return (
-    <nav className="fixed bottom-0 left-1/2 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/95 pb-safe shadow-[0_-2px_12px_rgba(0,0,0,0.04)] backdrop-blur-xl">
+    <nav className="fixed bottom-0 left-1/2 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/95 pb-safe shadow-[0_-2px_12px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:hidden">
       <ul className="flex h-16 items-center justify-around px-space-xs">
         {items.map((item) => {
           const Icon = NAV_ICONS[item.key];

@@ -3,6 +3,43 @@ import { Skeleton, SkeletonScreen } from "@/components/ui/skeleton";
 export default function FolioLoading() {
   return (
     <SkeletonScreen label="Memuat folio tamu">
+      <div className="hidden lg:block space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 py-4">
+          <div className="flex items-start gap-2">
+            <Skeleton className="h-10 w-10 flex-shrink-0 rounded-full" />
+            <div className="space-y-2">
+              <Skeleton className="h-8 w-64" />
+              <Skeleton className="h-3.5 w-80" />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-28 rounded-lg" />
+            <Skeleton className="h-10 w-32 rounded-lg" />
+            <Skeleton className="h-10 w-32 rounded-lg" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((index) => (
+            <div key={index} className="rounded-xl bg-surface-container-lowest p-4 shadow-sm">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className="mt-3 h-7 w-32" />
+              <Skeleton className="mt-2 h-3 w-24" />
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-12 items-start gap-6">
+          <div className="col-span-8 space-y-4">
+            <Skeleton className="h-72 w-full rounded-xl" />
+            <Skeleton className="h-56 w-full rounded-xl" />
+          </div>
+          <div className="col-span-4 space-y-4">
+            <Skeleton className="h-64 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full rounded-xl" />
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4 lg:hidden">
       <div className="flex items-center justify-between gap-2 pb-1">
         <div className="flex min-w-0 items-center gap-1">
           <Skeleton className="h-10 w-10 flex-shrink-0 rounded-full" />
@@ -73,6 +110,7 @@ export default function FolioLoading() {
           <Skeleton className="h-3.5 w-20" />
         </div>
       </section>
+      </div>
     </SkeletonScreen>
   );
 }
