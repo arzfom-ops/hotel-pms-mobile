@@ -13,7 +13,7 @@ export default async function FolioPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ created?: string }>;
 }) {
-  const viewer = await requireViewer();
+  const [viewer, { id }, query] = await Promise.all([requireViewer(), params, searchParams]);
   if (
     !can(viewer.permissions, "today") &&
     !can(viewer.permissions, "finance") &&
@@ -22,7 +22,6 @@ export default async function FolioPage({
     redirect("/dashboard");
   }
 
-  const [{ id }, query] = await Promise.all([params, searchParams]);
   const folio = await getFolio(viewer, id);
   if (!folio) notFound();
 

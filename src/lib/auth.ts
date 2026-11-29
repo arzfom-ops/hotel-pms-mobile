@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { can, MODULES } from "./permissions";
 import { createDemoDataset } from "./demo-data";
@@ -26,7 +27,8 @@ export function demoViewer(): Viewer {
   };
 }
 
-export async function getViewer(): Promise<Viewer | null> {
+// Cached per request so the layout and page share one staff/property/role lookup.
+export const getViewer = cache(async (): Promise<Viewer | null> => {
   if (!isSupabaseConfigured()) return demoViewer();
 
   const supabase = await createSupabaseServerClient();
@@ -60,7 +62,7 @@ export async function getViewer(): Promise<Viewer | null> {
     permissions: Array.isArray(role.permissions) ? role.permissions : [],
     isDemo: false,
   };
-}
+});
 
 export async function requireViewer(): Promise<Viewer> {
   const viewer = await getViewer();

@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { addDays, todayInTz } from "./format";
 import { createDemoDataset } from "./demo-data";
 import { isSupabaseConfigured, createSupabaseServerClient } from "./supabase/server";
@@ -37,6 +38,45 @@ import type { Viewer } from "./auth";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
 
+// Explicit projections keep heavy tables off the wire: write-only columns
+// (created_by, rate_plan_id, received_by) and any future DB columns are skipped.
+const RESERVATION_COLUMNS = [
+  "id",
+  "property_id",
+  "code",
+  "guest_id",
+  "room_id",
+  "room_type_id",
+  "check_in",
+  "check_out",
+  "nights",
+  "adults",
+  "children",
+  "source",
+  "ota_name",
+  "status",
+  "room_rate",
+  "room_total",
+  "service_charge",
+  "pb1",
+  "total_amount",
+  "deposit_amount",
+  "notes",
+  "external_ref",
+  "checked_in_at",
+  "checked_out_at",
+  "created_at",
+].join(", ");
+
+const FOLIO_CHARGE_COLUMNS =
+  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, created_at";
+
+const PAYMENT_COLUMNS =
+  "id, property_id, reservation_id, shift_id, method, amount, reference, created_at";
+
+const HOUSEKEEPING_LOG_COLUMNS =
+  "id, property_id, room_id, staff_id, started_at, completed_at, duration_minutes, notes";
+
 function demoDataset(): Dataset {
   const property = createDemoDataset().property;
   const day = todayInTz(property.timezone);
@@ -46,7 +86,7 @@ function demoDataset(): Dataset {
   return demoCache.dataset;
 }
 
-async function loadDataset(viewer: Viewer): Promise<Dataset> {
+const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
   if (viewer.isDemo || !isSupabaseConfigured()) return demoDataset();
 
   const supabase = await createSupabaseServerClient();
@@ -64,7 +104,7 @@ async function loadDataset(viewer: Viewer): Promise<Dataset> {
     supabase.from("guests").select("*").eq("property_id", propertyId).limit(1000),
     supabase
       .from("reservations")
-      .select("*")
+      .select(RESERVATION_COLUMNS)
       .eq("property_id", propertyId)
       .gte("check_in", from)
       .lte("check_in", to)
@@ -72,14 +112,14 @@ async function loadDataset(viewer: Viewer): Promise<Dataset> {
       .limit(1000),
     supabase
       .from("folio_charges")
-      .select("*")
+      .select(FOLIO_CHARGE_COLUMNS)
       .eq("property_id", propertyId)
       .gte("created_at", `${from}T00:00:00`)
       .order("created_at", { ascending: false })
       .limit(5000),
     supabase
       .from("payments")
-      .select("*")
+      .select(PAYMENT_COLUMNS)
       .eq("property_id", propertyId)
       .gte("created_at", `${from}T00:00:00`)
       .order("created_at", { ascending: false })
@@ -88,7 +128,7 @@ async function loadDataset(viewer: Viewer): Promise<Dataset> {
     supabase.from("ota_receivables").select("*").eq("property_id", propertyId).order("created_at", { ascending: false }).limit(500),
     supabase
       .from("housekeeping_logs")
-      .select("*")
+      .select(HOUSEKEEPING_LOG_COLUMNS)
       .eq("property_id", propertyId)
       .gte("started_at", `${from}T00:00:00`)
       .order("started_at", { ascending: false })
@@ -118,7 +158,7 @@ async function loadDataset(viewer: Viewer): Promise<Dataset> {
     housekeeping: rows<HousekeepingLog>(11),
     ari: rows<DailyAri>(12),
   };
-}
+});
 
 export async function getDashboard(viewer: Viewer): Promise<DashboardData> {
   const dataset = await loadDataset(viewer);
@@ -156,6 +196,5 @@ export async function getReport(
 }
 
 export async function getProperty(viewer: Viewer): Promise<Property> {
-  const dataset = await loadDataset(viewer);
-  return dataset.property;
+  return viewer.property;
 }

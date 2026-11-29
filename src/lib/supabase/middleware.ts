@@ -4,12 +4,36 @@ import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from "./server";
 
 const PROTECTED_PREFIXES = ["/dashboard", "/rooms", "/finance", "/reports", "/settings", "/reservations"];
 
+function isProtected(path: string) {
+  return PROTECTED_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+function redirectToLogin(request: NextRequest, path: string) {
+  const url = request.nextUrl.clone();
+  url.pathname = "/login";
+  url.searchParams.set("next", path);
+  return NextResponse.redirect(url);
+}
+
 export async function updateSession(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const path = request.nextUrl.pathname;
 
   if (!isSupabaseConfigured()) {
-    return response;
+    return NextResponse.next({ request });
   }
+
+  // Without a session cookie there is nothing to refresh, so skip the auth
+  // round-trip entirely. Only the token refresh below touches the network —
+  // no table queries run in middleware.
+  const hasSessionCookie = request.cookies
+    .getAll()
+    .some(({ name }) => name.startsWith("sb-") && name.includes("-auth-token"));
+
+  if (!hasSessionCookie) {
+    return isProtected(path) ? redirectToLogin(request, path) : NextResponse.next({ request });
+  }
+
+  let response = NextResponse.next({ request });
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     cookies: {
@@ -24,18 +48,14 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims verifies the JWT locally when the project uses asymmetric signing
+  // keys and falls back to the Auth server otherwise, refreshing the session
+  // (and cookies) when the access token has expired.
+  const { data, error } = await supabase.auth.getClaims();
+  const isSignedIn = !error && Boolean(data?.claims?.sub);
 
-  const path = request.nextUrl.pathname;
-  const isProtected = PROTECTED_PREFIXES.some((prefix) => path.startsWith(prefix));
-
-  if (!user && isProtected) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("next", path);
-    return NextResponse.redirect(url);
+  if (!isSignedIn && isProtected(path)) {
+    return redirectToLogin(request, path);
   }
 
   return response;

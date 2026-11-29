@@ -6,5 +6,9 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  // Skip static assets, Next internals, images and the machine-to-machine
+  // channel-manager API so middleware only runs on real page navigations.
+  matcher: [
+    "/((?!_next/|favicon.ico|icon.svg|api/v1/cm/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|txt|woff|woff2|ttf)$).*)",
+  ],
 };
