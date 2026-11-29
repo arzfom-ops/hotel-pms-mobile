@@ -3,6 +3,34 @@ import { Skeleton, SkeletonScreen } from "@/components/ui/skeleton";
 export default function SettingsLoading() {
   return (
     <SkeletonScreen label="Memuat konfigurasi properti">
+      <div className="hidden lg:block space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 py-4">
+          <div className="space-y-2">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="h-3.5 w-56" />
+          </div>
+          <Skeleton className="h-5 w-16 rounded-full" />
+        </div>
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[240px_1fr]">
+          <aside className="space-y-1 rounded-xl bg-surface-container-lowest p-2 shadow-sm">
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <Skeleton key={index} className="h-10 w-full rounded-lg" />
+            ))}
+          </aside>
+          <div className="space-y-4">
+            <Skeleton className="h-72 w-full rounded-xl" />
+            <div className="grid grid-cols-4 gap-2">
+              {[0, 1, 2, 3].map((index) => (
+                <Skeleton key={index} className="h-24 w-full rounded-xl" />
+              ))}
+            </div>
+            <Skeleton className="h-40 w-full rounded-xl" />
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4 lg:hidden">
       <div className="flex items-center justify-between gap-2 pt-1">
         <div className="min-w-0 space-y-1.5">
           <Skeleton className="h-3 w-36" />
@@ -68,6 +96,7 @@ export default function SettingsLoading() {
           ))}
         </div>
       </section>
+      </div>
     </SkeletonScreen>
   );
 }

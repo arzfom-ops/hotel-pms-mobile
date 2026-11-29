@@ -1,32 +1,51 @@
 import { Info } from "lucide-react";
 import { AppHeader } from "@/components/shell/app-header";
 import { BottomNav } from "@/components/shell/bottom-nav";
-import { allowedModules } from "@/lib/permissions";
+import { DesktopSidebar, DesktopTopbar } from "@/components/shell/desktop-shell";
+import { allowedModules, can } from "@/lib/permissions";
 import { requireViewer } from "@/lib/auth";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();
   const modules = allowedModules(viewer.permissions);
+  const canBook = can(viewer.permissions, "fo.actions");
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)]">
-      <AppHeader propertyName={viewer.property.name} staffName={viewer.staff.full_name} />
+    <div className="min-h-dvh bg-background">
+      <DesktopSidebar
+        propertyName={viewer.property.name}
+        staffName={viewer.staff.full_name}
+        roleName={viewer.role.name}
+        modules={modules}
+      />
 
-      <main className="flex-1 px-margin-mobile pb-28 pt-[calc(4.5rem+env(safe-area-inset-top,0px))]">
-        {viewer.isDemo ? (
-          <div className="mb-space-md flex items-start gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-label-sm text-on-surface-variant">
-            <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-primary" />
-            <p>
-              Demo workspace with seeded data — actions are read-only. Add Supabase keys in{" "}
-              <code className="rounded bg-surface-container-lowest px-1">.env.local</code> to go live.
-            </p>
-          </div>
-        ) : null}
+      <div className="lg:pl-64">
+        <AppHeader propertyName={viewer.property.name} staffName={viewer.staff.full_name} />
+        <DesktopTopbar
+          propertyName={viewer.property.name}
+          staffName={viewer.staff.full_name}
+          roleName={viewer.role.name}
+          canBook={canBook}
+        />
 
-        {children}
-      </main>
+        <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)] lg:mx-0 lg:min-h-0 lg:max-w-none lg:shadow-none">
+          <main className="flex-1 px-margin-mobile pb-28 pt-[calc(4.5rem+env(safe-area-inset-top,0px))] lg:px-margin lg:pb-12 lg:pt-[calc(4rem+1.5rem)]">
+            {viewer.isDemo ? (
+              <div className="mb-space-md flex items-start gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-label-sm text-on-surface-variant">
+                <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-primary" />
+                <p>
+                  Demo workspace with seeded data — actions are read-only. Add Supabase keys in{" "}
+                  <code className="rounded bg-surface-container-lowest px-1">.env.local</code> to go live.
+                </p>
+              </div>
+            ) : null}
 
-      <BottomNav modules={modules} />
+            {children}
+          </main>
+
+          <BottomNav modules={modules} />
+        </div>
+      </div>
     </div>
   );
 }

@@ -61,7 +61,84 @@ export function SettingsClient({
   const canManage = can(permissions, "settings.manage");
 
   return (
-    <div className="space-y-4">
+    <div className="pb-space-md">
+      {/* ===================== DESKTOP (>= lg) ===================== */}
+      <div className="hidden lg:block">
+        <div className="flex flex-wrap items-end justify-between gap-space-md pt-space-md">
+          <div className="min-w-0">
+            <span className="text-label-sm uppercase tracking-wider text-outline">Konfigurasi Properti</span>
+            <h1 className="truncate text-headline-lg tracking-tight text-on-surface">{data.property.name}</h1>
+            <p className="truncate text-body-md text-on-surface-variant">
+              {data.staff.length} staf • {data.roomTypes.length} tipe kamar • {data.rooms.length} kamar
+            </p>
+          </div>
+          <Badge tone="indigo">{data.roles.length} roles</Badge>
+        </div>
+
+        <div className="mt-space-md grid grid-cols-1 items-start gap-space-lg lg:grid-cols-[240px_1fr]">
+          <aside className="flex flex-col gap-1 rounded-xl bg-surface-container-lowest p-2 shadow-sm lg:sticky lg:top-20">
+            {TABS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                aria-pressed={tab === item.key}
+                className={`flex items-center gap-2 rounded-lg px-space-sm py-2.5 text-left text-label-md transition ${
+                  tab === item.key
+                    ? "bg-primary-container font-semibold text-on-primary shadow-sm"
+                    : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+                }`}
+              >
+                <item.icon className="h-4 w-4" strokeWidth={1.9} />
+                {item.label}
+              </button>
+            ))}
+            <form action={signOut} className="mt-2 border-t border-surface-container pt-2">
+              <button
+                type="submit"
+                className="flex w-full items-center gap-2 rounded-lg px-space-sm py-2.5 text-left text-label-md text-error transition hover:bg-error-container/40"
+              >
+                <LogOut className="h-4 w-4" strokeWidth={1.9} /> {isDemo ? "Back to sign in" : "Sign out"}
+              </button>
+            </form>
+          </aside>
+
+          <div className="flex min-w-0 flex-col gap-space-md">
+            {!canManage ? (
+              <p className="flex items-start gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-body-sm text-on-surface-variant">
+                <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" strokeWidth={1.9} />
+                Role Anda dapat melihat konfigurasi tetapi tidak mengubahnya. Minta Owner memberikan akses
+                “Manage property &amp; master data”.
+              </p>
+            ) : null}
+
+            {tab === "property" ? <PropertySection data={data} canManage={canManage} /> : null}
+            {tab === "types" ? (
+              <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
+            ) : null}
+            {tab === "rooms" ? (
+              <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
+            ) : null}
+            {tab === "rates" ? (
+              <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
+            ) : null}
+            {tab === "roles" ? (
+              <RoleSection
+                data={data}
+                canManage={canManage}
+                onCreate={() => setSheet("role")}
+                onEdit={(role) => setEditingRole(role)}
+              />
+            ) : null}
+            {tab === "team" ? <TeamSection data={data} /> : null}
+
+            <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
+          </div>
+        </div>
+      </div>
+
+      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
+      <div className="space-y-4 lg:hidden">
       <div className="flex items-center justify-between gap-2 pt-1">
         <div className="min-w-0">
           <span className="text-label-sm uppercase tracking-wider text-outline">Konfigurasi Properti</span>
@@ -127,6 +204,7 @@ export function SettingsClient({
           <LogOut className="h-3.5 w-3.5" /> {isDemo ? "Back to sign in" : "Sign out"}
         </button>
       </form>
+      </div>
 
       <BottomSheet open={sheet === "roomType"} onClose={() => setSheet(null)} title="New room type">
         <ActionForm action={createRoomType} submitLabel="Create room type" onSuccess={() => setSheet(null)}>
@@ -352,7 +430,7 @@ function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled
 
 function PropertySection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
   return (
-    <section className={`${cardClass} p-3.5`}>
+    <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
       <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Tax configuration</h2>
       <p className="mt-1 text-[11px] text-on-surface-variant">
         Snapshotted into every new booking: PB1 {data.property.pb1_rate}% · service charge{" "}
@@ -470,7 +548,7 @@ function RoomSection({
           </button>
         ) : null}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {data.rooms.map((room) => (
           <article key={room.id} className={`${cardClass} p-2.5`}>
             <div className="flex items-center justify-between">

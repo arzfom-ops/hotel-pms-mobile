@@ -13,8 +13,8 @@ export function AuthShell({
   footer?: ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)]">
-      <div className="relative overflow-hidden rounded-b-[2rem] bg-primary-container px-margin-mobile pb-14 pt-12 text-on-primary">
+    <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)] lg:mx-0 lg:grid lg:min-h-dvh lg:max-w-none lg:grid-cols-2 lg:shadow-none">
+      <div className="relative overflow-hidden rounded-b-[2rem] bg-primary-container px-margin-mobile pb-14 pt-12 text-on-primary lg:flex lg:min-h-dvh lg:flex-col lg:justify-center lg:rounded-none lg:px-16 lg:pb-16 lg:pt-16">
         <div
           className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10"
           aria-hidden="true"
@@ -31,7 +31,7 @@ export function AuthShell({
             <span className="text-label-lg text-on-primary">Hotel PMS</span>
           </div>
 
-          <h1 className="mt-6 max-w-[17rem] text-headline-lg-mobile leading-tight">
+          <h1 className="mt-6 max-w-[17rem] text-headline-lg-mobile leading-tight lg:mt-8 lg:max-w-[28rem] lg:text-headline-lg">
             Jalankan front desk langsung dari ponsel.
           </h1>
           <p className="mt-2 max-w-[19rem] text-body-sm text-on-primary-container">
@@ -52,8 +52,8 @@ export function AuthShell({
         </div>
       </div>
 
-      <div className="relative z-10 -mt-8 flex flex-1 items-start justify-center px-margin-mobile pb-10">
-        <div className="w-full rounded-2xl bg-surface-container-lowest p-5 shadow-xl">
+      <div className="relative z-10 -mt-8 flex flex-1 items-start justify-center px-margin-mobile pb-10 lg:mt-0 lg:items-center lg:px-16 lg:py-10">
+        <div className="w-full rounded-2xl bg-surface-container-lowest p-5 shadow-xl lg:max-w-md lg:p-8">
           <h2 className="text-headline-md text-on-surface">{title}</h2>
           <p className="mt-1 text-body-sm text-on-surface-variant">{subtitle}</p>
           <div className="mt-5">{children}</div>

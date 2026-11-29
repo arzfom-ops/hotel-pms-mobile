@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowRight,
   BadgeCheck,
+  BedDouble,
   Bell,
   CalendarRange,
   CheckCircle2,
@@ -27,7 +29,7 @@ import {
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { Badge, SourceBadge } from "@/components/ui/badge";
+import { Badge, SourceBadge, roomStatusMeta } from "@/components/ui/badge";
 import { Chip, EmptyState, Field, ProgressBar } from "@/components/ui/primitives";
 import {
   iconButtonClass,
@@ -93,8 +95,415 @@ export function DashboardClient({
       )
     : data.dirtyRooms;
 
+  const channelMix = [
+    { key: "OTA", label: "OTA", value: data.arrivals.filter((card) => card.source === "OTA").length, dot: "bg-secondary" },
+    {
+      key: "WALK_IN",
+      label: "Walk-in",
+      value: data.arrivals.filter((card) => card.source === "WALK_IN").length,
+      dot: "bg-primary",
+    },
+    {
+      key: "DIRECT",
+      label: "Direct",
+      value: data.arrivals.filter((card) => card.source === "DIRECT_WA").length,
+      dot: "bg-tertiary",
+    },
+  ];
+  const cleanRooms = data.rooms.filter((room) => room.status === "CLEAN").length;
+  const departuresSettled = data.departures.filter(
+    (card) => card.balanceDue <= 0 || card.hasOtaCollect,
+  ).length;
+
   return (
-    <div className="space-y-4 pb-space-md">
+    <div className="pb-space-md lg:space-y-5">
+      {/* ===================== DESKTOP (>= lg) ===================== */}
+      <div className="hidden lg:flex lg:flex-col">
+        <div className="flex flex-col gap-space-md py-space-md xl:flex-row xl:items-center xl:justify-between">
+          <div>
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-tertiary-container px-2 py-0.5 text-label-sm text-on-tertiary-container">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-on-tertiary-container" /> LIVE DESK
+              </span>
+              <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
+                {data.property.name} • Front Desk Terminal
+              </span>
+            </div>
+            <h1 className="text-headline-lg tracking-tight text-on-surface">
+              Today — Operasional Front Desk
+            </h1>
+            <p className="mt-0.5 text-body-md text-on-surface-variant">
+              {longToday(data.property.timezone)} •{" "}
+              <span className="font-semibold text-on-surface">
+                {data.activeShift
+                  ? `Shift ${shiftLabel(data.activeShift.opened_at, data.property.timezone)}`
+                  : "Belum ada shift"}
+              </span>{" "}
+              • {data.staffName}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canBook ? (
+              <button
+                type="button"
+                onClick={() => setBookingOpen(true)}
+                className="flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-label-lg text-on-primary shadow-sm transition hover:bg-primary-container"
+              >
+                <Plus className="h-5 w-5" /> Walk-in / Booking
+              </button>
+            ) : null}
+            <Link
+              href="/rooms"
+              className="flex h-11 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-lg text-on-surface shadow-sm transition hover:bg-surface-container"
+            >
+              <BedDouble className="h-[18px] w-[18px] text-secondary" strokeWidth={1.9} /> Room Board
+            </Link>
+            <Link
+              href="/finance"
+              className="flex h-11 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-lg text-on-surface shadow-sm transition hover:bg-surface-container"
+            >
+              <Wallet className="h-[18px] w-[18px] text-tertiary" strokeWidth={1.9} /> Kasir
+            </Link>
+          </div>
+        </div>
+
+        {/* KPI row */}
+        <div className="mb-space-lg grid grid-cols-1 gap-space-md sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+                  Okupansi Hari Ini
+                </span>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="tnum text-headline-lg text-on-surface">{data.occupancy.rate}%</span>
+                  <span className="text-label-md text-on-surface-variant">
+                    {data.occupancy.occupied}/{data.occupancy.total} Rms
+                  </span>
+                </div>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-container-low text-primary">
+                <Hotel className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </span>
+            </div>
+            <div className="mt-space-md">
+              <ProgressBar value={data.occupancy.rate} />
+              <div className="mt-2 flex items-center justify-between text-label-sm text-on-surface-variant">
+                <span className="font-semibold text-tertiary">{cleanRooms} kamar siap jual</span>
+                <span>Target 80%</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+                  Kedatangan (Arrivals)
+                </span>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="tnum text-headline-lg text-on-surface">{data.counts.arrivals}</span>
+                  <span className="rounded-full bg-secondary-fixed px-2 py-0.5 text-label-sm font-bold text-on-secondary-fixed">
+                    Hari Ini
+                  </span>
+                </div>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-secondary-fixed text-secondary">
+                <Luggage className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </span>
+            </div>
+            <div className="mt-space-sm flex flex-wrap items-center justify-between gap-2 border-t border-surface-container pt-2 text-label-sm text-on-surface-variant">
+              {channelMix.map((channel) => (
+                <span key={channel.key} className="flex items-center gap-1.5">
+                  <span className={`h-2 w-2 rounded-full ${channel.dot}`} /> {channel.value} {channel.label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+                  Keberangkatan
+                </span>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="tnum text-headline-lg text-on-surface">{data.counts.departures}</span>
+                  <span className="text-label-md text-on-surface-variant">Kamar Terjadwal</span>
+                </div>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-container-high text-on-surface">
+                <PlaneTakeoff className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </span>
+            </div>
+            <div className="mt-space-sm flex items-center justify-between gap-2 border-t border-surface-container pt-2 text-label-sm">
+              <span className="flex items-center gap-1 font-semibold text-tertiary">
+                <CheckCircle2 className="h-4 w-4" /> {departuresSettled} Lunas
+              </span>
+              <span className="flex items-center gap-1 font-semibold text-error">
+                <ReceiptText className="h-4 w-4" /> {data.counts.departures - departuresSettled} Selesaikan Folio
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+                  Housekeeping Live
+                </span>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="tnum text-headline-lg text-tertiary">{cleanRooms}</span>
+                  <span className="text-label-md text-on-surface-variant">Siap Jual</span>
+                </div>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-variant text-on-surface">
+                <SprayCan className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </span>
+            </div>
+            <div className="mt-space-sm flex items-center justify-between gap-2 border-t border-surface-container pt-2 text-label-sm text-on-surface-variant">
+              <span className="flex items-center gap-1 font-semibold text-error">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-error" /> {data.counts.dirty} Kotor
+              </span>
+              <span>{data.counts.inHouse} In-House</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Filter strip */}
+        <div className="mb-space-md flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0">
+            {FILTERS.map((item) => {
+              const active = filter === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setFilter(item.key)}
+                  aria-pressed={active}
+                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-label-md transition-all ${
+                    active
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-label-sm font-bold ${
+                      active
+                        ? "bg-surface-container-lowest/20 text-on-primary"
+                        : item.key === "dirty"
+                          ? "bg-error-container text-on-error-container"
+                          : "bg-surface-container text-on-surface-variant"
+                    }`}
+                  >
+                    {data.counts[item.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="relative min-w-[240px]">
+            <Search className="absolute left-2.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-outline" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Cari nama, kamar, ID…"
+              className="h-9 w-full rounded-lg bg-surface-container-low pl-8 pr-3 text-body-sm text-on-surface outline-none placeholder:text-outline focus:ring-1 focus:ring-primary"
+            />
+          </div>
+        </div>
+
+        {/* Split: action desk + station panel */}
+        <div className="grid grid-cols-1 gap-space-md lg:grid-cols-12">
+          <div className="flex flex-col gap-space-sm lg:col-span-8">
+            {filter === "dirty" ? (
+              dirtyRooms.length === 0 ? (
+                <EmptyState
+                  title="Tidak ada kamar kotor"
+                  hint="Housekeeping sudah menyelesaikan semua kamar."
+                  icon={<SprayCan className="h-5 w-5" />}
+                />
+              ) : (
+                <div className="grid grid-cols-2 gap-space-sm xl:grid-cols-3">
+                  {dirtyRooms.map((room) => (
+                    <Link
+                      key={room.id}
+                      href="/rooms"
+                      className="flex items-center justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm transition hover:shadow-md"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-headline-md leading-none text-on-surface">{room.roomNumber}</p>
+                        <p className="mt-1 truncate text-label-md text-on-surface-variant">
+                          Lt {room.floor} • {room.roomTypeName}
+                        </p>
+                      </div>
+                      <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-error-container text-error">
+                        <SprayCan className="h-4 w-4" />
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )
+            ) : cards.length === 0 ? (
+              <EmptyState
+                title={
+                  query ? "Tidak ada hasil" : `Belum ada ${FILTERS.find((item) => item.key === filter)?.label}`
+                }
+                hint="Booking baru akan muncul di sini secara otomatis."
+                icon={<ClipboardList className="h-5 w-5" />}
+              />
+            ) : (
+              <div className="flex flex-col gap-space-sm">
+                {cards.map((card) => (
+                  <StayCard key={card.id} card={card} tab={filter} permissions={permissions} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <aside className="flex flex-col gap-space-md lg:col-span-4">
+            <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="mb-space-sm flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-5 w-5 text-primary" strokeWidth={1.9} />
+                  <h3 className="text-headline-sm text-on-surface">Okupansi & Kamar</h3>
+                </div>
+                <span className="rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm text-on-tertiary-fixed">
+                  Live
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="tnum text-headline-lg text-on-surface">{data.occupancy.rate}%</span>
+                <span className="text-label-md text-on-surface-variant">
+                  {data.occupancy.occupied} terisi / {data.occupancy.total}
+                </span>
+              </div>
+              <div className="mt-2">
+                <ProgressBar value={data.occupancy.rate} />
+              </div>
+              <div className="mt-space-sm grid grid-cols-3 gap-2">
+                <div className="rounded-lg bg-tertiary-fixed/50 px-2 py-1.5 text-center">
+                  <p className="tnum text-label-lg font-bold text-tertiary">{cleanRooms}</p>
+                  <p className="text-label-sm text-on-surface-variant">Siap</p>
+                </div>
+                <div className="rounded-lg bg-primary-fixed px-2 py-1.5 text-center">
+                  <p className="tnum text-label-lg font-bold text-primary">{data.counts.inHouse}</p>
+                  <p className="text-label-sm text-on-surface-variant">Terisi</p>
+                </div>
+                <div className="rounded-lg bg-error-container px-2 py-1.5 text-center">
+                  <p className="tnum text-label-lg font-bold text-error">{data.counts.dirty}</p>
+                  <p className="text-label-sm text-on-surface-variant">Kotor</p>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="mb-space-sm flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Bell className="h-5 w-5 text-error" strokeWidth={1.9} />
+                  <h3 className="text-headline-sm text-on-surface">Prioritas Housekeeping</h3>
+                </div>
+                <span className="rounded-full bg-error-container px-2 py-0.5 text-label-sm font-bold text-on-error-container">
+                  {data.dirtyRooms.length} Kamar
+                </span>
+              </div>
+              {data.dirtyRooms.length === 0 ? (
+                <p className="rounded-lg bg-surface-container-low p-space-sm text-body-sm text-on-surface-variant">
+                  Semua kamar sudah bersih dan siap dijual.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {data.dirtyRooms.slice(0, 4).map((room) => (
+                    <Link
+                      key={room.id}
+                      href="/rooms"
+                      className="flex items-center justify-between rounded-lg bg-surface-container-low px-space-sm py-2 transition hover:bg-surface-container"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-label-lg font-bold text-on-surface">Kamar {room.roomNumber}</p>
+                        <p className="truncate text-label-sm text-on-surface-variant">
+                          Lt {room.floor} • {room.roomTypeName}
+                        </p>
+                      </div>
+                      <span className="text-label-sm font-bold text-error">Dirty</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+              <Link
+                href="/rooms"
+                className="mt-space-sm flex h-9 w-full items-center justify-center gap-1 rounded-lg bg-surface-container-low text-label-md text-primary transition hover:bg-surface-container"
+              >
+                Buka Room Board <ArrowRight className="h-4 w-4" />
+              </Link>
+            </section>
+
+            <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="mb-space-sm flex items-center justify-between">
+                <h3 className="text-headline-sm text-on-surface">Alokasi Kamar Cepat</h3>
+                <Link href="/rooms" className="text-label-sm text-secondary hover:underline">
+                  Semua
+                </Link>
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                {data.rooms.slice(0, 8).map((room) => {
+                  const meta = roomStatusMeta[room.status];
+                  return (
+                    <Link
+                      key={room.id}
+                      href="/rooms"
+                      className={`flex flex-col items-center rounded-lg px-2 py-2 transition hover:opacity-90 ${
+                        room.status === "CLEAN"
+                          ? "bg-tertiary-fixed text-on-tertiary-fixed"
+                          : room.status === "DIRTY"
+                            ? "bg-error-container text-on-error-container"
+                            : room.status === "OCCUPIED"
+                              ? "bg-primary-fixed text-on-primary-fixed"
+                              : "bg-surface-container-high text-on-surface-variant"
+                      }`}
+                    >
+                      <span className="tnum text-label-lg font-bold">{room.room_number}</span>
+                      <span className="text-label-sm">{meta.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+              <h3 className="mb-space-sm text-headline-sm text-on-surface">Aksi Cepat</h3>
+              <div className="grid grid-cols-2 gap-2">
+                {canBook ? (
+                  <button
+                    type="button"
+                    onClick={() => setBookingOpen(true)}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-primary-container text-label-md text-on-primary shadow-sm transition hover:bg-primary"
+                  >
+                    <Plus className="h-4 w-4" /> Booking
+                  </button>
+                ) : null}
+                <Link
+                  href="/finance"
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-surface-container-low text-label-md text-on-surface transition hover:bg-surface-container"
+                >
+                  <Wallet className="h-4 w-4 text-tertiary" /> Kasir
+                </Link>
+                <Link
+                  href="/reports"
+                  className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-lg bg-surface-container-low text-label-md text-on-surface transition hover:bg-surface-container"
+                >
+                  <ClipboardList className="h-4 w-4 text-secondary" /> Buka Laporan
+                </Link>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
+      <div className="space-y-4 lg:hidden">
       {/* Operational status & fast action bar */}
       <div className="flex items-center justify-between gap-2 pt-1">
         <div className="flex min-w-0 flex-col gap-1">
@@ -243,6 +652,7 @@ export function DashboardClient({
           ))}
         </div>
       )}
+      </div>
 
       <QuickBookingSheet data={data} open={bookingOpen} onClose={() => setBookingOpen(false)} />
     </div>
