@@ -9,9 +9,9 @@ export default async function DashboardPage({
 }: {
   searchParams: Promise<{ new?: string }>;
 }) {
-  const viewer = await requireViewer();
+  const [viewer, params] = await Promise.all([requireViewer(), searchParams]);
   requireModule(viewer, "today");
-  const [data, params] = await Promise.all([getDashboard(viewer), searchParams]);
+  const data = await getDashboard(viewer);
   return (
     <DashboardClient
       data={data}

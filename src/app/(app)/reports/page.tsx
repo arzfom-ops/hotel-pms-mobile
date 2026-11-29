@@ -14,10 +14,9 @@ export default async function ReportsPage({
 }: {
   searchParams: Promise<{ module?: string; from?: string; to?: string }>;
 }) {
-  const viewer = await requireViewer();
+  const [viewer, params] = await Promise.all([requireViewer(), searchParams]);
   requireModule(viewer, "reports");
 
-  const params = await searchParams;
   const today = todayInTz(viewer.property.timezone);
   const to = params.to ?? today;
   const from = params.from ?? addDays(today, -29);
