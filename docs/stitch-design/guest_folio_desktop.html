@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+
+<html lang="id"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base { html, body { margin: 0; padding: 0; } body { overscroll-behavior: none; } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "on-tertiary-fixed-variant": "#005236", "on-tertiary-container": "#67f4b7", "on-secondary-fixed-variant": "#004c6e", "primary-fixed": "#e2dfff", "surface-container-low": "#eff4ff", "on-surface-variant": "#464555", "secondary-container": "#39b8fd", "inverse-surface": "#213145", "outline-variant": "#c7c4d8", "on-tertiary": "#ffffff", "inverse-primary": "#c3c0ff", "inverse-on-surface": "#eaf1ff", "surface-tint": "#4d44e3", "primary": "#3525cd", "surface-bright": "#f8f9ff", "on-primary": "#ffffff", "on-secondary-fixed": "#001e2f", "on-background": "#0b1c30", "primary-fixed-dim": "#c3c0ff", "surface-dim": "#cbdbf5", "on-surface": "#0b1c30", "on-primary-fixed": "#0f0069", "tertiary-fixed-dim": "#4edea3", "on-primary-container": "#dad7ff", "tertiary": "#005338", "error-container": "#ffdad6", "surface-container-lowest": "#ffffff", "error": "#ba1a1a", "on-tertiary-fixed": "#002113", "outline": "#777587", "on-error-container": "#93000a", "secondary-fixed-dim": "#89ceff", "surface": "#f8f9ff", "on-primary-fixed-variant": "#3323cc", "secondary": "#006591", "surface-variant": "#d3e4fe", "surface-container": "#e5eeff", "tertiary-container": "#006e4b", "primary-container": "#4f46e5", "background": "#f8f9ff", "surface-container-highest": "#d3e4fe", "secondary-fixed": "#c9e6ff", "tertiary-fixed": "#6ffbbe", "on-secondary-container": "#004666", "surface-container-high": "#dce9ff", "on-secondary": "#ffffff", "on-error": "#ffffff" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "space-md": "1rem", "margin": "1.5rem", "space-xs": "0.25rem", "space-lg": "1.5rem", "space-xl": "2rem", "space-sm": "0.5rem", "margin-mobile": "1rem", "gutter": "1rem", "gutter-mobile": "0.75rem" }, "fontFamily": { "headline-sm": ["Inter"], "headline-lg-mobile": ["Inter"], "label-md": ["Inter"], "body-lg": ["Inter"], "body-sm": ["Inter"], "label-sm": ["Inter"], "headline-md": ["Inter"], "label-lg": ["Inter"], "body-md": ["Inter"], "headline-lg": ["Inter"] }, "fontSize": { "headline-sm": ["16px", { "lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600" }], "headline-lg-mobile": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "700" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600" }], "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "400" }], "body-sm": ["13px", { "lineHeight": "18px", "letterSpacing": "0em", "fontWeight": "400" }], "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "700" }], "headline-md": ["20px", { "lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.01em", "fontWeight": "600" }], "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }], "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }] } } } };</script></head><body class="bg-background font-body-md text-body-md text-on-surface"><aside class="fixed left-0 top-0 h-full w-64 bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col justify-between"><div class="flex flex-col"><div class="p-space-md pb-space-sm bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center justify-between mb-space-xs"><div class="flex items-center gap-space-sm"><div class="w-8 h-8 rounded-lg bg-primary-container text-on-primary flex items-center justify-center"><span class="material-symbols-outlined text-[20px]">apartment</span></div><div><h1 class="font-headline-sm text-headline-sm text-on-surface leading-tight">Melati Indah</h1><span class="font-label-sm text-label-sm text-on-surface-variant">Boutique PMS • 40 Rms</span></div></div><span class="material-symbols-outlined text-outline cursor-pointer hover:text-on-surface transition-colors">unfold_more</span></div><div class="mt-space-sm pt-space-xs flex items-center justify-between bg-surface-container-low px-space-sm py-space-xs rounded-lg"><div class="flex items-center gap-space-xs"><span class="w-2 h-2 rounded-full bg-tertiary-container animate-pulse"></span><span class="font-label-sm text-label-sm text-on-surface">Shift: Pagi (Aktif)</span></div><span class="font-label-sm text-label-sm text-secondary font-semibold">07:00-15:00</span></div></div><div class="p-space-md pb-space-xs"><button class="w-full flex items-center justify-between px-space-sm py-space-xs rounded-lg bg-surface-container-lowest text-on-surface-variant shadow-[0_1px_8px_rgba(0,0,0,0.04)] hover:text-on-surface transition-colors" type="button"><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-[18px]">search</span><span class="font-label-md text-label-md">Navigasi Cepat</span></div><kbd class="font-label-sm text-label-sm px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-mono">⌘K</kbd></button></div><nav class="px-space-sm py-space-xs flex flex-col gap-1" data-active-classes="bg-primary-container text-on-primary font-bold rounded-xl"><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="today" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">space_dashboard</span><span class="font-label-lg text-label-lg">Today</span></div><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-bold">12</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="rooms" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">bed</span><span class="font-label-lg text-label-lg">Rooms</span></div><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-semibold">4 Dirty</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="folio-tamu" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">badge</span><span class="font-label-lg text-label-lg">Folio / Tamu</span></div><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-error-container text-on-error-container font-semibold">2 Unpaid</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="finance-kasir" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">point_of_sale</span><span class="font-label-lg text-label-lg">Finance & Kasir</span></div></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="reports-analytics" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">analytics</span><span class="font-label-lg text-label-lg">Reports & Analytics</span></div></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="settings" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">tune</span><span class="font-label-lg text-label-lg">Settings</span></div></a></nav></div><div class="p-space-md bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)] m-space-sm rounded-xl"><div class="flex items-center justify-between"><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-tertiary-container text-[18px]">cloud_done</span><span class="font-label-sm text-label-sm text-on-surface-variant">OTA Sync Aktif</span></div><span class="font-label-sm text-label-sm text-on-surface-variant">v2.4.1</span></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 flex items-center justify-between px-margin"><div class="w-96"><div class="relative flex items-center"><span class="material-symbols-outlined absolute left-3 text-outline text-[20px]">search</span><input class="w-full h-11 pl-10 pr-space-md bg-surface-container-lowest text-on-surface font-body-sm text-body-sm rounded-lg shadow-[0_1px_8px_rgba(0,0,0,0.04)] focus:outline-none focus:ring-2 focus:ring-primary placeholder:text-outline" placeholder="Cari tamu, no. kamar, booking ID..." type="text"/></div></div><div class="flex items-center gap-space-md"><button class="h-11 px-space-md bg-primary text-on-primary rounded-lg font-label-lg text-label-lg flex items-center gap-space-xs hover:bg-primary-container transition-all shadow-[0_1px_8px_rgba(0,0,0,0.04)]" type="button"><span class="material-symbols-outlined text-[18px]">add</span><span>+ Booking / Walk-in</span></button><button class="relative w-11 h-11 rounded-lg bg-surface-container-lowest text-on-surface-variant flex items-center justify-center hover:bg-surface-container hover:text-on-surface transition-all shadow-[0_1px_8px_rgba(0,0,0,0.04)]" type="button"><span class="material-symbols-outlined text-[22px]">notifications</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-error ring-2 ring-surface-container-lowest"></span></button><div class="flex items-center gap-space-sm pl-space-xs"><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div><div class="flex flex-col"><span class="font-label-lg text-label-lg text-on-surface leading-tight">Rina Marlina</span><span class="font-label-sm text-label-sm text-on-surface-variant">Resepsionis</span></div></div></div></header><main class="relative pt-16 bg-background w-full px-margin"><div class="flex flex-col w-full pb-space-xl">
+<!-- BREADCRUMB & CONSOLE TOP BAR -->
+<div class="flex items-center justify-between py-space-sm">
+<div class="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
+<span class="hover:text-primary cursor-pointer transition-colors">Folio & Tamu</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span class="text-on-surface font-semibold">Kamar 201 (Andi Wijaya)</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span class="text-primary font-bold">Billing & Settlement</span>
+</div>
+<!-- Quick Status Sync indicator -->
+<div class="flex items-center gap-space-sm bg-surface-container-low px-space-md py-1 rounded-full shadow-sm">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-tertiary animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-tertiary font-bold tracking-wider">LIVE CASHIER DESK</span>
+</div>
+<span class="text-outline-variant">•</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Shift Pagi (Kasir: Rina M.)</span>
+</div>
+</div>
+<!-- FOLIO HERO HEADER -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm mb-space-md relative overflow-hidden">
+<div class="absolute -right-16 -top-16 w-64 h-64 bg-primary-fixed/30 rounded-full blur-3xl pointer-events-none"></div>
+<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-space-md relative z-10">
+<!-- Guest identity & Room badge -->
+<div class="flex items-start gap-space-md">
+<div class="w-16 h-16 rounded-xl bg-primary text-on-primary flex flex-col items-center justify-center shadow-md">
+<span class="font-label-sm text-label-sm uppercase opacity-80 tracking-widest">ROOM</span>
+<span class="font-headline-lg text-headline-lg leading-none font-bold">201</span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs flex-wrap">
+<h1 class="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">Folio • Kamar 201</h1>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-bold">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span> IN-HOUSE
+            </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">brand_awareness</span> Direct WA
+            </span>
+</div>
+<div class="flex items-center gap-space-md mt-1 text-on-surface-variant font-body-sm text-body-sm">
+<span class="text-on-surface font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-primary">person</span> Andi Wijaya
+            </span>
+<span>•</span>
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-secondary">king_bed</span> Deluxe King Bed
+            </span>
+<span>•</span>
+<span class="font-mono text-outline">BKG-DIR-0992</span>
+<span>•</span>
+<span class="flex items-center gap-1 text-tertiary font-medium">
+<span class="material-symbols-outlined text-[15px]">event</span> 28 Nov — 30 Nov 2024 (2 Malam)
+            </span>
+</div>
+</div>
+</div>
+<!-- Header Quick Actions -->
+<div class="flex items-center gap-space-xs flex-wrap">
+<button class="h-10 px-3.5 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-all font-label-md text-label-md flex items-center gap-1.5 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px] text-tertiary">send_to_mobile</span>
+<span>Kirim Tagihan via WA</span>
+</button>
+<button class="h-10 px-3.5 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-all font-label-md text-label-md flex items-center gap-1.5 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px] text-secondary">print</span>
+<span>Cetak Invoice (PDF)</span>
+</button>
+<button class="h-10 px-3 rounded-lg bg-surface-container-low text-on-surface-variant hover:bg-surface-container transition-all font-label-md text-label-md flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px]">swap_horiz</span>
+<span>Pindah Kamar</span>
+</button>
+<button class="h-10 px-4 rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-all font-label-md text-label-md flex items-center gap-1.5 shadow-sm font-semibold" id="btnAddCharge" type="button">
+<span class="material-symbols-outlined text-[18px]">add_circle</span>
+<span>+ Tambah Add-on / Item</span>
+</button>
+</div>
+</div>
+</div>
+<!-- FINANCIAL SUMMARY BANNER -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm mb-space-lg">
+<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md mb-space-md">
+<!-- Total Gross Charges -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Total Tagihan Bruto</span>
+<span class="px-2 py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm font-bold">
+            Belum Lunas
+          </span>
+</div>
+<div class="mt-2">
+<span class="font-headline-lg text-headline-lg font-bold text-on-surface tracking-tight">Rp 1.155.000</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">5 item terposting ke kamar</p>
+</div>
+</div>
+<!-- Paid DP -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Terbayar (DP / Muka)</span>
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-bold">
+            74% Tercover
+          </span>
+</div>
+<div class="mt-2">
+<span class="font-headline-lg text-headline-lg font-bold text-tertiary tracking-tight">Rp 850.000</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5 flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span> Transfer BCA • 28 Nov 13:40
+          </p>
+</div>
+</div>
+<!-- Key Deposit (Safe Guard) -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Deposit Fisik / Kunci</span>
+<span class="px-2 py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm font-semibold">
+            Di Laci Kasir
+          </span>
+</div>
+<div class="mt-2">
+<span class="font-headline-lg text-headline-lg font-bold text-secondary tracking-tight">Rp 100.000</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5 flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-secondary">vpn_key</span> Kembalikan saat checkout & audit kamar
+          </p>
+</div>
+</div>
+<!-- Balance Due Highlight -->
+<div class="p-space-md rounded-xl bg-error-container/40 flex flex-col justify-between relative overflow-hidden">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-error-container uppercase tracking-wider font-bold">Sisa Tagihan (Balance Due)</span>
+<span class="w-2.5 h-2.5 rounded-full bg-error animate-ping"></span>
+</div>
+<div class="mt-2">
+<span class="font-headline-lg text-headline-lg font-bold text-error tracking-tight">Rp 205.000</span>
+<p class="font-body-sm text-body-sm text-error font-semibold mt-0.5 flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">priority_high</span> Wajib lunas sebelum checkout
+          </p>
+</div>
+</div>
+</div>
+<!-- Settlement Visual Progress Bar -->
+<div class="pt-space-xs">
+<div class="flex items-center justify-between text-label-sm font-label-sm mb-1.5">
+<div class="flex items-center gap-space-xs text-on-surface-variant">
+<span>Progres Penyelesaian Tagihan Kamar:</span>
+<span class="font-bold text-on-surface">Rp 850.000 / Rp 1.155.000</span>
+</div>
+<div class="flex items-center gap-space-md">
+<span class="text-tertiary font-bold">● Terbayar 73.6%</span>
+<span class="text-error font-bold">● Sisa 26.4%</span>
+</div>
+</div>
+<div class="w-full h-3 bg-surface-container rounded-full overflow-hidden flex shadow-inner">
+<div class="h-full bg-tertiary rounded-l-full transition-all duration-700" style="width: 73.6%;"></div>
+<div class="h-full bg-error transition-all duration-700" style="width: 26.4%;"></div>
+</div>
+</div>
+</div>
+<!-- SPLIT-PANE WORKSPACE: 65% ITEMIZATION & HISTORY vs 35% CASHIER CONSOLE -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+<!-- LEFT PANE: 65% (8 OF 12 COLS) -->
+<div class="lg:col-span-8 flex flex-col gap-space-lg">
+<!-- ITEMIZATION TABLE CARD -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+<div class="p-space-md flex items-center justify-between bg-surface-container-low/60">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-lg bg-primary-fixed flex items-center justify-center text-on-primary-fixed">
+<span class="material-symbols-outlined text-[20px]">receipt_long</span>
+</div>
+<div>
+<h2 class="font-headline-sm text-headline-sm text-on-surface font-bold">Rincian Layanan & Kamar (Itemized Charges)</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant">5 catatan terdaftar pada folio aktif #FL-201-992</p>
+</div>
+</div>
+<div class="flex items-center gap-space-xs">
+<button class="h-8 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">filter_list</span> Filter
+            </button>
+<button class="h-8 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">download</span> Export CSV
+            </button>
+</div>
+</div>
+<!-- Table View -->
+<div class="overflow-x-auto w-full">
+<table class="w-full text-left font-body-sm text-body-sm text-on-surface">
+<thead class="bg-surface-container font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
+<tr>
+<th class="py-space-sm px-space-md">Tanggal / Waktu</th>
+<th class="py-space-sm px-space-md">Deskripsi Layanan</th>
+<th class="py-space-sm px-space-md">Kategori</th>
+<th class="py-space-sm px-space-md text-center">Qty / Durasi</th>
+<th class="py-space-sm px-space-md text-right">Tarif Satuan</th>
+<th class="py-space-sm px-space-md text-right">Total</th>
+<th class="py-space-sm px-space-md text-center">Status</th>
+<th class="py-space-sm px-space-md text-center">Aksi</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container/50">
+<!-- Row 1: Room rate -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-space-sm px-space-md whitespace-nowrap text-on-surface-variant font-mono">28-30 Nov 2024</td>
+<td class="py-space-sm px-space-md font-medium">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+<span>Kamar Deluxe King (2 Malam)</span>
+</div>
+<span class="text-[11px] text-on-surface-variant pl-4 block">Check-in: 28 Nov 14:00 • Check-out: 30 Nov 12:00</span>
+</td>
+<td class="py-space-sm px-space-md">
+<span class="px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-medium">Room Rate</span>
+</td>
+<td class="py-space-sm px-space-md text-center font-semibold">2 Malam</td>
+<td class="py-space-sm px-space-md text-right font-mono">Rp 450.000</td>
+<td class="py-space-sm px-space-md text-right font-bold text-on-surface font-mono">Rp 900.000</td>
+<td class="py-space-sm px-space-md text-center">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">Posted</span>
+</td>
+<td class="py-space-sm px-space-md text-center">
+<button class="w-7 h-7 rounded hover:bg-surface-container text-outline hover:text-on-surface inline-flex items-center justify-center" title="Detail" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</td>
+</tr>
+<!-- Row 2: Extra Bed -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-space-sm px-space-md whitespace-nowrap text-on-surface-variant font-mono">28 Nov • 14:30</td>
+<td class="py-space-sm px-space-md font-medium">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>Extra Bed Dewasa</span>
+</div>
+<span class="text-[11px] text-on-surface-variant pl-4 block">1 Set kasur & bantal • Request Front Desk</span>
+</td>
+<td class="py-space-sm px-space-md">
+<span class="px-2 py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm font-medium">Fasilitas</span>
+</td>
+<td class="py-space-sm px-space-md text-center font-semibold">1 Unit</td>
+<td class="py-space-sm px-space-md text-right font-mono">Rp 100.000</td>
+<td class="py-space-sm px-space-md text-right font-bold text-on-surface font-mono">Rp 100.000</td>
+<td class="py-space-sm px-space-md text-center">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">Posted</span>
+</td>
+<td class="py-space-sm px-space-md text-center">
+<button class="w-7 h-7 rounded hover:bg-surface-container text-outline hover:text-on-surface inline-flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</td>
+</tr>
+<!-- Row 3: F&B Minibar -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-space-sm px-space-md whitespace-nowrap text-on-surface-variant font-mono">29 Nov • 09:15</td>
+<td class="py-space-sm px-space-md font-medium">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-surface-tint"></span>
+<span>F&B / Minibar Kamar</span>
+</div>
+<span class="text-[11px] text-on-surface-variant pl-4 block">2x Air Pristine & Kopi Robusta • Room Service</span>
+</td>
+<td class="py-space-sm px-space-md">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-medium">Minibar</span>
+</td>
+<td class="py-space-sm px-space-md text-center font-semibold">1 Pkt</td>
+<td class="py-space-sm px-space-md text-right font-mono">Rp 50.000</td>
+<td class="py-space-sm px-space-md text-right font-bold text-on-surface font-mono">Rp 50.000</td>
+<td class="py-space-sm px-space-md text-center">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">Posted</span>
+</td>
+<td class="py-space-sm px-space-md text-center">
+<button class="w-7 h-7 rounded hover:bg-surface-container text-outline hover:text-on-surface inline-flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</td>
+</tr>
+<!-- Row 4: Laundry -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-space-sm px-space-md whitespace-nowrap text-on-surface-variant font-mono">29 Nov • 16:30</td>
+<td class="py-space-sm px-space-md font-medium">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span>Laundry Express (Cuci Lipat)</span>
+</div>
+<span class="text-[11px] text-on-surface-variant pl-4 block">Berat: 3.2 kg • Diantar oleh Petugas Siti</span>
+</td>
+<td class="py-space-sm px-space-md">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-medium">Laundry</span>
+</td>
+<td class="py-space-sm px-space-md text-center font-semibold">3.2 kg</td>
+<td class="py-space-sm px-space-md text-right font-mono">Rp 10.937/kg</td>
+<td class="py-space-sm px-space-md text-right font-bold text-on-surface font-mono">Rp 35.000</td>
+<td class="py-space-sm px-space-md text-center">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">Posted</span>
+</td>
+<td class="py-space-sm px-space-md text-center">
+<button class="w-7 h-7 rounded hover:bg-surface-container text-outline hover:text-on-surface inline-flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</td>
+</tr>
+<!-- Row 5: Tax & Service -->
+<tr class="hover:bg-surface-container-low/40 transition-colors bg-surface-container-low/20">
+<td class="py-space-sm px-space-md whitespace-nowrap text-on-surface-variant font-mono">30 Nov • 00:00</td>
+<td class="py-space-sm px-space-md font-medium">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-outline"></span>
+<span>Pajak Hotel PB1 & Service Charge</span>
+</div>
+<span class="text-[11px] text-on-surface-variant pl-4 block">PB1 Pemda (10%) + Biaya Layanan Hotel (5%)</span>
+</td>
+<td class="py-space-sm px-space-md">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-medium">Pajak / Fee</span>
+</td>
+<td class="py-space-sm px-space-md text-center font-semibold">—</td>
+<td class="py-space-sm px-space-md text-right font-mono">Statutory</td>
+<td class="py-space-sm px-space-md text-right font-bold text-on-surface font-mono">Rp 70.000</td>
+<td class="py-space-sm px-space-md text-center">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">Posted</span>
+</td>
+<td class="py-space-sm px-space-md text-center">
+<button class="w-7 h-7 rounded hover:bg-surface-container text-outline hover:text-on-surface inline-flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Subtotal Footer row in itemized table -->
+<div class="p-space-md bg-surface-container-low/80 flex items-center justify-between">
+<div class="flex items-center gap-space-sm text-on-surface-variant font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-[18px]">info</span>
+<span>Semua postingan add-on sudah diverifikasi oleh Front Desk Supervisor.</span>
+</div>
+<div class="flex items-center gap-space-md">
+<span class="font-label-lg text-label-lg text-on-surface-variant uppercase">Subtotal Tagihan Bruto:</span>
+<span class="font-headline-sm text-headline-sm font-bold text-on-surface font-mono">Rp 1.155.000</span>
+</div>
+</div>
+</div>
+<!-- PAYMENT HISTORY & CREDITS CARD -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm p-space-md">
+<div class="flex items-center justify-between mb-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-lg bg-tertiary-fixed flex items-center justify-center text-on-tertiary-fixed-variant">
+<span class="material-symbols-outlined text-[20px]">payments</span>
+</div>
+<div>
+<h2 class="font-headline-sm text-headline-sm text-on-surface font-bold">Riwayat Pembayaran & Titipan (Credits Ledger)</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Transaksi uang masuk yang telah diverifikasi sistem kasir</p>
+</div>
+</div>
+<button class="h-8 px-3 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-all font-label-sm text-label-sm flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">receipt</span> Rekap Kas Masuk
+          </button>
+</div>
+<div class="space-y-space-sm">
+<!-- Payment 1: DP via Transfer BCA -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
+<div class="flex items-start gap-space-sm">
+<div class="w-10 h-10 rounded-lg bg-tertiary text-on-tertiary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[22px]">account_balance</span>
+</div>
+<div>
+<div class="flex items-center gap-space-xs flex-wrap">
+<span class="font-headline-sm text-headline-sm font-bold text-on-surface">Uang Muka / DP Reservasi (Transfer BCA)</span>
+<span class="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-bold">SUKSES</span>
+</div>
+<div class="flex items-center gap-space-md mt-1 font-body-sm text-body-sm text-on-surface-variant">
+<span>Waktu: 28 Nov 2024, 13:40 WIB</span>
+<span>•</span>
+<span>Ref: <span class="font-mono text-on-surface font-medium">TRX-BCA-99281</span></span>
+<span>•</span>
+<span>Kasir: Shift Pagi (Dewi K.)</span>
+</div>
+</div>
+</div>
+<div class="text-right">
+<span class="font-headline-sm text-headline-sm font-bold text-tertiary font-mono">- Rp 850.000</span>
+<span class="block font-label-sm text-label-sm text-on-surface-variant">Kredit Folio Utama</span>
+</div>
+</div>
+<!-- Payment 2: Deposit Fisik Kunci (Segregated) -->
+<div class="p-space-md rounded-xl bg-secondary-fixed/30 flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
+<div class="flex items-start gap-space-sm">
+<div class="w-10 h-10 rounded-lg bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[22px]">key</span>
+</div>
+<div>
+<div class="flex items-center gap-space-xs flex-wrap">
+<span class="font-headline-sm text-headline-sm font-bold text-on-surface">Titipan Deposit Fisik Kunci & Kartu Akses</span>
+<span class="px-2 py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm font-bold">TERKUNCI DI LACI</span>
+</div>
+<div class="flex items-center gap-space-md mt-1 font-body-sm text-body-sm text-on-surface-variant">
+<span>Diterima Tunai: 28 Nov 2024, 14:10 WIB</span>
+<span>•</span>
+<span>Nomor Laci: <span class="font-mono text-on-surface font-medium">CASH-BOX-02</span></span>
+<span>•</span>
+<span>Non-Revenue (Jaminan Fisik)</span>
+</div>
+</div>
+</div>
+<div class="text-right">
+<span class="font-headline-sm text-headline-sm font-bold text-secondary font-mono">Rp 100.000</span>
+<span class="block font-label-sm text-label-sm text-on-surface-variant">Kembalikan saat Checkout</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- RIGHT PANE: 35% (4 OF 12 COLS) CASHIER & CHECKOUT CONSOLE -->
+<div class="lg:col-span-4 flex flex-col gap-space-lg">
+<!-- CHECKOUT EXECUTION CARD -->
+<div class="bg-surface-container-lowest rounded-xl shadow-md p-space-md relative overflow-hidden">
+<div class="flex items-center justify-between mb-space-sm">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[22px] text-primary">point_of_sale</span>
+<h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Kasir & Eksekusi Pelunasan</h2>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm font-bold">
+            Sisa Rp 205.000
+          </span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+          Pilih metode pembayaran untuk melunasi sisa tagihan kamar sebelum mencetak struk lunas atau check-out.
+        </p>
+<!-- Payment Method Selector -->
+<div class="mb-space-md">
+<label class="block font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant mb-space-xs font-bold">
+            Metode Pembayaran Pelunasan
+          </label>
+<div class="grid grid-cols-2 gap-space-xs">
+<!-- Method 1: Tunai -->
+<button class="pay-method-btn flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-left transition-all shadow-sm active-method ring-2 ring-primary" type="button">
+<span class="material-symbols-outlined text-[20px] text-tertiary">payments</span>
+<div>
+<span class="font-label-md text-label-md block font-bold leading-tight">Tunai / Kasir</span>
+<span class="font-label-sm text-[10px] text-on-surface-variant leading-none">Uang Fisik</span>
+</div>
+</button>
+<!-- Method 2: QRIS -->
+<button class="pay-method-btn flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-left transition-all shadow-sm" type="button">
+<span class="material-symbols-outlined text-[20px] text-primary">qr_code_scanner</span>
+<div>
+<span class="font-label-md text-label-md block font-bold leading-tight">QRIS Dinamis</span>
+<span class="font-label-sm text-[10px] text-on-surface-variant leading-none">Auto Verifikasi</span>
+</div>
+</button>
+<!-- Method 3: EDC Mandiri/BCA -->
+<button class="pay-method-btn flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-left transition-all shadow-sm" type="button">
+<span class="material-symbols-outlined text-[20px] text-secondary">credit_card</span>
+<div>
+<span class="font-label-md text-label-md block font-bold leading-tight">Kartu / EDC</span>
+<span class="font-label-sm text-[10px] text-on-surface-variant leading-none">Debit / Kredit</span>
+</div>
+</button>
+<!-- Method 4: Transfer Bank -->
+<button class="pay-method-btn flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-left transition-all shadow-sm" type="button">
+<span class="material-symbols-outlined text-[20px] text-outline">account_balance</span>
+<div>
+<span class="font-label-md text-label-md block font-bold leading-tight">Transfer Bank</span>
+<span class="font-label-sm text-[10px] text-on-surface-variant leading-none">Cek Mutasi</span>
+</div>
+</button>
+</div>
+</div>
+<!-- Input Amount Field -->
+<div class="mb-space-md">
+<div class="flex items-center justify-between mb-1">
+<label class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-bold">
+              Nominal Diterima
+            </label>
+<span class="font-label-sm text-label-sm text-primary cursor-pointer hover:underline" id="btnExactAmount">
+              Set Pas (Rp 205.000)
+            </span>
+</div>
+<div class="relative flex items-center">
+<span class="absolute left-3 font-headline-sm text-headline-sm text-on-surface-variant font-bold">Rp</span>
+<input class="w-full h-12 pl-12 pr-4 bg-surface-container-low rounded-lg font-headline-md text-headline-md text-on-surface font-bold focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary shadow-sm" id="inputPaymentAmount" type="text" value="205.000"/>
+</div>
+<!-- Quick Denomination Shortcut Chips -->
+<div class="flex items-center gap-1.5 mt-2 flex-wrap">
+<button class="denom-chip h-7 px-2.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-mono text-[12px] font-semibold transition-colors" data-val="205.000" type="button">Rp 205.000 (Pas)</button>
+<button class="denom-chip h-7 px-2.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-mono text-[12px] font-semibold transition-colors" data-val="210.000" type="button">Rp 210.000</button>
+<button class="denom-chip h-7 px-2.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-mono text-[12px] font-semibold transition-colors" data-val="250.000" type="button">Rp 250.000</button>
+<button class="denom-chip h-7 px-2.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-mono text-[12px] font-semibold transition-colors" data-val="300.000" type="button">Rp 300.000</button>
+</div>
+</div>
+<!-- Kembalian Calculator Preview -->
+<div class="p-space-sm rounded-lg bg-surface-container-low mb-space-md flex items-center justify-between" id="kembalianBox">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Kembalian Uang Tunai:</span>
+<span class="font-headline-sm text-headline-sm font-mono font-bold text-tertiary" id="kembalianText">Rp 0</span>
+</div>
+<!-- Primary Actions -->
+<div class="flex flex-col gap-space-xs">
+<button class="w-full h-12 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.99]" id="btnPaySettle" type="button">
+<span class="material-symbols-outlined text-[20px]">task_alt</span>
+<span>Catat Bayar & Check-out Sekarang</span>
+</button>
+<button class="w-full h-10 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all shadow-sm" id="btnPayOnly" type="button">
+<span class="material-symbols-outlined text-[18px]">receipt</span>
+<span>Catat Bayar Pelunasan Saja (Keep In-House)</span>
+</button>
+</div>
+</div>
+<!-- OPERATIONAL NOTES & HOUSEKEEPING CHECKLIST CARD -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm p-space-md">
+<div class="flex items-center justify-between mb-space-sm">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[20px] text-tertiary">fact_check</span>
+<h3 class="font-headline-sm text-headline-sm font-bold text-on-surface">Audit Operasional & Checkout</h3>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-highest text-on-surface-variant font-medium">SOP Depan</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+          Checklist wajib staf resepsionis sebelum melepas tamu dan mengembalikan deposit jaminan:
+        </p>
+<!-- Checklist items -->
+<div class="space-y-space-xs mb-space-md">
+<label class="flex items-start gap-space-sm p-space-xs rounded-lg hover:bg-surface-container-low transition-colors cursor-pointer">
+<input checked="" class="mt-1 w-4 h-4 rounded text-primary focus:ring-primary accent-primary" type="checkbox"/>
+<div class="flex flex-col">
+<span class="font-label-md text-label-md font-bold text-on-surface">Jadwal Check-out</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Terjadwal besok, 30 Nov 2024 pukul 12:00 WIB</span>
+</div>
+</label>
+<label class="flex items-start gap-space-sm p-space-xs rounded-lg hover:bg-surface-container-low transition-colors cursor-pointer">
+<input class="mt-1 w-4 h-4 rounded text-primary focus:ring-primary accent-primary" id="chkMinibar" type="checkbox"/>
+<div class="flex flex-col">
+<span class="font-label-md text-label-md font-bold text-on-surface">Inspeksi Minibar & Handuk</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Housekeeping konfirmasi tidak ada kehilangan barang kamar</span>
+</div>
+</label>
+<label class="flex items-start gap-space-sm p-space-xs rounded-lg hover:bg-surface-container-low transition-colors cursor-pointer">
+<input class="mt-1 w-4 h-4 rounded text-primary focus:ring-primary accent-primary" id="chkDepositReturn" type="checkbox"/>
+<div class="flex flex-col">
+<span class="font-label-md text-label-md font-bold text-on-surface">Kembalikan Deposit Rp 100.000</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Serahkan uang tunai fisik dari laci kasir kepada tamu</span>
+</div>
+</label>
+<label class="flex items-start gap-space-sm p-space-xs rounded-lg hover:bg-surface-container-low transition-colors cursor-pointer">
+<input class="mt-1 w-4 h-4 rounded text-primary focus:ring-primary accent-primary" id="chkKeyCard" type="checkbox"/>
+<div class="flex flex-col">
+<span class="font-label-md text-label-md font-bold text-on-surface">Kunci Fisik & Kartu RFID Dikembalikan</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">1 Kunci Master + 1 Kartu Listrik Kamar 201</span>
+</div>
+</label>
+</div>
+<!-- Guest Contact Card -->
+<div class="p-space-sm rounded-lg bg-surface-container-low flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[18px] text-tertiary">chat</span>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Direct WhatsApp Tamu:</span>
+<span class="font-label-md text-label-md font-bold text-on-surface font-mono">+62 812-3456-7890</span>
+</div>
+</div>
+<button class="h-8 px-2.5 rounded bg-tertiary text-on-tertiary hover:bg-tertiary-container font-label-sm text-label-sm font-semibold transition-all flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[14px]">send</span> Chat
+          </button>
+</div>
+</div>
+</div>
+</div>
+<!-- MODAL: TAMBAH ADD-ON / ITEM POPUP (HIDDEN BY DEFAULT) -->
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 backdrop-blur-sm hidden" id="modalAddCharge">
+<div class="bg-surface-container-lowest rounded-xl shadow-xl w-full max-w-lg p-space-lg relative animate-in fade-in zoom-in-95 duration-150">
+<div class="flex items-center justify-between pb-space-sm border-b border-surface-container mb-space-md">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[24px]">post_add</span>
+<h3 class="font-headline-sm text-headline-sm font-bold text-on-surface">Posting Biaya Baru ke Kamar 201</h3>
+</div>
+<button class="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant" id="btnCloseModal" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<div class="space-y-space-md">
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1 font-semibold">Kategori Item</label>
+<select class="w-full h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-body-md text-on-surface focus:ring-2 focus:ring-primary focus:outline-none">
+<option>F&B / Minibar</option>
+<option>Laundry & Dry Clean</option>
+<option>Fasilitas Tambahan (Extra Bed / Bantal)</option>
+<option>Denda / Kerusakan Fasilitas</option>
+<option>Airport Transfer / Transport</option>
+</select>
+</div>
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1 font-semibold">Deskripsi Layanan</label>
+<input class="w-full h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-body-md text-on-surface focus:ring-2 focus:ring-primary focus:outline-none placeholder:text-outline" placeholder="Contoh: Nasi Goreng Spesial x2" type="text"/>
+</div>
+<div class="grid grid-cols-2 gap-space-md">
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1 font-semibold">Jumlah (Qty)</label>
+<input class="w-full h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-body-md text-on-surface focus:ring-2 focus:ring-primary focus:outline-none" min="1" type="number" value="1"/>
+</div>
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1 font-semibold">Tarif Satuan (Rp)</label>
+<input class="w-full h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-body-md text-on-surface focus:ring-2 focus:ring-primary focus:outline-none" placeholder="50.000" type="text"/>
+</div>
+</div>
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1 font-semibold">Catatan Internal / Petugas</label>
+<input class="w-full h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-body-md text-on-surface focus:ring-2 focus:ring-primary focus:outline-none placeholder:text-outline" placeholder="Diantar oleh shift sore..." type="text"/>
+</div>
+</div>
+<div class="mt-space-lg flex items-center justify-end gap-space-xs">
+<button class="h-11 px-4 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelModal" type="button">
+          Batal
+        </button>
+<button class="h-11 px-5 rounded-lg bg-primary text-on-primary hover:bg-primary-container font-label-md text-label-md font-bold shadow-md" id="btnSaveCharge" type="button">
+          Simpan ke Folio
+        </button>
+</div>
+</div>
+</div>
+<!-- INTERACTIVITY JAVASCRIPT -->
+<script>
+    (function initFolioConsole() {
+      const balanceDue = 205000;
+      const inputAmount = document.getElementById('inputPaymentAmount');
+      const kembalianText = document.getElementById('kembalianText');
+      const btnExact = document.getElementById('btnExactAmount');
+      const denomChips = document.querySelectorAll('.denom-chip');
+      const payMethodBtns = document.querySelectorAll('.pay-method-btn');
+
+      // Modal elements
+      const btnAddCharge = document.getElementById('btnAddCharge');
+      const modalAddCharge = document.getElementById('modalAddCharge');
+      const btnCloseModal = document.getElementById('btnCloseModal');
+      const btnCancelModal = document.getElementById('btnCancelModal');
+      const btnSaveCharge = document.getElementById('btnSaveCharge');
+
+      // Format currency
+      function formatRupiah(num) {
+        return 'Rp ' + num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      }
+
+      function parseRupiah(str) {
+        return parseInt(str.replace(/[^0-9]/g, ''), 10) || 0;
+      }
+
+      function updateChange() {
+        const val = parseRupiah(inputAmount.value);
+        const change = val - balanceDue;
+        if (change >= 0) {
+          kembalianText.textContent = formatRupiah(change);
+          kembalianText.classList.remove('text-error');
+          kembalianText.classList.add('text-tertiary');
+        } else {
+          kembalianText.textContent = 'Kurang ' + formatRupiah(Math.abs(change));
+          kembalianText.classList.remove('text-tertiary');
+          kembalianText.classList.add('text-error');
+        }
+      }
+
+      inputAmount.addEventListener('input', (e) => {
+        const raw = parseRupiah(e.target.value);
+        if (raw) {
+          e.target.value = raw.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        }
+        updateChange();
+      });
+
+      btnExact.addEventListener('click', () => {
+        inputAmount.value = '205.000';
+        updateChange();
+      });
+
+      denomChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+          inputAmount.value = chip.getAttribute('data-val');
+          updateChange();
+        });
+      });
+
+      payMethodBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          payMethodBtns.forEach(b => {
+            b.classList.remove('ring-2', 'ring-primary', 'bg-surface-container-low');
+            b.classList.add('bg-surface-container-low');
+          });
+          btn.classList.add('ring-2', 'ring-primary');
+        });
+      });
+
+      // Modal toggles
+      if (btnAddCharge && modalAddCharge) {
+        btnAddCharge.addEventListener('click', () => {
+          modalAddCharge.classList.remove('hidden');
+        });
+        const hideModal = () => modalAddCharge.classList.add('hidden');
+        if (btnCloseModal) btnCloseModal.addEventListener('click', hideModal);
+        if (btnCancelModal) btnCancelModal.addEventListener('click', hideModal);
+        if (btnSaveCharge) {
+          btnSaveCharge.addEventListener('click', () => {
+            alert('Item baru berhasil ditambahkan ke Folio Kamar 201.');
+            hideModal();
+          });
+        }
+      }
+
+      // Checkout click
+      const btnPaySettle = document.getElementById('btnPaySettle');
+      if (btnPaySettle) {
+        btnPaySettle.addEventListener('click', () => {
+          const val = parseRupiah(inputAmount.value);
+          if (val < balanceDue) {
+            alert('Nominal pembayaran kurang dari sisa tagihan (Rp 205.000). Silakan periksa kembali.');
+            return;
+          }
+          const chkDeposit = document.getElementById('chkDepositReturn');
+          const depositStatus = (chkDeposit && chkDeposit.checked) ? 'dan Deposit Fisik Rp 100.000 telah diserahkan.' : 'namun Deposit Fisik Rp 100.000 BELUM dicentang serah terima.';
+          
+          alert('Pembayaran Rp ' + formatRupiah(val) + ' berhasil dicatat. Status kamar 201 dipindahkan ke CHECKED-OUT ' + depositStatus);
+        });
+      }
+    })();
+  </script>
+</div></main></div></body></html>
