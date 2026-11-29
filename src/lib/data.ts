@@ -65,14 +65,17 @@ const RESERVATION_COLUMNS = [
   "external_ref",
   "checked_in_at",
   "checked_out_at",
+  "force_checkout_reason",
+  "force_checked_out_by",
+  "force_checked_out_at",
   "created_at",
 ].join(", ");
 
 const FOLIO_CHARGE_COLUMNS =
-  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, created_at";
+  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, created_at";
 
 const PAYMENT_COLUMNS =
-  "id, property_id, reservation_id, shift_id, method, amount, reference, created_at";
+  "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, created_at";
 
 const HOUSEKEEPING_LOG_COLUMNS =
   "id, property_id, room_id, staff_id, started_at, completed_at, duration_minutes, notes";

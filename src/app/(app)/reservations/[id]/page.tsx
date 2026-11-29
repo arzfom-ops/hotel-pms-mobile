@@ -25,5 +25,12 @@ export default async function FolioPage({
   const folio = await getFolio(viewer, id);
   if (!folio) notFound();
 
-  return <FolioClient folio={folio} permissions={viewer.permissions} created={query.created === "1"} />;
+  return (
+    <FolioClient
+      folio={folio}
+      permissions={viewer.permissions}
+      isOwner={viewer.role.is_system_owner}
+      created={query.created === "1"}
+    />
+  );
 }

@@ -1,10 +1,12 @@
-import { addDays, eachDate, formatIDR, formatNumber, nightsBetween } from "./format";
+import { addDays, eachDate, formatIDR, formatNumber, nightsBetween, todayInTz } from "./format";
 import { sum, taxBreakdown } from "./charges";
 import type {
   DashboardData,
   Dataset,
   FinanceData,
   FolioData,
+  FolioWindow,
+  FolioWindowSummary,
   Guest,
   Payment,
   ReportData,
@@ -213,6 +215,25 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
   const taxTotal = sum(charges.map((charge) => charge.tax_amount));
   const { depositLiability, paymentsReceived, credits, hasOtaCollect } = creditTotals(payments);
 
+  const windowSummary = (window: FolioWindow): FolioWindowSummary => {
+    const windowCharges = charges.filter((charge) => charge.folio_window === window);
+    const windowPayments = payments.filter((payment) => payment.folio_window === window);
+    const windowChargesTotal = sum(windowCharges.map((charge) => charge.amount + charge.tax_amount));
+    const windowPaymentsTotal = sum(
+      windowPayments.map((payment) =>
+        payment.method === "DEPOSIT_REFUND" ? -payment.amount : payment.amount,
+      ),
+    );
+    return {
+      window,
+      chargesTotal: windowChargesTotal,
+      paymentsTotal: windowPaymentsTotal,
+      balanceDue: Math.max(0, Math.round((windowChargesTotal - windowPaymentsTotal) * 100) / 100),
+      chargeCount: windowCharges.length,
+      paymentCount: windowPayments.length,
+    };
+  };
+
   return {
     reservation,
     guest,
@@ -233,7 +254,13 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
       hasOtaCollect,
       otaReceivable:
         dataset.receivables.find((item) => item.reservation_id === reservation.id) ?? null,
+      folioA: windowSummary("A"),
+      folioB: windowSummary("B"),
     },
+    postingDate: todayInTz(dataset.property.timezone),
+    verifiedShiftIds: dataset.shifts
+      .filter((shift) => shift.status === "VERIFIED")
+      .map((shift) => shift.id),
   };
 }
 
@@ -261,6 +288,29 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
       return b.checkOut.localeCompare(a.checkOut);
     });
 
+  const hangingBills = dataset.reservations
+    .filter((reservation) => reservation.status === "CHECKED_OUT")
+    .map((reservation) => {
+      const chargesTotal = chargesTotalOf(dataset, reservation.id);
+      const { credits } = creditTotals(paymentsOf(dataset, reservation.id));
+      const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
+      if (balanceDue <= 0) return null;
+      return {
+        id: reservation.id,
+        reservationId: reservation.id,
+        reservationCode: reservation.code,
+        guestName: guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+        roomNumber: roomOf(dataset, reservation.room_id)?.room_number ?? "—",
+        checkOut: reservation.check_out,
+        balanceDue,
+        forceCheckoutReason: reservation.force_checkout_reason,
+        forceCheckedOutAt: reservation.force_checked_out_at,
+        forceCheckedOutBy: reservation.force_checked_out_by,
+      };
+    })
+    .filter((bill): bill is NonNullable<typeof bill> => bill !== null)
+    .sort((a, b) => b.checkOut.localeCompare(a.checkOut));
+
   return {
     activeShift,
     activeShiftPaymentCount: activeShift
@@ -270,6 +320,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     staffNames: Object.fromEntries(dataset.staff.map((member) => [member.id, member.full_name])),
     receivables,
     otaNames: [...new Set(receivables.map((item) => item.otaName))].sort(),
+    hangingBills,
     permissions,
   };
 }

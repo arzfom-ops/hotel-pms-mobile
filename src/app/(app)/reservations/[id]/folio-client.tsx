@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Banknote,
   BedDouble,
   Building2,
@@ -13,27 +14,48 @@ import {
   Hotel,
   Info,
   Landmark,
+  Lock,
+  LockKeyhole,
   LogOut,
   MessageCircle,
   Plus,
   Printer,
   QrCode,
   ReceiptText,
+  ShieldAlert,
   ShieldCheck,
   Undo2,
+  UserCog,
   Wallet,
   Wine,
   Wrench,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
 import { inputClass, labelClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { isPostingLocked } from "@/lib/posting";
 import { buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
-import type { ChargeCategory, FolioCharge, FolioData, PaymentMethod } from "@/lib/types";
-import { addCharge, checkOut, recordPayment } from "@/app/actions/bookings";
+import type {
+  ChargeCategory,
+  FolioCharge,
+  FolioData,
+  FolioWindow,
+  FolioWindowSummary,
+  Payment,
+  PaymentMethod,
+} from "@/lib/types";
+import {
+  addCharge,
+  checkOut,
+  forceCheckOut,
+  moveCharge,
+  recordPayment,
+  toggleGuestBlacklist,
+} from "@/app/actions/bookings";
 
 const ADD_ONS: { category: ChargeCategory; label: string; description: string; price: number }[] = [
   { category: "EXTRA_BED", label: "Extra Bed", description: "Extra bed", price: 150000 },
@@ -93,25 +115,55 @@ const METHOD_LABEL: Record<string, string> = {
   DEPOSIT_REFUND: "Pengembalian Deposit",
 };
 
+const WINDOW_LABEL: Record<FolioWindow, string> = {
+  A: "Folio A · Utama / Kamar & Sponsor",
+  B: "Folio B · Pribadi / Add-on",
+};
+
 export function FolioClient({
   folio,
   permissions,
+  isOwner,
   created,
 }: {
   folio: FolioData;
   permissions: string[];
+  isOwner: boolean;
   created: boolean;
 }) {
   const [addOnOpen, setAddOnOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const { reservation, guest, room, roomType, summary, charges, payments } = folio;
+  const [forceOpen, setForceOpen] = useState(false);
+  const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
+
+  const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
+  const timezone = folio.property.timezone;
 
   const canCashier = can(permissions, "fo.actions");
+  const canForceCheckout = isOwner || can(permissions, "settings.manage");
+  const isCheckedOut = reservation.status === "CHECKED_OUT";
+  const totalRemaining = Math.round((summary.folioA.balanceDue + summary.folioB.balanceDue) * 100) / 100;
+  const checkoutBlocked = totalRemaining > 0;
   const canCheckout = canCashier && reservation.status === "IN_HOUSE";
-  const checkoutBlocked = summary.balanceDue > 0 && !summary.hasOtaCollect;
-  const paidPercent = summary.chargesTotal > 0
-    ? Math.min(100, Math.round((summary.paymentsReceived / summary.chargesTotal) * 1000) / 10)
-    : 0;
+
+  const windowCharges = charges.filter((charge) => charge.folio_window === activeWindow);
+  const windowPayments = payments.filter((payment) => payment.folio_window === activeWindow);
+  const activeSummary = activeWindow === "A" ? summary.folioA : summary.folioB;
+
+  const chargeLocked = (charge: FolioCharge) =>
+    isPostingLocked(charge.created_at, timezone, postingDate);
+  const paymentLocked = (payment: Payment) =>
+    isPostingLocked(
+      payment.created_at,
+      timezone,
+      postingDate,
+      payment.shift_id ? folio.verifiedShiftIds.includes(payment.shift_id) : false,
+    );
+
+  const paidPercent =
+    summary.chargesTotal > 0
+      ? Math.min(100, Math.round((summary.paymentsReceived / summary.chargesTotal) * 1000) / 10)
+      : 0;
 
   const receiptText = useMemo(() => buildReceiptText(folio), [folio]);
   const waLink = useMemo(() => buildWhatsAppLink(guest.phone, receiptText), [guest.phone, receiptText]);
@@ -119,8 +171,8 @@ export function FolioClient({
 
   return (
     <div className="pb-32 lg:pb-12">
-      {/* ===================== DESKTOP (>= lg) ===================== */}
-      <div className="hidden lg:flex lg:flex-col lg:gap-space-md">
+      <div className="mx-auto flex max-w-[1280px] flex-col gap-space-md">
+        {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-space-md pt-space-md">
           <div className="flex min-w-0 items-start gap-2">
             <Link
@@ -132,7 +184,7 @@ export function FolioClient({
             </Link>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-headline-lg tracking-tight text-on-surface">
+                <h1 className="text-headline-md tracking-tight text-on-surface lg:text-headline-lg">
                   Folio • Kamar {room?.room_number ?? "—"}
                 </h1>
                 <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 text-label-sm uppercase tracking-wide text-primary">
@@ -140,7 +192,7 @@ export function FolioClient({
                   {statusLabel}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-body-md text-on-surface-variant">
+              <p className="mt-0.5 truncate text-body-sm text-on-surface-variant lg:text-body-md">
                 {guest.full_name} • {roomType.name} •{" "}
                 <span className="font-mono text-label-md">{reservation.code}</span>
               </p>
@@ -167,7 +219,7 @@ export function FolioClient({
             <button
               type="button"
               onClick={() => setAddOnOpen(true)}
-              disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+              disabled={!canCashier || isCheckedOut}
               className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary disabled:opacity-50"
             >
               <Plus className="h-[18px] w-[18px]" /> Tambah Add-on
@@ -175,7 +227,7 @@ export function FolioClient({
             <button
               type="button"
               onClick={() => setPaymentOpen(true)}
-              disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+              disabled={!canCashier || isCheckedOut}
               className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container disabled:opacity-50"
             >
               <Wallet className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} /> Catat Bayar
@@ -185,57 +237,94 @@ export function FolioClient({
 
         {created ? (
           <p className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3 py-2 text-label-md text-on-tertiary-fixed">
-            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Biaya kamar sudah masuk ke folio.
+            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Biaya kamar sudah masuk ke Folio A.
           </p>
         ) : null}
 
         {reservation.status === "CONFIRMED" ? (
           <p className="flex items-center gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-label-md text-on-surface-variant">
-            <Info className="h-4 w-4 flex-shrink-0 text-primary" /> Tamu belum check-in — proses dari Today
-            → Arrivals.
+            <Info className="h-4 w-4 flex-shrink-0 text-primary" /> Tamu belum check-in — proses dari Today →
+            Arrivals.
           </p>
         ) : null}
 
-        {/* KPI row */}
-        <div className="grid grid-cols-2 gap-space-md lg:grid-cols-4">
-          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
-              Tagihan Bruto
+        {reservation.force_checked_out_at ? (
+          <p className="flex items-start gap-2 rounded-xl bg-error-container px-3 py-2 text-label-md text-on-error-container">
+            <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span>
+              <strong>Force Check-Out (Tagihan Gantung)</strong> — {reservation.force_checkout_reason}
+              <br />
+              <span className="text-label-sm">
+                {formatDateTime(reservation.force_checked_out_at)} • sisa tagihan tercatat di Finance →
+                Tagihan Gantung.
+              </span>
             </span>
-            <p className="tnum mt-1 text-headline-md font-bold text-on-surface">{formatIDR(summary.chargesTotal)}</p>
-            <p className="mt-0.5 text-label-sm text-outline">{charges.length} rincian tagihan</p>
+          </p>
+        ) : null}
+
+        {/* Split bill summary */}
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-space-md">
+          <WindowKpi window="A" data={summary.folioA} active={activeWindow === "A"} onSelect={setActiveWindow} />
+          <WindowKpi window="B" data={summary.folioB} active={activeWindow === "B"} onSelect={setActiveWindow} />
+          <div className="rounded-xl bg-surface-container-lowest p-3 shadow-sm lg:p-space-md">
+            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Total Sisa</span>
+            <p
+              className={`tnum mt-1 text-headline-sm font-bold lg:text-headline-md ${
+                totalRemaining > 0 ? "text-error" : "text-tertiary"
+              }`}
+            >
+              {formatIDR(totalRemaining)}
+            </p>
+            <p className="mt-0.5 text-label-sm text-outline">Folio A + Folio B</p>
           </div>
-          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+          <div className="rounded-xl bg-surface-container-lowest p-3 shadow-sm lg:p-space-md">
             <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Terbayar</span>
-            <p className="tnum mt-1 text-headline-md font-bold text-tertiary">{formatIDR(summary.paymentsReceived)}</p>
+            <p className="tnum mt-1 text-headline-sm font-bold text-tertiary lg:text-headline-md">
+              {formatIDR(summary.paymentsReceived)}
+            </p>
             <p className="mt-0.5 text-label-sm text-outline">{Math.round(paidPercent)}% dari tagihan</p>
-          </div>
-          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Deposit Jaminan</span>
-            <p className="tnum mt-1 text-headline-md font-bold text-secondary">{formatIDR(summary.depositLiability)}</p>
-            <p className="mt-0.5 text-label-sm text-outline">Liabilitas fisik kasir</p>
-          </div>
-          <div className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-            <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Sisa Tagihan</span>
-            <p className={`tnum mt-1 text-headline-md font-bold ${summary.balanceDue > 0 ? "text-error" : "text-tertiary"}`}>
-              {formatIDR(summary.balanceDue)}
-            </p>
-            <p className="mt-0.5 text-label-sm text-outline">
-              {summary.balanceDue > 0 ? "Wajib lunas sebelum check-out" : "Lunas"}
-            </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
+        <div className="grid grid-cols-1 items-start gap-space-md lg:grid-cols-12 lg:gap-space-lg">
           <div className="flex flex-col gap-space-md lg:col-span-8">
-            {/* Itemised charges */}
+            {/* Split bill detail */}
             <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-md">
-              <header className="flex items-center justify-between border-b border-surface-container px-space-md py-3">
+              <div className="flex gap-1 border-b border-surface-container bg-surface-container-low p-1.5">
+                {(["A", "B"] as FolioWindow[]).map((window) => {
+                  const data = window === "A" ? summary.folioA : summary.folioB;
+                  const active = activeWindow === window;
+                  return (
+                    <button
+                      key={window}
+                      type="button"
+                      onClick={() => setActiveWindow(window)}
+                      aria-pressed={active}
+                      className={`flex flex-1 flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition ${
+                        active
+                          ? "bg-surface-container-lowest shadow-sm"
+                          : "text-on-surface-variant hover:text-on-surface"
+                      }`}
+                    >
+                      <span className={`text-label-md font-bold ${active ? "text-primary" : ""}`}>
+                        Folio {window}
+                      </span>
+                      <span className="truncate text-label-sm">
+                        {data.chargeCount} tagihan • {formatIDR(data.balanceDue)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <header className="flex flex-wrap items-center justify-between gap-2 px-space-md py-3">
                 <div>
-                  <h2 className="text-headline-sm text-on-surface">Rincian Layanan &amp; Kamar</h2>
-                  <p className="text-label-sm text-on-surface-variant">{charges.length} rincian tagihan tercatat</p>
+                  <h2 className="text-headline-sm text-on-surface">{WINDOW_LABEL[activeWindow]}</h2>
+                  <p className="text-label-sm text-on-surface-variant">
+                    {activeSummary.chargeCount} tagihan • {activeSummary.paymentCount} pembayaran
+                  </p>
                 </div>
-                {canCashier && reservation.status !== "CHECKED_OUT" ? (
+                {canCashier && !isCheckedOut ? (
                   <button
                     type="button"
                     onClick={() => setAddOnOpen(true)}
@@ -245,90 +334,87 @@ export function FolioClient({
                   </button>
                 ) : null}
               </header>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
-                      <th className="px-space-md py-2.5 font-semibold">Deskripsi</th>
-                      <th className="px-space-md py-2.5 text-center font-semibold">Qty</th>
-                      <th className="hidden px-space-md py-2.5 text-right font-semibold xl:table-cell">Harga</th>
-                      <th className="hidden px-space-md py-2.5 text-right font-semibold xl:table-cell">Pajak</th>
-                      <th className="px-space-md py-2.5 text-right font-semibold">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-surface-container">
-                    {charges.map((charge) => {
-                      const Icon = CATEGORY_ICON[charge.category] ?? ReceiptText;
-                      const tone = CATEGORY_TONE[charge.category] ?? "text-on-surface-variant";
-                      return (
-                        <tr key={charge.id} className="hover:bg-surface-container-low/50">
-                          <td className="px-space-md py-2.5">
-                            <div className="flex items-center gap-2.5">
-                              <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-surface-container ${tone}`}>
-                                <Icon className="h-4 w-4" strokeWidth={1.9} />
-                              </span>
-                              <div className="min-w-0">
-                                <p className="truncate text-label-lg text-on-surface">{charge.description}</p>
-                                <p className="text-label-sm text-outline">{formatDateTime(charge.created_at)}</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="tnum px-space-md py-2.5 text-center text-body-sm text-on-surface-variant">
-                            {charge.quantity}
-                          </td>
-                          <td className="tnum hidden px-space-md py-2.5 text-right text-body-sm text-on-surface-variant xl:table-cell">
-                            {formatIDR(charge.unit_price)}
-                          </td>
-                          <td className="tnum hidden px-space-md py-2.5 text-right text-body-sm text-on-surface-variant xl:table-cell">
-                            {formatIDR(charge.tax_amount)}
-                          </td>
-                          <td className="tnum px-space-md py-2.5 text-right text-label-lg font-semibold text-on-surface">
-                            {formatIDR(charge.amount + charge.tax_amount)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {charges.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-space-md py-6 text-center text-body-sm text-on-surface-variant">
-                          Belum ada tagihan diposting.
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-surface-container-low">
-                      <td colSpan={2} className="px-space-md py-3 text-right text-label-lg text-on-surface">
-                        Subtotal Tagihan Folio
-                      </td>
-                      <td className="hidden xl:table-cell" />
-                      <td className="hidden xl:table-cell" />
-                      <td className="tnum px-space-md py-3 text-right text-headline-sm font-bold text-on-surface">
-                        {formatIDR(summary.chargesTotal)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+
+              <div className="divide-y divide-surface-container">
+                {windowCharges.map((charge) => {
+                  const Icon = CATEGORY_ICON[charge.category] ?? ReceiptText;
+                  const tone = CATEGORY_TONE[charge.category] ?? "text-on-surface-variant";
+                  const locked = chargeLocked(charge);
+                  const target: FolioWindow = charge.folio_window === "A" ? "B" : "A";
+                  return (
+                    <div key={charge.id} className="flex flex-wrap items-center gap-2 px-space-md py-2.5 hover:bg-surface-container-low/50">
+                      <span className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-surface-container ${tone}`}>
+                        <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-label-lg text-on-surface">{charge.description}</p>
+                        <p className="truncate text-label-sm text-outline">
+                          {charge.quantity} × {formatIDR(charge.unit_price)} • {formatDateTime(charge.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex-shrink-0 text-right">
+                        <p className="tnum text-label-lg font-semibold text-on-surface">
+                          {formatIDR(charge.amount + charge.tax_amount)}
+                        </p>
+                        {charge.tax_amount > 0 ? (
+                          <p className="text-[10px] text-outline">incl. {formatIDR(charge.tax_amount)} pajak</p>
+                        ) : null}
+                      </div>
+                      <div className="flex w-full flex-shrink-0 items-center justify-end gap-1.5 lg:w-auto">
+                        {locked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
+                            <Lock className="h-3 w-3" /> Terkunci
+                          </span>
+                        ) : canCashier && !isCheckedOut ? (
+                          <ActionForm
+                            action={moveCharge}
+                            className=""
+                            submitLabel={target === "B" ? "Pindah ke Folio B" : "Pindah ke Folio A"}
+                            submitIcon={<ArrowLeftRight className="h-3.5 w-3.5" />}
+                            submitClassName="inline-flex h-7 items-center gap-1 rounded-lg bg-surface-container-low px-2 text-[10px] font-bold text-primary transition hover:bg-surface-container"
+                          >
+                            <input type="hidden" name="chargeId" value={charge.id} />
+                            <input type="hidden" name="reservationId" value={reservation.id} />
+                            <input type="hidden" name="folioWindow" value={target} />
+                          </ActionForm>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+                {windowCharges.length === 0 ? (
+                  <p className="px-space-md py-8 text-center text-body-sm text-on-surface-variant">
+                    Belum ada tagihan di Folio {activeWindow}.
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-surface-container bg-surface-container-low px-space-md py-3">
+                <span className="text-label-md text-on-surface">Subtotal Folio {activeWindow}</span>
+                <span className="tnum text-headline-sm font-bold text-on-surface">
+                  {formatIDR(activeSummary.chargesTotal)}
+                </span>
               </div>
             </section>
 
-            {/* Payments ledger */}
+            {/* Payments for active window */}
             <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-md">
               <div className="mb-space-sm flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-headline-sm text-on-surface">Riwayat Pembayaran &amp; Titipan</h2>
+                  <h2 className="text-headline-sm text-on-surface">Pembayaran Folio {activeWindow}</h2>
                   <span className="rounded-full bg-surface-container px-2 py-0.5 text-label-sm text-on-surface-variant">
-                    {payments.length} Transaksi
+                    {windowPayments.length} transaksi
                   </span>
                 </div>
                 <span className="flex items-center gap-0.5 text-label-sm text-tertiary">
-                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.9} /> Terverifikasi
+                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.9} /> Ledger
                 </span>
               </div>
               <div className="flex flex-col gap-2">
-                {payments.map((payment) => {
+                {windowPayments.map((payment) => {
                   const Icon = METHOD_ICON[payment.method] ?? CreditCard;
                   const refund = payment.method === "DEPOSIT_REFUND";
+                  const locked = paymentLocked(payment);
                   return (
                     <div
                       key={payment.id}
@@ -345,6 +431,7 @@ export function FolioClient({
                         <div className="min-w-0">
                           <p className="truncate text-label-lg text-on-surface">
                             {METHOD_LABEL[payment.method] ?? payment.method}
+                            {locked ? <Lock className="ml-1 inline h-3 w-3 text-outline" /> : null}
                           </p>
                           <p className="truncate text-label-sm text-on-surface-variant">
                             {payment.reference ? `Ref: ${payment.reference} • ` : ""}
@@ -358,34 +445,47 @@ export function FolioClient({
                     </div>
                   );
                 })}
-                {payments.length === 0 ? (
+                {windowPayments.length === 0 ? (
                   <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
-                    Belum ada pembayaran tercatat.
+                    Belum ada pembayaran di Folio {activeWindow}.
                   </p>
                 ) : null}
               </div>
+              <div className="mt-3 flex items-center justify-between rounded-lg bg-surface-container-low p-2.5">
+                <span className="text-label-md text-on-surface">Sisa Folio {activeWindow}</span>
+                <span
+                  className={`tnum text-body-lg font-bold ${
+                    activeSummary.balanceDue > 0 ? "text-error" : "text-tertiary"
+                  }`}
+                >
+                  {formatIDR(activeSummary.balanceDue)}
+                </span>
+              </div>
               {summary.depositLiability > 0 ? (
-                <div className="mt-2 flex items-start gap-3 rounded-lg bg-surface-container p-space-sm">
+                <div className="mt-2 flex items-start gap-3 rounded-lg bg-surface-container p-3">
                   <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-secondary" strokeWidth={1.9} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-label-md font-bold text-on-secondary-container">
-                        Titipan Deposit Fisik
-                      </span>
+                      <span className="text-label-md font-bold text-on-secondary-container">Titipan Deposit Fisik</span>
                       <span className="tnum text-body-md font-bold text-secondary">
                         {formatIDR(summary.depositLiability)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-body-sm text-on-surface-variant">
-                      Disimpan di laci kasir dan dikembalikan penuh saat penyerahan kunci serta pengecekan
-                      minibar selesai.
+                      Disimpan di laci kasir dan dikembalikan penuh saat penyerahan kunci.
                     </p>
                   </div>
                 </div>
               ) : null}
             </section>
 
-            {/* Operational notes */}
+            {summary.otaReceivable ? (
+              <p className="rounded-xl bg-surface-container-highest px-3 py-2 text-label-md text-secondary">
+                Piutang OTA · {summary.otaReceivable.ota_name} · {formatIDR(summary.otaReceivable.amount)} ·{" "}
+                {summary.otaReceivable.status}
+              </p>
+            ) : null}
+
             <section className="rounded-xl bg-surface-container-low p-space-md">
               <div className="mb-1.5 flex items-center gap-2">
                 <Info className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
@@ -399,6 +499,7 @@ export function FolioClient({
           </div>
 
           <aside className="flex flex-col gap-space-md lg:col-span-4 lg:sticky lg:top-20">
+            {/* Cashier */}
             <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
               <div className="flex items-center gap-1.5">
                 <Wallet className="h-5 w-5 text-primary" strokeWidth={1.9} />
@@ -406,28 +507,28 @@ export function FolioClient({
               </div>
               <div className="rounded-xl bg-surface-container-low p-space-md text-center">
                 <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
-                  Sisa Harus Bayar
+                  Total Sisa Harus Bayar
                 </span>
                 <p
                   className={`tnum mt-1 text-headline-lg font-extrabold tracking-tight ${
-                    summary.balanceDue > 0 ? "text-error" : "text-tertiary"
+                    totalRemaining > 0 ? "text-error" : "text-tertiary"
                   }`}
                 >
-                  {formatIDR(summary.balanceDue)}
+                  {formatIDR(totalRemaining)}
                 </p>
                 <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-surface-container">
                   <div className="h-full rounded-l-full bg-tertiary" style={{ width: `${paidPercent}%` }} />
                   <div className="h-full flex-1 rounded-r-full bg-error" />
                 </div>
                 <p className="mt-1 text-label-sm text-on-surface-variant">
-                  Terbayar {Math.round(paidPercent)}% • {summary.balanceDue > 0 ? "Belum lunas" : "Lunas"}
+                  Terbayar {Math.round(paidPercent)}% • {totalRemaining > 0 ? "Belum lunas" : "Lunas"}
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={() => setPaymentOpen(true)}
-                disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+                disabled={!canCashier || isCheckedOut}
                 className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-container text-label-lg text-on-primary shadow-sm transition hover:bg-primary disabled:opacity-50"
               >
                 <Wallet className="h-[18px] w-[18px]" strokeWidth={1.9} /> Catat Pembayaran
@@ -435,13 +536,10 @@ export function FolioClient({
 
               {canCheckout ? (
                 checkoutBlocked ? (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOpen(true)}
-                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-surface-variant text-label-md text-on-surface-variant opacity-90"
-                  >
-                    <LogOut className="h-[18px] w-[18px]" /> Lunasi dulu untuk Check-out
-                  </button>
+                  <div className="rounded-lg bg-error-container px-3 py-2 text-center text-label-sm text-on-error-container">
+                    <LockKeyhole className="mx-auto mb-1 h-4 w-4" />
+                    Sisa tagihan {formatIDR(totalRemaining)} belum lunas. Check-out standar terkunci.
+                  </div>
                 ) : (
                   <ActionForm
                     action={checkOut}
@@ -455,13 +553,83 @@ export function FolioClient({
                 )
               ) : null}
 
+              {canCheckout && checkoutBlocked && canForceCheckout ? (
+                <button
+                  type="button"
+                  onClick={() => setForceOpen(true)}
+                  className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-error/40 bg-surface-container-lowest text-label-md text-error transition hover:bg-error-container/40"
+                >
+                  <ShieldAlert className="h-[18px] w-[18px]" /> Force Check-Out (Tagihan Gantung)
+                </button>
+              ) : null}
+
               {canCheckout ? (
-                <p className="text-center text-label-sm text-error">
+                <p className="text-center text-label-sm text-on-surface-variant">
                   {checkoutBlocked
-                    ? `* Lunasi sisa ${formatIDR(summary.balanceDue)} untuk menyelesaikan check-out`
+                    ? "* Lunasi kedua folio atau gunakan Force Check-Out atas persetujuan Owner."
                     : `* Check-out menandai kamar ${room?.room_number ?? "—"} sebagai Kotor`}
                 </p>
               ) : null}
+            </section>
+
+            {/* Guest profile & blacklist */}
+            <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <UserCog className="h-5 w-5 text-primary" strokeWidth={1.9} />
+                  <h2 className="text-headline-sm text-on-surface">Profil Tamu</h2>
+                </div>
+                {guest.is_blacklisted ? <Badge tone="rose">BLACKLIST</Badge> : <Badge tone="emerald">Clear</Badge>}
+              </div>
+              <dl className="space-y-1 text-body-sm">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Nama</dt>
+                  <dd className="truncate text-on-surface">{guest.full_name}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">Telepon</dt>
+                  <dd className="text-on-surface">{guest.phone ?? "—"}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-on-surface-variant">KTP / Passport</dt>
+                  <dd className="truncate text-on-surface">{guest.id_number ?? "—"}</dd>
+                </div>
+              </dl>
+              {guest.is_blacklisted ? (
+                <p className="rounded-lg bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+                  {guest.blacklist_reason ?? "Tanpa alasan tercatat."}
+                </p>
+              ) : null}
+              {canForceCheckout ? (
+                <ActionForm
+                  action={toggleGuestBlacklist}
+                  submitLabel={guest.is_blacklisted ? "Cabut Blacklist" : "Tandai Blacklist"}
+                  submitClassName={
+                    guest.is_blacklisted
+                      ? "inline-flex h-9 w-full items-center justify-center rounded-lg bg-surface-container-low px-3 text-label-md text-on-surface transition hover:bg-surface-container"
+                      : "inline-flex h-9 w-full items-center justify-center rounded-lg bg-error-container px-3 text-label-md text-on-error-container transition hover:opacity-90"
+                  }
+                >
+                  <input type="hidden" name="guestId" value={guest.id} />
+                  <input type="hidden" name="reservationId" value={reservation.id} />
+                  <input type="hidden" name="blacklisted" value={guest.is_blacklisted ? "0" : "1"} />
+                  {guest.is_blacklisted ? null : (
+                    <Field label="Alasan blacklist">
+                      <textarea
+                        className={inputClass}
+                        name="blacklistReason"
+                        rows={2}
+                        placeholder="Contoh: meninggalkan tagihan, merusak properti…"
+                        required
+                      />
+                    </Field>
+                  )}
+                </ActionForm>
+              ) : (
+                <p className="text-label-sm text-on-surface-variant">
+                  Hanya Owner / staf dengan izin Settings yang dapat mengubah blacklist.
+                </p>
+              )}
             </section>
 
             <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
@@ -474,7 +642,7 @@ export function FolioClient({
                       key={item.category}
                       type="button"
                       onClick={() => setAddOnOpen(true)}
-                      disabled={!canCashier || reservation.status === "CHECKED_OUT"}
+                      disabled={!canCashier || isCheckedOut}
                       className="flex flex-col gap-1 rounded-lg bg-surface-container-low p-2.5 text-left transition hover:bg-surface-container disabled:opacity-50"
                     >
                       <Icon className="h-4 w-4 text-on-surface-variant" strokeWidth={1.9} />
@@ -485,13 +653,6 @@ export function FolioClient({
                 })}
               </div>
             </section>
-
-            {summary.otaReceivable ? (
-              <p className="rounded-xl bg-surface-container-highest px-3 py-2 text-label-md text-secondary">
-                Piutang OTA · {summary.otaReceivable.ota_name} ·{" "}
-                {formatIDR(summary.otaReceivable.amount)} · {summary.otaReceivable.status}
-              </p>
-            ) : null}
 
             <section className="rounded-xl bg-surface-container-low p-space-md">
               <div className="mb-1.5 flex items-center gap-2">
@@ -521,320 +682,16 @@ export function FolioClient({
         </div>
       </div>
 
-      {/* ===================== MOBILE (< lg) — unchanged ===================== */}
-      <div className="space-y-4 lg:hidden">
-      {/* Sub navigation header */}
-      <div className="flex items-center justify-between gap-2 pb-1">
-        <div className="flex min-w-0 items-center gap-1">
-          <Link
-            href="/dashboard"
-            aria-label="Kembali"
-            className="-ml-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-on-surface-variant transition hover:bg-surface-container-low hover:text-on-surface"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-          <div className="flex min-w-0 flex-col">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-headline-sm tracking-tight text-on-surface">
-                Folio • Kamar {room?.room_number ?? "—"}
-              </span>
-              <span className="inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-container-high px-2 py-0.5 text-label-sm uppercase tracking-wide text-primary">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-                {statusLabel}
-              </span>
-            </div>
-            <p className="truncate text-body-sm text-on-surface-variant">
-              {guest.full_name} <span className="text-outline">•</span> {roomType.name}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-shrink-0 items-center gap-1">
-          {waLink ? (
-            <a
-              href={waLink}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Kirim tagihan via WhatsApp"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-tertiary-container/15 text-tertiary transition active:scale-90"
-            >
-              <MessageCircle className="h-[19px] w-[19px]" strokeWidth={1.9} />
-            </a>
-          ) : (
-            <span className={`flex h-9 w-9 items-center justify-center rounded-full bg-surface-container-low text-outline opacity-50`}>
-              <MessageCircle className="h-[19px] w-[19px]" strokeWidth={1.9} />
-            </span>
-          )}
-          <button
-            type="button"
-            aria-label="Cetak struk"
-            onClick={() => window.print()}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition hover:bg-surface-container active:scale-90"
-          >
-            <Printer className="h-5 w-5" strokeWidth={1.8} />
-          </button>
-        </div>
-      </div>
-
-      {created ? (
-        <p className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3 py-2 text-label-md text-on-tertiary-fixed">
-          <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Biaya kamar sudah masuk ke folio.
-        </p>
-      ) : null}
-
-      {reservation.status === "CONFIRMED" ? (
-        <p className="flex items-center gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-label-md text-on-surface-variant">
-          <Info className="h-4 w-4 flex-shrink-0 text-primary" /> Tamu belum check-in — proses dari Today → Arrivals.
-        </p>
-      ) : null}
-
-      {/* Financial summary */}
-      <section className="relative overflow-hidden rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-primary-fixed/30 blur-2xl" />
-        <div className="flex items-start justify-between gap-2 pb-space-sm">
-          <div className="min-w-0">
-            <span className="block text-label-md uppercase tracking-wider text-on-surface-variant">
-              Total Tagihan Bruto
-            </span>
-            <div className="tnum mt-0.5 truncate text-headline-lg-mobile font-extrabold tracking-tight text-on-surface">
-              {formatIDR(summary.chargesTotal)}
-            </div>
-          </div>
-          <span
-            className={`inline-flex flex-shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-label-sm shadow-sm ${
-              summary.balanceDue > 0 ? "bg-error-container text-error" : "bg-tertiary-fixed text-tertiary"
-            }`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${summary.balanceDue > 0 ? "bg-error" : "bg-tertiary"}`} />
-            {summary.balanceDue > 0 ? "Belum Lunas" : "Lunas"}
-          </span>
-        </div>
-
-        <div className="mb-space-sm grid grid-cols-3 gap-2 rounded-lg bg-surface-container-low p-space-sm">
-          <div className="flex min-w-0 flex-col">
-            <span className="text-label-sm text-on-surface-variant">Terbayar (DP)</span>
-            <span className="tnum mt-0.5 truncate text-body-md font-bold text-tertiary">
-              {formatIDR(summary.paymentsReceived)}
-            </span>
-            <span className="text-[10px] text-on-surface-variant">{paidPercent}% tagihan</span>
-          </div>
-          <div className="flex min-w-0 flex-col border-x border-surface-container px-1.5">
-            <span className="text-label-sm text-secondary">Deposit Kunci</span>
-            <span className="tnum mt-0.5 truncate text-body-md font-bold text-secondary">
-              {formatIDR(summary.depositLiability)}
-            </span>
-            <span className="text-[10px] text-on-surface-variant">Jaminan fisik</span>
-          </div>
-          <div className="flex min-w-0 flex-col text-right">
-            <span className="text-label-sm text-error">Sisa Tagihan</span>
-            <span className="tnum mt-0.5 truncate text-body-md font-bold text-error">
-              {formatIDR(summary.balanceDue)}
-            </span>
-            <span className="text-[10px] text-error/80">Wajib lunas</span>
-          </div>
-        </div>
-
-        <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-container">
-          <div className="h-full rounded-l-full bg-tertiary transition-all" style={{ width: `${paidPercent}%` }} />
-          <div className="h-full flex-1 rounded-r-full bg-error" />
-        </div>
-        <div className="mt-1.5 flex items-center justify-between text-label-sm text-on-surface-variant">
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-tertiary" /> Terbayar {Math.round(paidPercent)}%
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-error" /> Sisa {Math.round(100 - paidPercent)}%
-          </span>
-        </div>
-      </section>
-
-      {/* Operational action pills */}
-      <div className="no-scrollbar -mx-margin-mobile flex items-center gap-2 overflow-x-auto px-margin-mobile pb-1">
-        <button
-          type="button"
-          onClick={() => setAddOnOpen(true)}
-          disabled={!canCashier || reservation.status === "CHECKED_OUT"}
-          className="flex h-10 flex-shrink-0 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition active:scale-95 disabled:opacity-50"
-        >
-          <Plus className="h-[18px] w-[18px]" /> Tambah Add-on
-        </button>
-        <button
-          type="button"
-          onClick={() => setPaymentOpen(true)}
-          disabled={!canCashier || reservation.status === "CHECKED_OUT"}
-          className="flex h-10 flex-shrink-0 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3 text-label-md text-on-surface shadow-sm transition active:bg-surface-container disabled:opacity-50"
-        >
-          <Wallet className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} /> Catat Bayar
-        </button>
-        {waLink ? (
-          <a
-            href={waLink}
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-10 flex-shrink-0 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3 text-label-md text-on-surface shadow-sm"
-          >
-            <MessageCircle className="h-[18px] w-[18px] text-tertiary" strokeWidth={1.9} /> Tagihan WA
-          </a>
-        ) : null}
-        <Link
-          href="/rooms"
-          className="flex h-10 flex-shrink-0 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3 text-label-md text-on-surface shadow-sm"
-        >
-          <BedDouble className="h-[18px] w-[18px] text-secondary" strokeWidth={1.9} /> Room Board
-        </Link>
-      </div>
-
-      {/* Itemised charges */}
-      <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-        <div className="flex items-start justify-between gap-2 pb-space-sm">
-          <div className="min-w-0">
-            <h2 className="text-headline-sm text-on-surface">Rincian Layanan &amp; Kamar</h2>
-            <span className="text-label-sm text-on-surface-variant">
-              {charges.length} rincian tagihan tercatat
-            </span>
-          </div>
-          {canCashier && reservation.status !== "CHECKED_OUT" ? (
-            <button
-              type="button"
-              onClick={() => setAddOnOpen(true)}
-              className="flex h-8 flex-shrink-0 items-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-primary transition hover:bg-surface-container active:scale-95"
-            >
-              <Plus className="h-4 w-4" /> Item Baru
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          {charges.map((charge) => (
-            <ChargeRow key={charge.id} charge={charge} />
-          ))}
-          {charges.length === 0 ? (
-            <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
-              Belum ada tagihan diposting.
-            </p>
-          ) : null}
-        </div>
-
-        <div className="mt-3 flex items-center justify-between rounded-lg bg-surface-container-low p-2.5">
-          <div className="flex items-center gap-1.5">
-            <ReceiptText className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
-            <span className="text-label-md text-on-surface">Subtotal Tagihan Folio</span>
-          </div>
-          <span className="tnum text-body-lg font-bold text-on-surface">{formatIDR(summary.chargesTotal)}</span>
-        </div>
-      </section>
-
-      {/* Payment history */}
-      <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-        <div className="pb-space-sm">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="whitespace-nowrap text-headline-sm text-on-surface">Riwayat Pembayaran</h2>
-            <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-surface-container px-2 py-0.5 text-label-sm text-on-surface-variant">
-              {payments.length} Transaksi
-            </span>
-          </div>
-          <span className="mt-1 flex items-center gap-0.5 text-label-sm text-tertiary">
-            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.9} /> Terverifikasi
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {payments.map((payment) => {
-            const Icon = METHOD_ICON[payment.method] ?? CreditCard;
-            const refund = payment.method === "DEPOSIT_REFUND";
-            return (
-              <div key={payment.id} className="flex items-start justify-between gap-2 rounded-lg bg-surface-container-low p-3">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <span
-                    className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full ${
-                      refund ? "bg-error-container text-error" : "bg-tertiary-container/20 text-tertiary"
-                    }`}
-                  >
-                    <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-body-md font-bold text-on-surface">
-                      {METHOD_LABEL[payment.method] ?? payment.method}
-                    </p>
-                    <p className="truncate text-body-sm text-on-surface-variant">
-                      {payment.reference ? `Ref: ${payment.reference} • ` : ""}
-                      {formatDateTime(payment.created_at)}
-                    </p>
-                    <p className="mt-0.5 flex items-center gap-1 text-label-sm text-on-surface-variant">
-                      <CheckCircle2 className="h-3 w-3 flex-shrink-0 text-tertiary" />
-                      {payment.method === "OTA_COLLECT"
-                        ? "Piutang OTA dicatat"
-                        : payment.shift_id
-                          ? "Terhubung ke shift kasir"
-                          : "Di luar shift kasir"}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex-shrink-0 text-right">
-                  <span className={`tnum text-body-lg font-bold ${refund ? "text-error" : "text-tertiary"}`}>
-                    -{formatIDR(payment.amount)}
-                  </span>
-                  <span className="block text-label-sm text-on-surface-variant">
-                    {refund ? "Refund deposit" : "Kredit folio"}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-          {payments.length === 0 ? (
-            <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
-              Belum ada pembayaran tercatat.
-            </p>
-          ) : null}
-        </div>
-
-        {summary.depositLiability > 0 ? (
-          <div className="mt-2 flex items-start gap-3 rounded-lg bg-surface-container p-3">
-            <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-secondary-container/30 text-secondary">
-              <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={1.9} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-label-md font-bold text-on-secondary-container">Titipan Deposit Fisik</span>
-                <span className="tnum text-body-md font-bold text-secondary">{formatIDR(summary.depositLiability)}</span>
-              </div>
-              <p className="mt-0.5 text-body-sm text-on-surface-variant">
-                Disimpan di laci kasir front desk dan dikembalikan penuh saat penyerahan kunci serta
-                pengecekan minibar selesai.
-              </p>
-            </div>
-          </div>
-        ) : null}
-      </section>
-
-      {summary.otaReceivable ? (
-        <p className="rounded-xl bg-surface-container-highest px-3 py-2 text-label-md text-secondary">
-          Piutang OTA · {summary.otaReceivable.ota_name} · {formatIDR(summary.otaReceivable.amount)} ·{" "}
-          {summary.otaReceivable.status}
-        </p>
-      ) : null}
-
-      {/* Operational notes */}
-      <section className="rounded-xl bg-surface-container-low p-space-md">
-        <div className="mb-1.5 flex items-center gap-2">
-          <Info className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
-          <h3 className="text-label-md font-bold text-on-surface">Catatan Operasional Resepsionis</h3>
-        </div>
-        <p className="text-body-sm leading-relaxed text-on-surface-variant">
-          {reservation.notes ??
-            `Tamu dijadwalkan check-out ${formatDate(reservation.check_out)} pukul 12:00. Minta housekeeping memeriksa kelengkapan handuk dan kondisi minibar sebelum pengembalian deposit.`}
-        </p>
-      </section>
-
-      {/* Sticky checkout bar */}
+      {/* Sticky mobile checkout bar */}
       {reservation.status === "IN_HOUSE" ? (
-        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/95 px-margin-mobile py-2.5 shadow-[0_-4px_16px_rgba(11,28,48,0.06)] backdrop-blur-md">
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/95 px-margin-mobile py-2.5 shadow-[0_-4px_16px_rgba(11,28,48,0.06)] backdrop-blur-md lg:hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex-shrink-0">
               <span className="block text-label-sm uppercase tracking-wider text-on-surface-variant">
                 Sisa Harus Bayar
               </span>
               <span className="tnum block truncate text-headline-sm font-bold tracking-tight text-error">
-                {formatIDR(summary.balanceDue)}
+                {formatIDR(totalRemaining)}
               </span>
             </div>
             <div className="flex flex-1 items-center justify-end gap-1.5">
@@ -848,14 +705,24 @@ export function FolioClient({
               </button>
               {canCheckout ? (
                 checkoutBlocked ? (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOpen(true)}
-                    title={`Lunasi sisa ${formatIDR(summary.balanceDue)} untuk check-out`}
-                    className="flex h-11 flex-1 cursor-not-allowed items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-surface-variant px-2.5 text-label-sm text-on-surface-variant opacity-80"
-                  >
-                    <LogOut className="h-[18px] w-[18px]" /> Check-out
-                  </button>
+                  canForceCheckout ? (
+                    <button
+                      type="button"
+                      onClick={() => setForceOpen(true)}
+                      className="flex h-11 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-error-container px-2.5 text-label-sm text-on-error-container"
+                    >
+                      <ShieldAlert className="h-[18px] w-[18px]" /> Force Out
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentOpen(true)}
+                      title={`Lunasi sisa ${formatIDR(totalRemaining)} untuk check-out`}
+                      className="flex h-11 flex-1 cursor-not-allowed items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-surface-variant px-2.5 text-label-sm text-on-surface-variant opacity-80"
+                    >
+                      <LockKeyhole className="h-[18px] w-[18px]" /> Check-out
+                    </button>
+                  )
                 ) : (
                   <ActionForm
                     action={checkOut}
@@ -873,51 +740,91 @@ export function FolioClient({
           </div>
           <p className="mt-1 text-center text-[10px] text-error">
             {checkoutBlocked
-              ? `* Lunasi sisa ${formatIDR(summary.balanceDue)} untuk menyelesaikan check-out`
+              ? `* Sisa tagihan ${formatIDR(totalRemaining)} belum lunas`
               : `* Check-out akan menandai kamar ${room?.room_number ?? "—"} sebagai Kotor untuk housekeeping`}
           </p>
         </div>
       ) : null}
-      </div>
 
-      <AddOnSheet open={addOnOpen} onClose={() => setAddOnOpen(false)} reservationId={reservation.id} />
+      <AddOnSheet
+        open={addOnOpen}
+        onClose={() => setAddOnOpen(false)}
+        reservationId={reservation.id}
+        defaultWindow={activeWindow}
+      />
       <PaymentSheet
         open={paymentOpen}
         onClose={() => setPaymentOpen(false)}
         reservationId={reservation.id}
-        balanceDue={summary.balanceDue}
         otaName={reservation.ota_name}
+        defaultWindow={activeWindow}
+        folioA={summary.folioA}
+        folioB={summary.folioB}
+      />
+      <ForceCheckoutSheet
+        open={forceOpen}
+        onClose={() => setForceOpen(false)}
+        reservationId={reservation.id}
+        balanceDue={totalRemaining}
       />
     </div>
   );
 }
 
-function ChargeRow({ charge }: { charge: FolioCharge }) {
-  const Icon = CATEGORY_ICON[charge.category] ?? ReceiptText;
-  const tone = CATEGORY_TONE[charge.category] ?? "text-on-surface-variant";
-  const total = charge.amount + charge.tax_amount;
-
+function WindowKpi({
+  window,
+  data,
+  active,
+  onSelect,
+}: {
+  window: FolioWindow;
+  data: FolioWindowSummary;
+  active: boolean;
+  onSelect: (window: FolioWindow) => void;
+}) {
   return (
-    <div className="flex items-start justify-between gap-2 rounded-lg bg-surface-container-low/50 p-2.5">
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span
-          className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-surface-container ${tone}`}
-        >
-          <Icon className="h-5 w-5" strokeWidth={1.9} />
-        </span>
-        <div className="min-w-0">
-          <p className="text-body-md font-semibold leading-snug text-on-surface">{charge.description}</p>
-          <p className="truncate text-body-sm text-on-surface-variant">
-            {charge.quantity} × {formatIDR(charge.unit_price)}
-          </p>
-          <p className="mt-0.5 truncate text-label-sm text-outline">{formatDateTime(charge.created_at)}</p>
-        </div>
-      </div>
-      <div className="flex-shrink-0 pl-2 text-right">
-        <p className="tnum text-body-md font-bold text-on-surface">{formatIDR(total)}</p>
-        {charge.tax_amount > 0 ? (
-          <p className="text-[10px] text-outline">incl. {formatIDR(charge.tax_amount)} pajak</p>
-        ) : null}
+    <button
+      type="button"
+      onClick={() => onSelect(window)}
+      aria-pressed={active}
+      className={`rounded-xl p-3 text-left shadow-sm transition lg:p-space-md ${
+        active ? "bg-primary-fixed ring-1 ring-primary-container" : "bg-surface-container-lowest hover:bg-surface-container-low"
+      }`}
+    >
+      <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Folio {window}</span>
+      <p className={`tnum mt-1 text-headline-sm font-bold lg:text-headline-md ${data.balanceDue > 0 ? "text-error" : "text-tertiary"}`}>
+        {formatIDR(data.balanceDue)}
+      </p>
+      <p className="mt-0.5 text-label-sm text-outline">{data.chargeCount} tagihan • sisa</p>
+    </button>
+  );
+}
+
+function WindowSelector({
+  value,
+  onChange,
+}: {
+  value: FolioWindow;
+  onChange: (window: FolioWindow) => void;
+}) {
+  return (
+    <div>
+      <span className={labelClass}>Target folio</span>
+      <div className="grid grid-cols-2 gap-1.5">
+        {(["A", "B"] as FolioWindow[]).map((window) => (
+          <button
+            key={window}
+            type="button"
+            onClick={() => onChange(window)}
+            className={`h-9 rounded-lg text-label-sm transition ${
+              value === window
+                ? "bg-primary-container text-on-primary shadow-sm"
+                : "bg-surface-container-low text-on-surface-variant"
+            }`}
+          >
+            Folio {window} {window === "A" ? "(Kamar)" : "(Pribadi)"}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -927,25 +834,35 @@ function AddOnSheet({
   open,
   onClose,
   reservationId,
+  defaultWindow,
 }: {
   open: boolean;
   onClose: () => void;
   reservationId: string;
+  defaultWindow: FolioWindow;
 }) {
   const [selected, setSelected] = useState(ADD_ONS[0]);
   const [price, setPrice] = useState(String(ADD_ONS[0].price));
   const [description, setDescription] = useState(ADD_ONS[0].description);
+  const [window, setWindow] = useState<FolioWindow>(defaultWindow);
+
+  useEffect(() => {
+    if (open) setWindow(defaultWindow);
+  }, [open, defaultWindow]);
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title="Tambah Add-on / Biaya"
-      subtitle="Pilih pesanan tambahan untuk folio tamu"
+      subtitle="Pilih folio tujuan dan pesanan tambahan"
     >
       <ActionForm action={addCharge} submitLabel="Simpan ke Folio" pendingLabel="Menyimpan…" onSuccess={onClose}>
         <input type="hidden" name="reservationId" value={reservationId} />
         <input type="hidden" name="category" value={selected.category} />
+        <input type="hidden" name="folioWindow" value={window} />
+
+        <WindowSelector value={window} onChange={setWindow} />
 
         <div className="grid grid-cols-2 gap-2">
           {ADD_ONS.map((item) => {
@@ -1013,16 +930,26 @@ function PaymentSheet({
   open,
   onClose,
   reservationId,
-  balanceDue,
   otaName,
+  defaultWindow,
+  folioA,
+  folioB,
 }: {
   open: boolean;
   onClose: () => void;
   reservationId: string;
-  balanceDue: number;
   otaName: string | null;
+  defaultWindow: FolioWindow;
+  folioA: FolioWindowSummary;
+  folioB: FolioWindowSummary;
 }) {
   const [method, setMethod] = useState<PaymentMethod>("CASH");
+  const [window, setWindow] = useState<FolioWindow>(defaultWindow);
+  const balanceDue = window === "A" ? folioA.balanceDue : folioB.balanceDue;
+
+  useEffect(() => {
+    if (open) setWindow(defaultWindow);
+  }, [open, defaultWindow]);
 
   return (
     <BottomSheet open={open} onClose={onClose} title="Catat Pembayaran" subtitle="Kasir & ledger deposit">
@@ -1034,6 +961,9 @@ function PaymentSheet({
       >
         <input type="hidden" name="reservationId" value={reservationId} />
         <input type="hidden" name="method" value={method} />
+        <input type="hidden" name="folioWindow" value={window} />
+
+        <WindowSelector value={window} onChange={setWindow} />
 
         <div>
           <span className={labelClass}>Metode</span>
@@ -1071,6 +1001,7 @@ function PaymentSheet({
           <div className="flex items-center rounded-xl bg-surface-container-low px-3 py-2.5 transition focus-within:bg-surface-container-lowest focus-within:ring-2 focus-within:ring-primary">
             <span className="select-none pr-2 text-label-lg text-on-surface-variant">Rp</span>
             <input
+              key={window}
               name="amount"
               inputMode="numeric"
               defaultValue={balanceDue > 0 ? String(balanceDue) : ""}
@@ -1087,8 +1018,55 @@ function PaymentSheet({
           <input className={inputClass} name="notes" placeholder="Opsional" />
         </Field>
         <div className="rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
-          Sisa tagihan {formatIDR(balanceDue)} • pembayaran tunai terhubung ke shift aktif.
+          Sisa Folio {window} {formatIDR(balanceDue)} • pembayaran tunai terhubung ke shift aktif.
         </div>
+      </ActionForm>
+    </BottomSheet>
+  );
+}
+
+function ForceCheckoutSheet({
+  open,
+  onClose,
+  reservationId,
+  balanceDue,
+}: {
+  open: boolean;
+  onClose: () => void;
+  reservationId: string;
+  balanceDue: number;
+}) {
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Force Check-Out (Tagihan Gantung)"
+      subtitle="Hanya Owner / Settings. Wajib alasan tertulis."
+    >
+      <ActionForm
+        action={forceCheckOut}
+        submitLabel="Konfirmasi Force Check-Out"
+        pendingLabel="Memproses…"
+        submitClassName="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-error px-4 text-label-lg text-on-error shadow-sm transition hover:opacity-90 disabled:opacity-60"
+        onSuccess={onClose}
+      >
+        <input type="hidden" name="reservationId" value={reservationId} />
+        <div className="flex items-start gap-2 rounded-xl bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+          <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          <span>
+            Tamu akan di-check-out dengan sisa tagihan <strong>{formatIDR(balanceDue)}</strong>. Kamar langsung
+            menjadi DIRTY dan tagihan pindah ke Finance → Tagihan Gantung.
+          </span>
+        </div>
+        <Field label="Alasan Force Check-Out (wajib)">
+          <textarea
+            className={inputClass}
+            name="forceCheckoutReason"
+            rows={3}
+            placeholder="Contoh: tamu kabur, kartu kredit ditolak, disetujui Owner…"
+            required
+          />
+        </Field>
       </ActionForm>
     </BottomSheet>
   );

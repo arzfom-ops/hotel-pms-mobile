@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -23,7 +23,9 @@ import {
   QrCode,
   ReceiptText,
   Search,
+  ShieldAlert,
   Sparkles,
+  UserCheck,
   SprayCan,
   Wallet,
 } from "lucide-react";
@@ -48,8 +50,8 @@ import {
   shiftLabel,
 } from "@/lib/format";
 import { computeCharges } from "@/lib/charges";
-import { checkIn, checkOut, createBooking } from "@/app/actions/bookings";
-import type { DashboardData, ReservationCard } from "@/lib/types";
+import { checkIn, checkOut, createBooking, searchGuests } from "@/app/actions/bookings";
+import type { DashboardData, GuestMatch, ReservationCard } from "@/lib/types";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
 
@@ -820,6 +822,52 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
   const selectedRoom = cleanRooms.find((room) => room.id === roomId) ?? cleanRooms[0];
   const [rate, setRate] = useState(String(selectedRoom?.roomType.base_rate ?? 0));
 
+  const [guestName, setGuestName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [idNumber, setIdNumber] = useState("");
+  const [guestId, setGuestId] = useState("");
+  const [selectedGuest, setSelectedGuest] = useState<GuestMatch | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [matches, setMatches] = useState<GuestMatch[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    if (selectedGuest || searchTerm.trim().length < 2) {
+      setMatches([]);
+      setSearching(false);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const result = await searchGuests(searchTerm);
+      if (!active) return;
+      setMatches(result);
+      setSearching(false);
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchTerm, selectedGuest]);
+
+  const clearSelection = () => {
+    setSelectedGuest(null);
+    setGuestId("");
+  };
+
+  const applyGuest = (match: GuestMatch) => {
+    setSelectedGuest(match);
+    setGuestId(match.id);
+    setGuestName(match.full_name);
+    setPhone(match.phone ?? "");
+    setEmail(match.email ?? "");
+    setIdNumber(match.id_number ?? "");
+    setMatches([]);
+    setSearchTerm("");
+  };
+
   const nights = nightsBetween(checkInDate || data.today, checkOutDate || addDays(data.today, 1));
   const preview = computeCharges(Number(rate) || 0, nights, {
     pb1Rate: data.property.pb1_rate,
@@ -866,14 +914,122 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
           <input type="hidden" name="source" value={source} />
         </div>
 
+        <input type="hidden" name="guestId" value={guestId} />
+
         <div className="grid grid-cols-2 gap-3">
           <Field label="Nama tamu">
-            <input className={inputClass} name="guestName" placeholder="Budi Santoso" required />
+            <input
+              className={inputClass}
+              name="guestName"
+              placeholder="Budi Santoso"
+              value={guestName}
+              onChange={(event) => {
+                clearSelection();
+                setGuestName(event.target.value);
+                setSearchTerm(event.target.value);
+              }}
+              autoComplete="off"
+              required
+            />
           </Field>
           <Field label="Telepon / WA">
-            <input className={inputClass} name="phone" inputMode="tel" placeholder="0812…" />
+            <input
+              className={inputClass}
+              name="phone"
+              inputMode="tel"
+              placeholder="0812…"
+              value={phone}
+              onChange={(event) => {
+                clearSelection();
+                setPhone(event.target.value);
+                setSearchTerm(event.target.value);
+              }}
+              autoComplete="off"
+            />
           </Field>
         </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="No. KTP / Passport">
+            <input
+              className={inputClass}
+              name="idNumber"
+              placeholder="3404…"
+              value={idNumber}
+              onChange={(event) => {
+                clearSelection();
+                setIdNumber(event.target.value);
+                setSearchTerm(event.target.value);
+              }}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Email (opsional)">
+            <input
+              className={inputClass}
+              type="email"
+              name="email"
+              placeholder="tamu@email.com"
+              value={email}
+              onChange={(event) => {
+                clearSelection();
+                setEmail(event.target.value);
+              }}
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+
+        {selectedGuest ? (
+          <div className="flex items-start gap-2 rounded-xl bg-tertiary-fixed/60 px-3 py-2 text-label-md text-on-tertiary-fixed">
+            <UserCheck className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span>
+              Terhubung ke tamu lama <strong>{selectedGuest.full_name}</strong> ({selectedGuest.stayCount}x menginap).
+              Data akan dipakai ulang, bukan membuat baris tamu baru.
+            </span>
+          </div>
+        ) : null}
+
+        {selectedGuest?.is_blacklisted ? (
+          <div className="flex items-start gap-2 rounded-xl bg-error-container px-3 py-2 text-label-md text-on-error-container">
+            <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span>
+              <strong>BLACKLIST</strong> — {selectedGuest.blacklist_reason ?? "Tanpa alasan tercatat."}
+            </span>
+          </div>
+        ) : null}
+
+        {!selectedGuest && (searching || matches.length > 0) ? (
+          <div className="overflow-hidden rounded-xl border border-surface-container bg-surface-container-lowest">
+            <div className="flex items-center justify-between bg-surface-container-low px-3 py-1.5 text-label-sm text-on-surface-variant">
+              <span>{searching ? "Mencari tamu…" : `${matches.length} tamu cocok`}</span>
+              <span>Klik untuk pakai data lama</span>
+            </div>
+            {matches.map((match) => (
+              <button
+                key={match.id}
+                type="button"
+                onClick={() => applyGuest(match)}
+                className="flex w-full items-start justify-between gap-2 border-t border-surface-container px-3 py-2 text-left transition hover:bg-surface-container-low"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-label-lg text-on-surface">{match.full_name}</p>
+                  <p className="truncate text-label-sm text-on-surface-variant">
+                    {match.phone ?? "Tanpa telepon"}
+                    {match.id_number ? ` • ${match.id_number}` : ""}
+                  </p>
+                  {match.is_blacklisted && match.blacklist_reason ? (
+                    <p className="mt-0.5 text-[10px] font-semibold text-error">{match.blacklist_reason}</p>
+                  ) : null}
+                </div>
+                <div className="flex flex-shrink-0 flex-col items-end gap-1">
+                  <Badge tone="slate">{match.stayCount}x menginap</Badge>
+                  {match.is_blacklisted ? <Badge tone="rose">BLACKLIST</Badge> : null}
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         {source === "OTA" ? (
           <Field label="Nama OTA">

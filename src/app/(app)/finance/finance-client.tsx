@@ -13,6 +13,7 @@ import {
   Lock,
   LockKeyhole,
   ReceiptText,
+  ShieldAlert,
   ShieldCheck,
   Wallet,
   X,
@@ -25,9 +26,9 @@ import { inputClass } from "@/components/styles";
 import { can } from "@/lib/permissions";
 import { formatDate, formatDateTime, formatIDR, formatTime, shiftLabel } from "@/lib/format";
 import type { FinanceData, Shift } from "@/lib/types";
-import { closeShift, openShift, settleReceivable, verifyShift } from "@/app/actions/finance";
+import { closeShift, openShift, recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
 
-type Tab = "shift" | "ota";
+type Tab = "shift" | "ota" | "hanging";
 
 const DENOMINATIONS = [100000, 50000, 20000, 10000];
 
@@ -50,6 +51,8 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const [tab, setTab] = useState<Tab>("shift");
   const [otaFilter, setOtaFilter] = useState<string>("all");
   const [settleTarget, setSettleTarget] = useState<FinanceData["receivables"][number] | null>(null);
+  const [hangingTarget, setHangingTarget] = useState<FinanceData["hangingBills"][number] | null>(null);
+  const [hangingMethod, setHangingMethod] = useState("CASH");
   const [verifyTarget, setVerifyTarget] = useState<Shift | null>(null);
   const [actualCash, setActualCash] = useState("");
   const [showDenoms, setShowDenoms] = useState(true);
@@ -62,6 +65,8 @@ export function FinanceClient({ data }: { data: FinanceData }) {
     otaFilter === "all" ? data.receivables : data.receivables.filter((item) => item.otaName === otaFilter);
   const unsettled = data.receivables.filter((item) => item.status === "UNSETTLED");
   const unsettledTotal = unsettled.reduce((total, item) => total + item.amount, 0);
+  const hangingBills = data.hangingBills;
+  const hangingTotal = hangingBills.reduce((total, item) => total + item.balanceDue, 0);
   const verifiedTotal = verifiedShifts.reduce((total, shift) => total + (shift.actual_cash ?? 0), 0);
   const denomination = denominationBreakdown(Number(actualCash.replace(/\D/g, "")) || 0);
   const activeStaffName = data.activeShift?.opened_by
@@ -117,6 +122,22 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               Piutang OTA &amp; Invoice
               <span className="rounded-full bg-surface-variant px-1.5 py-0.5 text-label-sm font-bold text-on-surface-variant">
                 {unsettled.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("hanging")}
+              aria-pressed={tab === "hanging"}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-label-md transition-all ${
+                tab === "hanging"
+                  ? "bg-surface-container-lowest text-error shadow-sm"
+                  : "text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              <ShieldAlert className="h-[18px] w-[18px]" strokeWidth={1.9} />
+              Tagihan Gantung
+              <span className="rounded-full bg-error-container px-1.5 py-0.5 text-label-sm font-bold text-on-error-container">
+                {hangingBills.length}
               </span>
             </button>
           </div>
@@ -332,7 +353,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               )}
             </section>
           </div>
-        ) : (
+        ) : tab === "ota" ? (
           <div className="flex flex-col gap-space-md">
             <div className="flex flex-wrap items-center justify-between gap-space-sm">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -429,6 +450,75 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               </div>
             )}
           </div>
+        ) : (
+          <div className="flex flex-col gap-space-md">
+            <div className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-lowest px-space-md py-3 shadow-sm">
+              <div>
+                <h2 className="text-headline-sm text-on-surface">Tagihan Gantung</h2>
+                <p className="text-body-sm text-on-surface-variant">
+                  Reservasi CHECKED_OUT dengan sisa tagihan (unpaid check-out).
+                </p>
+              </div>
+              <div className="text-right">
+                <span className="text-label-sm uppercase tracking-wide text-on-surface-variant">
+                  Total outstanding
+                </span>
+                <p className="tnum text-headline-md text-error">{formatIDR(hangingTotal)}</p>
+              </div>
+            </div>
+
+            {hangingBills.length === 0 ? (
+              <EmptyState
+                title="Tidak ada tagihan gantung"
+                hint="Force check-out dengan sisa tagihan akan muncul di sini."
+                icon={<ShieldAlert className="h-5 w-5" />}
+              />
+            ) : (
+              <div className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-md">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-surface-container bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+                      <th className="px-space-md py-3 font-semibold">Tamu</th>
+                      <th className="px-space-md py-3 font-semibold">Kamar</th>
+                      <th className="px-space-md py-3 font-semibold">Check-out</th>
+                      <th className="px-space-md py-3 font-semibold">Alasan</th>
+                      <th className="px-space-md py-3 text-right font-semibold">Sisa</th>
+                      <th className="px-space-md py-3 text-right font-semibold">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hangingBills.map((bill) => (
+                      <tr key={bill.id} className="border-b border-surface-container/60 last:border-0 hover:bg-surface-container-low/60">
+                        <td className="px-space-md py-3">
+                          <p className="text-label-lg text-on-surface">{bill.guestName}</p>
+                          <p className="font-mono text-label-sm text-on-surface-variant">{bill.reservationCode}</p>
+                        </td>
+                        <td className="px-space-md py-3 text-body-sm text-on-surface-variant">{bill.roomNumber}</td>
+                        <td className="px-space-md py-3 text-body-sm text-on-surface-variant">
+                          {bill.checkOut ? formatDate(bill.checkOut) : "—"}
+                        </td>
+                        <td className="max-w-[220px] px-space-md py-3 text-body-sm text-on-surface-variant">
+                          {bill.forceCheckoutReason ?? "—"}
+                        </td>
+                        <td className="tnum px-space-md py-3 text-right text-label-lg font-semibold text-error">
+                          {formatIDR(bill.balanceDue)}
+                        </td>
+                        <td className="px-space-md py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setHangingTarget(bill)}
+                            className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary-container px-3 text-label-sm text-on-primary shadow-sm"
+                          >
+                            Catat Pembayaran <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -474,9 +564,24 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               : "text-on-surface-variant hover:text-on-surface"
           }`}
         >
-          Piutang OTA
+          OTA
           <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-surface-variant px-1.5 py-0.5 text-[10px] font-bold text-on-surface-variant">
-            {unsettled.length} Invoice
+            {unsettled.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("hanging")}
+          aria-pressed={tab === "hanging"}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition-all ${
+            tab === "hanging"
+              ? "bg-surface-container-lowest text-error shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Gantung
+          <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-error-container px-1.5 py-0.5 text-[10px] font-bold text-on-error-container">
+            {hangingBills.length}
           </span>
         </button>
       </div>
@@ -667,7 +772,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             </span>
           </div>
         </div>
-      ) : (
+      ) : tab === "ota" ? (
         <div className="space-y-3">
           <div className="no-scrollbar -mx-margin-mobile flex gap-1.5 overflow-x-auto px-margin-mobile py-0.5">
             {["all", ...data.otaNames].map((name) => (
@@ -753,6 +858,61 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             </div>
           )}
         </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between rounded-xl bg-surface-container-lowest p-3 shadow-sm">
+            <div>
+              <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Tagihan Gantung</p>
+              <p className="tnum text-headline-md text-error">{formatIDR(hangingTotal)}</p>
+            </div>
+            <Badge tone={hangingBills.length ? "rose" : "emerald"}>{hangingBills.length} tagihan</Badge>
+          </div>
+
+          {hangingBills.length === 0 ? (
+            <EmptyState
+              title="Tidak ada tagihan gantung"
+              hint="Force check-out dengan sisa tagihan akan muncul di sini."
+              icon={<ShieldAlert className="h-5 w-5" />}
+            />
+          ) : (
+            <div className="space-y-2">
+              {hangingBills.map((bill) => (
+                <article key={bill.id} className="space-y-2 rounded-xl bg-surface-container-lowest p-3.5 shadow-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-label-lg text-on-surface">{bill.guestName}</p>
+                      <p className="truncate text-body-sm text-on-surface-variant">
+                        Kamar {bill.roomNumber} • {bill.reservationCode}
+                      </p>
+                    </div>
+                    <Badge tone="rose">Unpaid</Badge>
+                  </div>
+                  {bill.forceCheckoutReason ? (
+                    <p className="rounded-lg bg-error-container/60 px-2.5 py-1.5 text-label-sm text-on-error-container">
+                      {bill.forceCheckoutReason}
+                    </p>
+                  ) : null}
+                  <div className="flex items-end justify-between gap-2 rounded-lg bg-surface-container-low px-2.5 py-2">
+                    <div>
+                      <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Sisa tagihan</p>
+                      <p className="tnum text-headline-sm text-error">{formatIDR(bill.balanceDue)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHangingTarget(bill)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+                    >
+                      Catat Pembayaran <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-label-sm text-outline">
+                    Check-out {bill.checkOut ? formatDate(bill.checkOut) : "—"}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       )}
       </div>
 
@@ -779,6 +939,75 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             </Field>
             <p className="text-body-sm text-on-surface-variant">
               Settlement menutup piutang untuk pelaporan. Pembayaran OTA tetap melekat pada folio.
+            </p>
+          </ActionForm>
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        open={hangingTarget !== null}
+        onClose={() => setHangingTarget(null)}
+        title="Catat Pembayaran Tagihan Gantung"
+        subtitle={hangingTarget ? `${hangingTarget.guestName} • ${hangingTarget.reservationCode}` : undefined}
+      >
+        {hangingTarget ? (
+          <ActionForm
+            action={recordHangingPayment}
+            submitLabel="Simpan Pembayaran"
+            pendingLabel="Menyimpan…"
+            onSuccess={() => setHangingTarget(null)}
+          >
+            <input type="hidden" name="reservationId" value={hangingTarget.reservationId} />
+            <input type="hidden" name="method" value={hangingMethod} />
+            <div className="rounded-xl bg-surface-container-low p-3">
+              <p className="text-label-sm uppercase tracking-wide text-on-surface-variant">Sisa tagihan</p>
+              <p className="tnum text-headline-md text-error">{formatIDR(hangingTarget.balanceDue)}</p>
+              {hangingTarget.forceCheckoutReason ? (
+                <p className="mt-1 text-label-sm text-on-surface-variant">
+                  Alasan: {hangingTarget.forceCheckoutReason}
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <span className="mb-1.5 block text-label-md text-on-surface-variant">Metode</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { key: "CASH", label: "Cash" },
+                  { key: "TRANSFER", label: "Transfer" },
+                  { key: "QRIS", label: "QRIS" },
+                ].map((method) => (
+                  <button
+                    key={method.key}
+                    type="button"
+                    onClick={() => setHangingMethod(method.key)}
+                    className={`h-9 rounded-lg text-label-sm transition ${
+                      hangingMethod === method.key
+                        ? "bg-primary-container text-on-primary shadow-sm"
+                        : "bg-surface-container-low text-on-surface-variant"
+                    }`}
+                  >
+                    {method.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Field label="Jumlah dibayar (boleh sebagian)">
+              <input
+                className={inputClass}
+                name="amount"
+                inputMode="numeric"
+                defaultValue={String(hangingTarget.balanceDue)}
+                required
+              />
+            </Field>
+            <Field label="Referensi">
+              <input className={inputClass} name="reference" placeholder="Ref transfer / kwitansi" />
+            </Field>
+            <Field label="Catatan">
+              <input className={inputClass} name="notes" placeholder="Opsional" />
+            </Field>
+            <p className="text-body-sm text-on-surface-variant">
+              Pembayaran mengurangi sisa tagihan; pembayaran tunai terhubung ke shift aktif.
             </p>
           </ActionForm>
         ) : null}

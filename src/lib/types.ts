@@ -14,6 +14,7 @@ export type ChargeCategory =
   | "LAUNDRY"
   | "OTHER";
 export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
+export type FolioWindow = "A" | "B";
 export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
 
 export type Permission =
@@ -98,6 +99,9 @@ export interface Guest {
   email: string | null;
   id_number: string | null;
   address: string | null;
+  is_blacklisted: boolean;
+  blacklist_reason: string | null;
+  notes: string | null;
 }
 
 export interface Reservation {
@@ -126,6 +130,9 @@ export interface Reservation {
   external_ref: string | null;
   checked_in_at: string | null;
   checked_out_at: string | null;
+  force_checkout_reason: string | null;
+  force_checked_out_by: string | null;
+  force_checked_out_at: string | null;
   created_by: string | null;
   created_at: string;
 }
@@ -140,6 +147,7 @@ export interface FolioCharge {
   unit_price: number;
   amount: number;
   tax_amount: number;
+  folio_window: FolioWindow;
   created_at: string;
 }
 
@@ -153,6 +161,7 @@ export interface Payment {
   reference: string | null;
   notes: string | null;
   received_by: string | null;
+  folio_window: FolioWindow;
   created_at: string;
 }
 
@@ -282,6 +291,15 @@ export interface RoomsData {
   counts: Record<RoomStatus, number>;
 }
 
+export interface FolioWindowSummary {
+  window: FolioWindow;
+  chargesTotal: number;
+  paymentsTotal: number;
+  balanceDue: number;
+  chargeCount: number;
+  paymentCount: number;
+}
+
 export interface FolioSummary {
   chargesTotal: number;
   roomCharges: number;
@@ -292,6 +310,8 @@ export interface FolioSummary {
   balanceDue: number;
   hasOtaCollect: boolean;
   otaReceivable: OtaReceivable | null;
+  folioA: FolioWindowSummary;
+  folioB: FolioWindowSummary;
 }
 
 export interface FolioData {
@@ -303,6 +323,8 @@ export interface FolioData {
   charges: FolioCharge[];
   payments: Payment[];
   summary: FolioSummary;
+  postingDate: string;
+  verifiedShiftIds: string[];
 }
 
 export interface FinanceData {
@@ -323,7 +345,32 @@ export interface FinanceData {
     checkOut: string;
   }[];
   otaNames: string[];
+  hangingBills: HangingBill[];
   permissions: string[];
+}
+
+export interface HangingBill {
+  id: string;
+  reservationId: string;
+  reservationCode: string;
+  guestName: string;
+  roomNumber: string;
+  checkOut: string;
+  balanceDue: number;
+  forceCheckoutReason: string | null;
+  forceCheckedOutAt: string | null;
+  forceCheckedOutBy: string | null;
+}
+
+export interface GuestMatch {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  id_number: string | null;
+  is_blacklisted: boolean;
+  blacklist_reason: string | null;
+  stayCount: number;
 }
 
 export interface SettingsData {
