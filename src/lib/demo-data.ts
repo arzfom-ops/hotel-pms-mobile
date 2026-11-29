@@ -222,15 +222,24 @@ function buildRooms(): Room[] {
   return rooms;
 }
 
-function guest(id: string, name: string, phone: string, email: string | null = null): Guest {
+function guest(
+  id: string,
+  name: string,
+  phone: string,
+  email: string | null = null,
+  extra: Partial<Guest> = {},
+): Guest {
   return {
     id,
     property_id: PROPERTY_ID,
     full_name: name,
     phone,
     email,
-    id_number: null,
-    address: null,
+    id_number: extra.id_number ?? null,
+    address: extra.address ?? null,
+    is_blacklisted: extra.is_blacklisted ?? false,
+    blacklist_reason: extra.blacklist_reason ?? null,
+    notes: extra.notes ?? null,
   };
 }
 
@@ -249,6 +258,15 @@ const guests: Guest[] = [
   guest("g-12", "Intan Permata", "+628112345682"),
   guest("g-13", "Agus Salim", "+628112345683"),
   guest("g-14", "Tania Sari", "+628112345684"),
+  guest("g-15", "Dimas Saputra", "+628112345685", null, {
+    id_number: "3404123456780001",
+    is_blacklisted: true,
+    blacklist_reason: "Meninggalkan tagihan Rp 1.850.000 pada kunjungan sebelumnya.",
+  }),
+  guest("g-16", "Budi Santoso", "+628119988771", "budi.s@gmail.com", {
+    id_number: "3404123456780099",
+    notes: "Prefer high floor, allergic to feather pillows.",
+  }),
 ];
 
 interface Seed {
@@ -304,6 +322,9 @@ function reservationFromSeed(seed: Seed): Reservation {
     external_ref: seed.externalRef ?? null,
     checked_in_at: seed.checkedInAt ?? null,
     checked_out_at: null,
+    force_checkout_reason: null,
+    force_checked_out_by: null,
+    force_checked_out_at: null,
     created_by: "staff-fo",
     created_at: `${addDays(seed.checkIn, -3)}T04:00:00.000Z`,
   };
@@ -541,9 +562,31 @@ export function createDemoDataset(): Dataset {
       checkedInAt: `${addDays(today, -4)}T06:10:00.000Z`,
       externalRef: "BDC-7711980",
     },
+    // Unpaid check-out left as Tagihan Gantung for Finance.
+    {
+      id: "res-17",
+      code: "BKG-WI-0398",
+      guestId: "g-15",
+      roomId: "room-108",
+      roomTypeId: "rt-std",
+      checkIn: addDays(today, -3),
+      checkOut: addDays(today, -1),
+      source: "WALK_IN",
+      status: "CHECKED_OUT",
+      rate: 350000,
+      checkedInAt: `${addDays(today, -3)}T08:00:00.000Z`,
+      notes: "Tamu meninggalkan kamar sebelum melunasi tagihan.",
+    },
   ];
 
   const reservations = seeds.map(reservationFromSeed);
+
+  const forced = reservations.find((reservation) => reservation.id === "res-17");
+  if (forced) {
+    forced.force_checkout_reason = "Tamu kabur sebelum pelunasan, disetujui Owner.";
+    forced.force_checked_out_by = "staff-owner";
+    forced.force_checked_out_at = `${addDays(today, -1)}T05:00:00.000Z`;
+  }
 
   // Physical room status follows the live reservation state.
   const inHouseRoomIds = new Set(
@@ -587,6 +630,7 @@ export function createDemoDataset(): Dataset {
       unit_price: reservation.room_rate,
       amount: reservation.room_total,
       tax_amount: reservation.service_charge + reservation.pb1,
+      folio_window: "A",
       created_at: `${reservation.check_in}T04:00:00.000Z`,
     });
 
@@ -601,6 +645,7 @@ export function createDemoDataset(): Dataset {
         reference: reservation.ota_name,
         notes: "Collected by channel — awaiting settlement",
         received_by: null,
+        folio_window: "A",
         created_at: `${reservation.check_in}T04:00:00.000Z`,
       });
       const settled = reservation.external_ref === "TVL-88101" || reservation.external_ref === "BDC-7711980";
@@ -628,6 +673,7 @@ export function createDemoDataset(): Dataset {
         reference: "Deposit at check-in",
         notes: null,
         received_by: "staff-owner",
+        folio_window: "A",
         created_at: `${reservation.checked_in_at ?? reservation.check_in}T05:00:00.000Z`,
       });
     }
@@ -644,6 +690,7 @@ export function createDemoDataset(): Dataset {
     reference: "Settlement room 204",
     notes: "Guest paid remaining balance in cash",
     received_by: "staff-owner",
+    folio_window: "A",
     created_at: `${today}T02:30:00.000Z`,
   });
   payments.push({
@@ -656,6 +703,7 @@ export function createDemoDataset(): Dataset {
     reference: "QRIS-882031",
     notes: null,
     received_by: "staff-owner",
+    folio_window: "A",
     created_at: `${today}T03:10:00.000Z`,
   });
 
@@ -685,7 +733,32 @@ export function createDemoDataset(): Dataset {
       unit_price: unitPrice,
       amount,
       tax_amount: tax.serviceCharge + tax.pb1,
+      folio_window: category === "ROOM" ? "A" : "B",
       created_at: `${addDays(today, -1)}T12:00:00.000Z`,
+    });
+  }
+
+  // Same-day add-on so the split-bill move action is visible (not posting-locked).
+  {
+    const amount = 85000;
+    const tax = taxBreakdown(amount, {
+      pb1Rate: property.pb1_rate,
+      serviceChargeEnabled: property.service_charge_enabled,
+      serviceChargeRate: property.service_charge_rate,
+      taxMode: property.tax_mode,
+    });
+    charges.push({
+      id: `chg-${chargeSeq++}`,
+      property_id: PROPERTY_ID,
+      reservation_id: "res-6",
+      category: "FNB",
+      description: "Room service lunch (same day)",
+      quantity: 1,
+      unit_price: amount,
+      amount,
+      tax_amount: tax.serviceCharge + tax.pb1,
+      folio_window: "B",
+      created_at: `${today}T05:00:00.000Z`,
     });
   }
 

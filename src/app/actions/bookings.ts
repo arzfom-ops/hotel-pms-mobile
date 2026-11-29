@@ -3,8 +3,20 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { addOnTax, computeCharges } from "@/lib/charges";
-import { formatIDR, nightsBetween } from "@/lib/format";
-import type { BookingSource, ChargeCategory, PaymentMethod, Reservation } from "@/lib/types";
+import { getViewer } from "@/lib/auth";
+import { createDemoDataset } from "@/lib/demo-data";
+import { formatIDR, nightsBetween, todayInTz } from "@/lib/format";
+import { can } from "@/lib/permissions";
+import { isPostingLocked } from "@/lib/posting";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type {
+  BookingSource,
+  ChargeCategory,
+  FolioWindow,
+  GuestMatch,
+  PaymentMethod,
+  Reservation,
+} from "@/lib/types";
 import {
   actionContext,
   isIsoDate,
@@ -24,6 +36,16 @@ const CATEGORIES: ChargeCategory[] = [
   "LAUNDRY",
   "OTHER",
 ];
+function readFolioWindow(formData: FormData): FolioWindow {
+  return readText(formData, "folioWindow") === "B" ? "B" : "A";
+}
+
+function postingErrorMessage(message: string): string {
+  return message.includes("POSTING_DATE_LOCKED")
+    ? "POSTING_DATE_LOCKED: posting tanggal lalu atau shift terverifikasi tidak dapat diubah."
+    : message;
+}
+
 const METHODS: PaymentMethod[] = [
   "CASH",
   "TRANSFER",
@@ -55,6 +77,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   const guestName = readText(formData, "guestName");
   const phone = readText(formData, "phone");
   const email = readText(formData, "email");
+  const idNumber = readText(formData, "idNumber");
+  const linkedGuestId = readText(formData, "guestId");
   const roomId = readText(formData, "roomId");
   const checkIn = readText(formData, "checkIn");
   const checkOut = readText(formData, "checkOut");
@@ -120,12 +144,30 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   });
 
   let guestId: string | null = null;
-  if (phone) {
+  if (linkedGuestId) {
+    const { data: linked } = await supabase
+      .from("guests")
+      .select("id")
+      .eq("id", linkedGuestId)
+      .eq("property_id", viewer.property.id)
+      .maybeSingle();
+    guestId = linked?.id ?? null;
+  }
+  if (!guestId && phone) {
     const { data: existing } = await supabase
       .from("guests")
       .select("id")
       .eq("property_id", viewer.property.id)
       .eq("phone", phone)
+      .maybeSingle();
+    guestId = existing?.id ?? null;
+  }
+  if (!guestId && idNumber) {
+    const { data: existing } = await supabase
+      .from("guests")
+      .select("id")
+      .eq("property_id", viewer.property.id)
+      .eq("id_number", idNumber)
       .maybeSingle();
     guestId = existing?.id ?? null;
   }
@@ -137,6 +179,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
         full_name: guestName,
         phone: phone || null,
         email: email || null,
+        id_number: idNumber || null,
       })
       .select("id")
       .single();
@@ -282,19 +325,17 @@ export async function checkOut(_prev: ActionState, formData: FormData): Promise<
     0,
   );
   let credits = 0;
-  let hasOtaCollect = false;
   for (const payment of paymentRows ?? []) {
     const amount = Number(payment.amount);
     if (payment.method === "DEPOSIT_REFUND") credits -= amount;
     else credits += amount;
-    if (payment.method === "OTA_COLLECT") hasOtaCollect = true;
   }
   const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
 
-  if (balanceDue > 0 && !hasOtaCollect) {
+  if (balanceDue > 0) {
     return {
       ok: false,
-      message: `Balance due ${formatIDR(balanceDue)} must be settled before check-out, or recorded as OTA Collect.`,
+      message: `Sisa tagihan ${formatIDR(balanceDue)} belum lunas. Lunasi Folio A & Folio B, atau gunakan Force Check-Out (Tagihan Gantung).`,
     };
   }
 
@@ -328,6 +369,7 @@ export async function addCharge(_prev: ActionState, formData: FormData): Promise
   const description = readText(formData, "description");
   const quantity = Math.max(0.01, readNumber(formData, "quantity", 1));
   const unitPrice = Math.max(0, readNumber(formData, "unitPrice", 0));
+  const folioWindow = readFolioWindow(formData);
 
   if (!reservationId) return { ok: false, message: "Reservation is required." };
   if (!description) return { ok: false, message: "Describe the add-on charge." };
@@ -350,12 +392,13 @@ export async function addCharge(_prev: ActionState, formData: FormData): Promise
     unit_price: unitPrice,
     amount,
     tax_amount: tax,
+    folio_window: folioWindow,
     posted_by: viewer.staff.id,
   });
-  if (error) return { ok: false, message: error.message };
+  if (error) return { ok: false, message: postingErrorMessage(error.message) };
 
   revalidateStay(reservationId);
-  return { ok: true, message: `${description} posted to the folio.` };
+  return { ok: true, message: `${description} posted to Folio ${folioWindow}.` };
 }
 
 export async function recordPayment(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -369,6 +412,7 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
   const amount = readNumber(formData, "amount", 0);
   const reference = readText(formData, "reference");
   const notes = readText(formData, "notes");
+  const folioWindow = readFolioWindow(formData);
 
   if (!reservationId) return { ok: false, message: "Reservation is required." };
   if (amount <= 0) return { ok: false, message: "Amount must be greater than zero." };
@@ -396,9 +440,10 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
     amount,
     reference: reference || null,
     notes: notes || null,
+    folio_window: folioWindow,
     received_by: viewer.staff.id,
   });
-  if (error) return { ok: false, message: error.message };
+  if (error) return { ok: false, message: postingErrorMessage(error.message) };
 
   if (method === "OTA_COLLECT") {
     const otaName = reservationRow.ota_name || readText(formData, "otaName") || "OTA";
@@ -438,5 +483,212 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
       method === "OTA_COLLECT"
         ? `${formatIDR(amount)} recorded as OTA Collect. Receivable added for ${reservationRow.ota_name ?? "OTA"}.`
         : `${formatIDR(amount)} recorded via ${method.replaceAll("_", " ")}.`,
+  };
+}
+
+export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
+  const viewer = await getViewer();
+  if (!viewer) return [];
+  const query = rawQuery.trim();
+  if (query.length < 2) return [];
+
+  if (viewer.isDemo) {
+    const dataset = createDemoDataset();
+    const needle = query.toLowerCase();
+    const stays = new Map<string, number>();
+    for (const reservation of dataset.reservations) {
+      stays.set(reservation.guest_id, (stays.get(reservation.guest_id) ?? 0) + 1);
+    }
+    return dataset.guests
+      .filter((guest) =>
+        [guest.full_name, guest.phone ?? "", guest.id_number ?? ""]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+      .slice(0, 8)
+      .map((guest) => ({
+        id: guest.id,
+        full_name: guest.full_name,
+        phone: guest.phone,
+        email: guest.email,
+        id_number: guest.id_number,
+        is_blacklisted: guest.is_blacklisted,
+        blacklist_reason: guest.blacklist_reason,
+        stayCount: stays.get(guest.id) ?? 0,
+      }));
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const safe = query.replace(/[%,()]/g, " ").trim();
+  if (!safe) return [];
+  const like = `%${safe}%`;
+  const { data, error } = await supabase
+    .from("guests")
+    .select("id, full_name, phone, email, id_number, is_blacklisted, blacklist_reason")
+    .eq("property_id", viewer.property.id)
+    .or(`full_name.ilike.${like},phone.ilike.${like},id_number.ilike.${like}`)
+    .limit(8);
+  if (error || !data) return [];
+
+  const ids = data.map((guest) => guest.id as string);
+  const { data: stayRows } = await supabase
+    .from("reservations")
+    .select("guest_id")
+    .eq("property_id", viewer.property.id)
+    .in("guest_id", ids);
+  const stays = new Map<string, number>();
+  for (const row of stayRows ?? []) {
+    stays.set(row.guest_id as string, (stays.get(row.guest_id as string) ?? 0) + 1);
+  }
+
+  return data.map((guest) => ({
+    id: guest.id as string,
+    full_name: guest.full_name as string,
+    phone: (guest.phone as string | null) ?? null,
+    email: (guest.email as string | null) ?? null,
+    id_number: (guest.id_number as string | null) ?? null,
+    is_blacklisted: Boolean(guest.is_blacklisted),
+    blacklist_reason: (guest.blacklist_reason as string | null) ?? null,
+    stayCount: stays.get(guest.id as string) ?? 0,
+  }));
+}
+
+export async function moveCharge(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("fo.actions");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const chargeId = readText(formData, "chargeId");
+  const reservationId = readText(formData, "reservationId");
+  const target: FolioWindow = readText(formData, "folioWindow") === "B" ? "B" : "A";
+  if (!chargeId) return { ok: false, message: "Charge not found." };
+
+  const { data: charge } = await supabase
+    .from("folio_charges")
+    .select("id, reservation_id, created_at, folio_window")
+    .eq("id", chargeId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!charge) return { ok: false, message: "Charge not found." };
+
+  const today = todayInTz(viewer.property.timezone);
+  if (isPostingLocked(charge.created_at as string, viewer.property.timezone, today)) {
+    return { ok: false, message: "POSTING_DATE_LOCKED: tagihan hari lalu atau shift terverifikasi tidak dapat dipindah." };
+  }
+
+  const { error } = await supabase
+    .from("folio_charges")
+    .update({ folio_window: target })
+    .eq("id", chargeId)
+    .eq("property_id", viewer.property.id);
+  if (error) {
+    if (error.message.includes("POSTING_DATE_LOCKED")) {
+      return { ok: false, message: "POSTING_DATE_LOCKED: tagihan terkunci oleh Posting Date Lock." };
+    }
+    return { ok: false, message: error.message };
+  }
+
+  revalidateStay((charge.reservation_id as string) || reservationId);
+  return { ok: true, message: `Tagihan dipindah ke Folio ${target}.` };
+}
+
+export async function forceCheckOut(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext();
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  if (!viewer.role.is_system_owner && !can(viewer.permissions, "settings.manage")) {
+    return { ok: false, message: "Hanya Owner atau staf dengan izin Settings yang dapat Force Check-Out." };
+  }
+
+  const reservationId = readText(formData, "reservationId");
+  const reason = readText(formData, "forceCheckoutReason");
+  if (!reason) return { ok: false, message: "Alasan Force Check-Out wajib diisi." };
+
+  const { data: reservationRow } = await supabase
+    .from("reservations")
+    .select("*")
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!reservationRow) return { ok: false, message: "Reservation not found." };
+  const reservation = reservationRow as unknown as Reservation;
+  if (reservation.status !== "IN_HOUSE") {
+    return { ok: false, message: "Force Check-Out hanya untuk tamu in-house." };
+  }
+
+  const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
+    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
+  ]);
+  const chargesTotal = (chargeRows ?? []).reduce(
+    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
+    0,
+  );
+  let credits = 0;
+  for (const payment of paymentRows ?? []) {
+    credits += payment.method === "DEPOSIT_REFUND" ? -Number(payment.amount) : Number(payment.amount);
+  }
+  const balanceDue = Math.round((chargesTotal - credits) * 100) / 100;
+  if (balanceDue <= 0) {
+    return { ok: false, message: "Tidak ada sisa tagihan. Gunakan Check-Out standar." };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from("reservations")
+    .update({
+      status: "CHECKED_OUT",
+      checked_out_at: now,
+      force_checkout_reason: reason,
+      force_checked_out_by: viewer.staff.id,
+      force_checked_out_at: now,
+    })
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  if (reservation.room_id) {
+    await supabase
+      .from("rooms")
+      .update({ status: "DIRTY" })
+      .eq("id", reservation.room_id)
+      .eq("property_id", viewer.property.id);
+  }
+
+  revalidateStay(reservationId);
+  return {
+    ok: true,
+    message: `Force Check-Out ${reservation.code}. Sisa ${formatIDR(balanceDue)} masuk Tagihan Gantung.`,
+  };
+}
+
+export async function toggleGuestBlacklist(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const guestId = readText(formData, "guestId");
+  const blacklisted = readText(formData, "blacklisted") === "1";
+  const reason = readText(formData, "blacklistReason");
+  const reservationId = readText(formData, "reservationId");
+  if (!guestId) return { ok: false, message: "Guest not found." };
+  if (blacklisted && !reason) return { ok: false, message: "Alasan blacklist wajib diisi." };
+
+  const { error } = await supabase
+    .from("guests")
+    .update({
+      is_blacklisted: blacklisted,
+      blacklist_reason: blacklisted ? reason : null,
+    })
+    .eq("id", guestId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateStay(reservationId || undefined);
+  return {
+    ok: true,
+    message: blacklisted ? "Tamu ditandai BLACKLIST." : "Status blacklist tamu dicabut.",
   };
 }

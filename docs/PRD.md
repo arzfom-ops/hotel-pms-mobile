@@ -1,0 +1,194 @@
+# Hotel PMS Mobile — Product Requirements Document
+
+Single source of truth for the product. Scope: multi-tenant, mobile-first (390–430px) property
+management for 10–80 room budget hotels, with a desktop-adaptive layout at `>= 1024px`.
+
+---
+
+## 1. Release Roadmap & Status
+
+### v1.0 — Live
+
+| Area | Delivered |
+| --- | --- |
+| UI | Mobile-first + Desktop Adaptive UI (mobile `< 1024px`, desktop `>= 1024px`). |
+| Tenancy & access | Multi-tenant properties, custom roles, permission builder, protected system Owner role. |
+| Today | Today Dashboard: arrivals, in-house, departures, dirty rooms, occupancy, one-tap check-in / check-out / folio. |
+| Rooms | Room Grid with floor/type/status filters and Housekeeping Timer (start / finish cleaning, OOO). |
+| Cashier | Blind Count Shift Handover (`OPEN` → `PENDING_VERIFICATION` → `VERIFIED`). |
+| OTA | OTA Receivables ledger (`UNSETTLED` → `SETTLED` with bank reference). |
+| Tax | Toggleable PB1 (default 10%) and Service Charge, `INCLUSIVE` / `EXCLUSIVE` tax mode snapshotted per reservation. |
+| Reports | 5 core reports (Occupancy, Revenue, Receivables, Tax, Housekeeping) + CSV export. |
+| Channel Manager | `/api/v1/cm/ari` (ARI read) and `/api/v1/cm/webhook` (booking ingest) authenticated by `properties.cm_api_key`. |
+
+### v1.1 — Current Release
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 1 | **Guest Double Input Check & Blacklist** | Debounced live search on name / phone / KTP-passport while creating a booking. Inline matches show stay count (`3x menginap`) and a red **BLACKLIST** badge + reason. Selecting a match reuses the existing `guest_id` instead of creating a duplicate. Owner / `settings.manage` can toggle `is_blacklisted` + `blacklist_reason` from the Guest Folio. |
+| 2 | **Split Bill (Folio A / Folio B)** | Every charge and payment belongs to `folio_window` `'A'` (Utama / Kamar & Sponsor) or `'B'` (Pribadi / Add-on). The folio shows both windows with their own subtotal, payments and remaining balance; charges can be moved A↔B in one click; new charges/payments choose the target window. |
+| 3 | **Check-Out Lock + Owner Force Check-Out + Posting Date Lock** | Standard check-out is locked while `Folio A Balance + Folio B Balance > 0`. Owner / `settings.manage` can **Force Check-Out (Tagihan Gantung)** with a mandatory reason; the room becomes `DIRTY` and the balance moves to Finance → Tagihan Gantung. Past-day or verified-shift postings are locked against edit / delete / move. |
+
+Schema additions shipped with v1.1 (`supabase/migrations/0003_v1_1_controls.sql`):
+
+- `guests.is_blacklisted`, `guests.blacklist_reason`, `guests.notes` + search indexes.
+- `folio_charges.folio_window`, `payments.folio_window` (`'A'` | `'B'`, default `'A'`).
+- `reservations.force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`.
+- `enforce_posting_date_lock()` trigger on `folio_charges` and `payments`.
+
+### v1.2 — Backlog
+
+- Group Booking & Master Bill (multi-room reservations with one payer).
+- ARR / RevPAR metrics surfaced in the Reports module (currently available through Occupancy metrics).
+- Optional POS / NSG Billing integration.
+
+---
+
+## 2. Roles & Permissions
+
+| Role | Default modules | Key actions |
+| --- | --- | --- |
+| **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage, finance.verify. |
+| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking. |
+| **Housekeeping** | today, rooms | Start/finish cleaning, report OOO. |
+| **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement. |
+| **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`). |
+
+Force Check-Out and blacklist management require `is_system_owner` **or** `settings.manage`.
+Split-bill move requires `fo.actions`. Hanging-bill settlement requires `finance`,
+`finance.verify`, or Owner.
+
+---
+
+## 3. End-to-End Operational Flow & Feature Relationships
+
+```
+guests ──▶ reservations ──▶ folio_charges (Folio A/B) ──┐
+   │            │                                        ├──▶ balance check ──▶ CHECK_OUT lock
+   │            └──▶ payments (Folio A/B) ───────────────┘          │
+   │                                                               ├── balance = 0 ──▶ CHECKED_OUT ──▶ rooms.DIRTY ──▶ Housekeeping
+   │                                                               └── balance > 0 ──▶ Force Check-Out ──▶ Tagihan Gantung ──▶ Finance settlement
+   │
+   ├──▶ is_blacklisted ──▶ warning at booking
+   └──▶ stay history ──▶ double-input check (reuse guest_id)
+
+shifts ──▶ payments.shift_id ──▶ VERIFIED shift ──▶ posting date lock
+ota_receivables ◀── OTA_COLLECT payment ──▶ Finance settlement
+folio_charges.created_at / payments.created_at ──▶ posting date lock (past-day)
+```
+
+### 3.1 Guest identity (double input check)
+
+1. Receptionist types name, phone, or ID number in New Booking / Walk-In.
+2. Debounced search queries `public.guests` scoped to the property.
+3. Matching rows show stay count and, if `is_blacklisted`, the red BLACKLIST badge and reason.
+4. Selecting a match fills the form and submits its `guest_id`, so the reservation links to the
+   existing guest instead of creating a duplicate row.
+5. If no match is chosen, `createBooking` still de-duplicates by phone and ID number before inserting.
+
+### 3.2 Reservation → folio (split bill)
+
+1. A booking creates the `ROOM` charge in **Folio A** and an optional deposit payment.
+2. Add-on charges default to **Folio B** (pribadi) and can be posted to either window.
+3. Payments are recorded against a chosen window.
+4. Each window computes its own subtotal, credits, and remaining balance; the folio header shows
+   `Folio A balance`, `Folio B balance`, and `Total Sisa = A + B`.
+5. Any charge can be moved A↔B with `Pindah ke Folio B` / `Pindah ke Folio A` while the posting is
+   not locked.
+
+### 3.3 Check-out lock → Tagihan Gantung → housekeeping
+
+1. Standard check-out calculates `total = Folio A balance + Folio B balance`.
+2. If `total > 0`, the Check-Out button is disabled and the UI shows
+   `Sisa tagihan Rp X belum lunas`.
+3. Owner / `settings.manage` may use **Force Check-Out (Tagihan Gantung)** with a mandatory reason.
+4. On confirm: reservation status → `CHECKED_OUT`, `force_checkout_reason` /
+   `force_checked_out_by` / `force_checked_out_at` saved, room → `DIRTY`.
+5. The reservation leaves Today's active Departures and enters the Housekeeping queue.
+6. Finance → **Tagihan Gantung** lists every `CHECKED_OUT` reservation with remaining balance > 0,
+   showing the reason and a **Catat Pembayaran** action (partial or full).
+7. Once fully settled, the hanging bill disappears from the list; the folio keeps the audit trail.
+
+### 3.4 Shift handover → posting date lock
+
+1. Cash payments link to the active shift (`shifts.status = 'OPEN'`).
+2. Closing the shift records `expected_cash`, `actual_cash`, `variance` → `PENDING_VERIFICATION`.
+3. Finance verifies → `VERIFIED`.
+4. `posting_is_locked()` marks a posting locked when its business date (property timezone) is
+   earlier than today, or when a payment belongs to a `VERIFIED` shift.
+5. `enforce_posting_date_lock()` raises `POSTING_DATE_LOCKED` for update / delete of locked rows.
+6. The UI shows a lock icon and hides move / edit actions for locked charges and payments, and
+   surfaces `POSTING_DATE_LOCKED` gracefully if a request still hits the trigger.
+
+### 3.5 OTA receivables
+
+1. An `OTA_COLLECT` payment records a credit on the folio and creates/updates
+   `ota_receivables` (`UNSETTLED`).
+2. Finance settles the receivable with a bank reference → `SETTLED`.
+3. Reporting (Receivables module) reconciles unsettled vs settled amounts.
+
+---
+
+## 4. Functional Requirements (v1.1)
+
+### 4.1 Guest Double Input Check & Blacklist
+
+- Live search must be debounced (~350ms) and only run from 2 characters.
+- Match row must show name, phone, ID number, stay count badge, and BLACKLIST badge + reason.
+- Selecting a match must populate name, phone, email, ID number, and hidden `guest_id`.
+- Blacklist toggle is available on the Guest Folio for Owner / `settings.manage`; enabling requires
+  a reason; disabling clears the reason.
+
+### 4.2 Split Bill (Folio A / Folio B)
+
+- Two tabs/sections: **Folio A (Utama / Kamar & Sponsor)** and **Folio B (Pribadi / Add-on)**.
+- Each tab shows its own subtotal, payment list, and remaining balance.
+- One-click move per charge row, disabled when the posting is locked.
+- New charge and payment sheets include a target-window selector.
+- The top summary always shows both balances and the combined total.
+
+### 4.3 Check-Out Lock, Force Check-Out, Posting Date Lock
+
+- Standard Check-Out disabled while total balance > 0, with the exact warning
+  `Sisa tagihan Rp X belum lunas`.
+- Force Check-Out visible only for Owner / `settings.manage` and only when balance > 0.
+- Mandatory `force_checkout_reason`; saves actor and timestamp; room → `DIRTY`.
+- Finance **Tagihan Gantung** tab lists unpaid checked-out reservations with reason and
+  **Catat Pembayaran** (partial or full, amount cannot exceed the outstanding balance).
+- Locked charges/payments show a lock icon and no edit/delete/move controls.
+
+---
+
+## 5. Non-Functional Requirements
+
+- **Responsive**: both mobile (`< 1024px`) and desktop (`>= 1024px`) layouts must remain clean and
+  consistent with the existing design tokens.
+- **Zero errors**: `npx tsc --noEmit`, `npm run lint`, and `npm run build` must pass.
+- **Security**: all money and stock movements run through server actions with permission checks and
+  Postgres RLS; the browser never holds the service role key.
+- **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
+  actor, reason, and timestamps.
+- **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
+  the v1.1 fields, so every screen can be reviewed without a backend.
+
+---
+
+## 6. Data Model Touchpoints
+
+| Table | v1.1 columns / behaviour |
+| --- | --- |
+| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. |
+| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. |
+| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). |
+| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`. |
+| `shifts` | Source of the verified-shift lock for payments. |
+| `ota_receivables` | Unchanged; settled from Finance. |
+
+---
+
+## 7. Out of Scope for v1.1
+
+- Group bookings and master bills (v1.2).
+- POS / NSG billing (v1.2).
+- Night audit automation beyond the manual shift handover.
+- Multi-currency settlement (IDR only).
