@@ -35,6 +35,7 @@ import type {
   Shift,
   StaffMember,
 } from "./types";
+import type { DashboardFilters } from "./selectors";
 import type { Viewer } from "./auth";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
@@ -61,6 +62,8 @@ const RESERVATION_COLUMNS = [
   "source",
   "ota_name",
   "status",
+  "guarantee_type",
+  "segment",
   "room_rate",
   "room_total",
   "service_charge",
@@ -101,7 +104,8 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
   const supabase = await createSupabaseServerClient();
   const today = todayInTz(viewer.property.timezone);
   const from = addDays(today, -180);
-  const to = addDays(today, 120);
+  // Advance bookings ("Semua Mendatang") reach a full year ahead.
+  const to = addDays(today, 365);
 
   const propertyId = viewer.property.id;
   const results = await Promise.all([
@@ -171,9 +175,12 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
   };
 });
 
-export async function getDashboard(viewer: Viewer): Promise<DashboardData> {
+export async function getDashboard(
+  viewer: Viewer,
+  filters?: DashboardFilters,
+): Promise<DashboardData> {
   const dataset = await loadDataset(viewer);
-  return buildDashboard(dataset, todayInTz(dataset.property.timezone));
+  return buildDashboard(dataset, todayInTz(dataset.property.timezone), filters);
 }
 
 export async function getRooms(viewer: Viewer): Promise<RoomsData> {

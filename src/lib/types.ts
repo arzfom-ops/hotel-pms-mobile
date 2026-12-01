@@ -1,7 +1,14 @@
 export type RoomStatus = "CLEAN" | "OCCUPIED" | "DIRTY" | "CLEANING" | "OUT_OF_ORDER";
 export type ReservationStatus = "CONFIRMED" | "IN_HOUSE" | "CHECKED_OUT" | "CANCELLED" | "NO_SHOW";
 export type BookingSource = "WALK_IN" | "DIRECT_WA" | "OTA";
-export type PaymentMethod = "CASH" | "TRANSFER" | "QRIS" | "OTA_COLLECT" | "DEPOSIT" | "DEPOSIT_REFUND";
+export type PaymentMethod =
+  | "CASH"
+  | "TRANSFER"
+  | "QRIS"
+  | "EDC"
+  | "OTA_COLLECT"
+  | "DEPOSIT"
+  | "DEPOSIT_REFUND";
 export type ShiftStatus = "OPEN" | "PENDING_VERIFICATION" | "VERIFIED";
 export type ReceivableStatus = "UNSETTLED" | "SETTLED";
 export type ChargeCategory =
@@ -14,6 +21,9 @@ export type ChargeCategory =
   | "LAUNDRY"
   | "OTHER";
 export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
+export type GuestTitle = "Mr." | "Mrs." | "Ms.";
+export type GuaranteeType = "GUARANTEED" | "SIX_PM_RELEASE" | "TENTATIVE";
+export type GuestSegment = "WALK_IN" | "CORPORATE" | "OTA" | "VIP";
 export type FolioWindow = "A" | "B";
 export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
 
@@ -105,6 +115,8 @@ export interface MealPlan {
 export interface Guest {
   id: string;
   property_id: string;
+  title: GuestTitle;
+  nationality: string;
   full_name: string;
   phone: string | null;
   email: string | null;
@@ -136,6 +148,8 @@ export interface Reservation {
   source: BookingSource;
   ota_name: string | null;
   status: ReservationStatus;
+  guarantee_type: GuaranteeType;
+  segment: GuestSegment;
   room_rate: number;
   room_total: number;
   service_charge: number;
@@ -258,6 +272,7 @@ export interface ReservationCard {
   code: string;
   guestName: string;
   guestPhone: string | null;
+  guestIdNumber: string | null;
   source: BookingSource;
   otaName: string | null;
   roomId: string | null;
@@ -272,6 +287,8 @@ export interface ReservationCard {
   totalCredits: number;
   balanceDue: number;
   status: ReservationStatus;
+  guaranteeType: GuaranteeType;
+  segment: GuestSegment;
   notes: string | null;
   hasOtaCollect: boolean;
   mealPlanCode: string;
@@ -286,6 +303,25 @@ export interface BreakfastRow {
   breakfastPax: number;
 }
 
+export interface ReservationBlock {
+  reservationId: string;
+  roomId: string;
+  checkIn: string;
+  checkOut: string;
+}
+
+export interface DashboardTab {
+  date: string;
+  upcoming: boolean;
+  cards: ReservationCard[];
+}
+
+export interface DashboardTabs {
+  arrivals: DashboardTab;
+  inHouse: DashboardTab;
+  departures: DashboardTab;
+}
+
 export interface DashboardData {
   today: string;
   activeShift: Shift | null;
@@ -297,6 +333,8 @@ export interface DashboardData {
   arrivals: ReservationCard[];
   inHouse: ReservationCard[];
   departures: ReservationCard[];
+  tabs: DashboardTabs;
+  reservationBlocks: ReservationBlock[];
   dirtyRooms: { id: string; roomNumber: string; floor: number; roomTypeName: string }[];
   rooms: RoomWithType[];
   roomTypes: RoomType[];
@@ -394,6 +432,8 @@ export interface HangingBill {
 
 export interface GuestMatch {
   id: string;
+  title: GuestTitle;
+  nationality: string;
   full_name: string;
   phone: string | null;
   email: string | null;

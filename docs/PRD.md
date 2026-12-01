@@ -85,7 +85,74 @@ Schema additions shipped with v1.1.x (`supabase/migrations/0004_meal_plans.sql`)
 - `reservations.meal_plan_id`, `meal_plan_code` (default `'RO'`), `breakfast_pax` (default `0`),
   `breakfast_rate_per_pax` (default `0`), `breakfast_allocation` (default `0`).
 
-### v1.2 — Backlog
+### v1.2 — VHP Reservation Modal & Today Per-Tab Filters (Current Release)
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 10 | **VHP Reservation Modal** | One modal for walk-in and advance bookings. Desktop `>= 1024px`: 2-column, 4-block layout — **Informasi Tamu**, **Detail Menginap & Kamar**, **Tarif & Keuangan**, **Status & Catatan** — sized to the viewport with no excessive scrolling. Mobile `< 1024px`: the same blocks stacked in a single column inside a bottom sheet. |
+| 11 | **Live GCF search** | The modal's top bar searches guests by **Nama / No. HP / No. KTP** with a ~350 ms debounce. Picking a match auto-fills title, name, phone, KTP, nationality and links `guest_id`; a blacklisted guest shows the red **BLACKLIST** banner with the stored reason. |
+| 12 | **Anti-overlap room filter** | `Nomor Kamar` options are recomputed from `Check-In`, `Check-Out` and `Kategori Kamar`: `OUT_OF_ORDER` rooms and rooms holding an overlapping `CONFIRMED` / `IN_HOUSE` reservation are hidden. If nothing is left the modal shows **Fully Booked** and blocks saving. |
+| 13 | **Unassigned advance booking** | `room_id` is optional. Advance bookings save as **Belum Ditentukan / Unassigned** and are assigned later; Today flags them with **Belum Ada Kamar**. |
+| 14 | **Dual-action footer** | **Simpan Reservasi** saves `CONFIRMED` (room may be empty). **Simpan & Check-In ⚡** is enabled only when `check_in` is today and a `CLEAN` room is selected: it creates the reservation as `IN_HOUSE`, posts the room charge plus the optional deposit, sets the room `OCCUPIED`, and redirects to `/reservations/[id]`. KTP stays optional. |
+| 15 | **Today per-tab date filters** | `Arrivals`, `In-House` and `Departures` each keep an independent date filter (default: today) with `<` / **Hari Ini** / `>` controls, a date picker, and the search box. Arrivals adds **Semua Mendatang** to list every future advance booking. The server loads reservations for the selected tab date instead of hard-coding today. |
+| 16 | **Operational badges** | Arrivals: a `SIX_PM_RELEASE` `CONFIRMED` booking with `check_in <= today` after 18:00 in the property timezone shows **Lewat 18:00** with a one-click **Rilis Kamar**. `room_id = null` shows **Belum Ada Kamar**. `IN_HOUSE` cards without `guest.id_number` show **KTP belum diisi**. |
+| 17 | **EDC payment method** | `public.payment_method` gains `'EDC'` (card terminal). The deposit selector offers **Cash / QRIS / Transfer / EDC**, and the folio payment sheet exposes EDC as well. |
+
+Schema additions shipped with v1.2 (`supabase/migrations/0005_reservation_modal_vhp.sql`):
+
+- `guests.title` (`'Mr.'` | `'Mrs.'` | `'Ms.'`, default `'Mr.'`) and `guests.nationality`
+  (ISO 3166-1 alpha-3, default `'INA'`), each with a check constraint.
+- `reservations.guarantee_type` (`'GUARANTEED'` | `'SIX_PM_RELEASE'` | `'TENTATIVE'`,
+  default `'GUARANTEED'`) and `reservations.segment`
+  (`'WALK_IN'` | `'CORPORATE'` | `'OTA'` | `'VIP'`, default `'WALK_IN'`).
+- `reservations.room_id` nullable for unassigned advance bookings, plus
+  `reservations_room_window_idx (property_id, room_id, check_in, check_out)` for the
+  anti-overlap filter.
+- `payment_method` enum gains `'EDC'`.
+
+#### VHP reservation modal — rules
+
+```
+available(room) =
+      room.room_type_id = selected_category
+  and room.status <> 'OUT_OF_ORDER'
+  and not exists reservation r
+        where r.room_id = room.id
+          and r.status in ('CONFIRMED', 'IN_HOUSE')
+          and r.check_in < selected_check_out
+          and selected_check_in < r.check_out
+```
+
+- Available rooms are ordered `CLEAN → CLEANING → DIRTY → OCCUPIED`, then by room number, and the
+  first one is preselected. An `OCCUPIED` room whose guest checks out before the selected check-in
+  stays bookable (same-day turnover); it is simply not eligible for immediate check-in.
+- `Fully Booked` is shown when the category has no room for the selected dates; both footer actions
+  are disabled so the desk cannot oversell by accident.
+- **Simpan Reservasi** writes `status = 'CONFIRMED'`, `room_id = null` when Unassigned.
+- **Simpan & Check-In ⚡** requires `check_in = today` (property timezone) and a `CLEAN` room; the
+  server re-validates dates, room state and overlap before writing.
+- The deposit payment records the chosen method (`CASH` / `QRIS` / `TRANSFER` / `EDC`) so the shift
+  blind count sees it; `reservations.deposit_amount` keeps the booking-time snapshot.
+- `segment` drives `source`: `OTA` → `source = 'OTA'` (OTA name required), every other segment →
+  `source = 'WALK_IN'`. Segment replaces the old Walk-in / Direct WA / OTA source picker.
+
+#### Today per-tab filters — rules
+
+- **Arrivals** shows `CONFIRMED` bookings with `check_in <= selected date` so yesterday's no-show
+  never disappears; **Semua Mendatang** switches the list to `check_in >= date` (all future
+  bookings, sorted by arrival).
+- **In-House** shows `IN_HOUSE` bookings with `check_in <= date < check_out`.
+- **Departures** shows `IN_HOUSE` bookings with `check_out <= date`, keeping overdue departures
+  visible.
+- Tab state lives in the URL (`?tab=…&arrival=…&inhouse=…&departure=…&upcoming=1`) and is resolved on
+  the server, so the data always matches the selected date.
+- **Lewat 18:00** requires `guarantee_type = 'SIX_PM_RELEASE'`, `status = 'CONFIRMED'`,
+  `check_in <= today` and a property-local clock at or past 18:00.
+- **Rilis Kamar** re-checks the same four conditions server-side and sets `status = 'CANCELLED'`.
+- **Belum Ada Kamar** = `room_id IS NULL` on a `CONFIRMED` booking; **KTP belum diisi** =
+  `IN_HOUSE` with an empty `guest.id_number`.
+
+### v1.3 — Backlog
 
 - Group Booking & Master Bill (multi-room reservations with one payer).
 - ARR / RevPAR metrics surfaced in the Reports module (currently available through Occupancy metrics).
@@ -199,6 +266,37 @@ meal_plans (RO / RB) ──▶ New Booking / Walk-In meal plan selector
 2. Finance settles the receivable with a bank reference → `SETTLED`.
 3. Reporting (Receivables module) reconciles unsettled vs settled amounts.
 
+### 3.7 VHP reservation modal → reservation → check-in
+
+```
+GCF search ──▶ guest_id (auto-fill + blacklist warning)
+      │
+      ├── Segmen / Status Jaminan / Kategori Kamar
+      ├── Anti-overlap filter ──▶ available rooms (or Fully Booked)
+      │
+      ├── Simpan Reservasi ──────▶ CONFIRMED (room_id may be null / Unassigned)
+      └── Simpan & Check-In ⚡ ──▶ IN_HOUSE + room charge + deposit + rooms.OCCUPIED ──▶ /reservations/[id]
+```
+
+1. Receptionist searches the guest by name, phone, or KTP; picking a match reuses the existing
+   `guest_id` and fills the identity fields.
+2. Choosing category and dates recomputes the room list; rooms that are `OUT_OF_ORDER` or hold an
+   overlapping `CONFIRMED`/`IN_HOUSE` stay are removed, and `Fully Booked` appears when the list is
+   empty.
+3. **Simpan Reservasi** stores a `CONFIRMED` reservation (room optional) and posts the room charge.
+4. **Simpan & Check-In ⚡** runs the same write as `IN_HOUSE`, stamps `checked_in_at`, posts the room
+   charge and the optional deposit with the selected method, flips the room to `OCCUPIED`, and opens
+   the folio. KTP may still be captured later from the folio.
+
+### 3.8 6 PM release → room back on sale
+
+1. A `SIX_PM_RELEASE` reservation that has not arrived shows **Lewat 18:00** on the Arrivals tab once
+   the property clock passes 18:00 and `check_in <= today`.
+2. **Rilis Kamar** re-validates the guarantee type, status, arrival date and clock server-side, then
+   sets `status = 'CANCELLED'`.
+3. The room disappears from the anti-overlap filter and returns to the sellable pool; the folio keeps
+   the audit trail.
+
 ---
 
 ## 4. Functional Requirements (v1.1)
@@ -250,6 +348,30 @@ meal_plans (RO / RB) ──▶ New Booking / Walk-In meal plan selector
   (Nett)**, and **Alokasi Pendapatan Sarapan (Nett)**, and the CSV export includes
   `meal_plan_code`, `breakfast_pax`, `breakfast_allocation`.
 
+### 4.5 VHP Reservation Modal & Today Per-Tab Filters (v1.2)
+
+- **Modal layout** — desktop `>= 1024px` renders two columns with four numbered blocks (Informasi
+  Tamu, Detail Menginap & Kamar, Tarif & Keuangan, Status & Catatan) and a sticky dual-action footer.
+  Mobile `< 1024px` renders the same blocks in one stacked column inside a bottom sheet.
+- **Block 1 (Informasi Tamu)** — `Title` (`Mr.`/`Mrs.`/`Ms.`), `Nama Lengkap`, `No. WA/Telepon`,
+  `No. KTP/Paspor` (optional), `Kewarganegaraan` (default `INA`), `Segmen`
+  (`Walk-In`/`Corporate`/`OTA/TA`/`VIP`).
+- **Block 2 (Detail Menginap & Kamar)** — `Check-In`, `Check-Out`, auto-calculated `Nights`,
+  `Kategori Kamar`, `Nomor Kamar` (optional, labelled **Belum Ditentukan / Unassigned**), `Dewasa`,
+  `Rate Plan`, `Meal Plan` (`RO`/`RB`).
+- **Block 3 (Tarif & Keuangan)** — overridable `Tarif / Malam`, `Nominal Deposit`, `Metode Bayar
+  Deposit` (`Cash`, `QRIS`, `Transfer`, `EDC`), and a tax/meal-plan summary box.
+- **Block 4 (Status & Catatan)** — `Status Jaminan` (`Guaranteed`, `6 PM Release`, `Tentative`) and
+  `Catatan Khusus`.
+- **Anti-overlap filter** — recomputed on every date/category change; `Fully Booked` blocks saving.
+- **Dual action** — `Simpan Reservasi` (`CONFIRMED`, room optional) and `Simpan & Check-In ⚡`
+  (today + `CLEAN` room only; `IN_HOUSE`, room charge, deposit, `OCCUPIED`, redirect to the folio).
+- **Today tabs** — independent date filter per tab with `<` / `Hari Ini` / `>` and a date picker,
+  plus the guest/booking-code search; Arrivals adds **Semua Mendatang**. Data for the selected date
+  is fetched on the server.
+- **Badges** — `Lewat 18:00` + `Rilis Kamar` (6 PM Release), `Belum Ada Kamar` (unassigned), and
+  `KTP belum diisi` (in-house without ID number).
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -262,27 +384,32 @@ meal_plans (RO / RB) ──▶ New Booking / Walk-In meal plan selector
 - **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
   actor, reason, and timestamps.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1 fields, so every screen can be reviewed without a backend.
+  the v1.1, v1.1.x, and v1.2 fields (titles, nationalities, guarantee types, segments, an unassigned
+  advance booking and an overdue 6 PM release), so every screen can be reviewed without a backend.
+- **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
+  timezone (`properties.timezone`), never the browser clock or the server locale.
 
 ---
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 columns / behaviour |
+| Table | v1.1 / v1.2 columns & behaviour |
 | --- | --- |
-| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. |
+| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
 | `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. |
 | `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). |
-| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. |
+| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. |
+| `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
 | `shifts` | Source of the verified-shift lock for payments. |
 | `ota_receivables` | Unchanged; settled from Finance. |
 
 ---
 
-## 7. Out of Scope for v1.1
+## 7. Out of Scope for v1.2
 
-- Group bookings and master bills (v1.2).
-- POS / NSG billing (v1.2).
+- Group bookings and master bills (v1.3).
+- POS / NSG billing (v1.3).
+- Automatic 6 PM release (the release stays a manual, audited receptionist action).
 - Night audit automation beyond the manual shift handover.
 - Multi-currency settlement (IDR only).
