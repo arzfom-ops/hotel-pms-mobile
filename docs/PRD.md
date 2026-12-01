@@ -36,6 +36,55 @@ Schema additions shipped with v1.1 (`supabase/migrations/0003_v1_1_controls.sql`
 - `reservations.force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`.
 - `enforce_posting_date_lock()` trigger on `folio_charges` and `payments`.
 
+### v1.1.x — Meal Plan (Set Meal Plan & VHP Inclusive Split)
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 4 | **Set Meal Plan (Settings)** | A dedicated **Set Meal Plan** section, separate from Rate Plans, lets Owner / `settings.manage` create, edit, activate/deactivate, and set the default meal plan. Fields: `code` (e.g. `RO`, `RB`), `name`, `includes_breakfast`, and `breakfast_rate_per_pax` labelled **“Nett (sudah termasuk PB1 & Service)”**. One default per property. Seed data: `RO` (Room Only, no breakfast, `0`, default) and `RB` (Room Breakfast, `35000`). |
+| 5 | **Meal Plan on New Booking / Walk-In** | Rate Plan (optional) and Meal Plan are separate selectors. The meal plan defaults to the property's default plan. `Dewasa` (`adults`) is the only breakfast multiplier; children never multiply breakfast (extra child breakfast is posted manually as F&B). The guest total is unchanged by the meal plan. |
+| 6 | **VHP Inclusive Split** | The package total already contains breakfast, so the breakfast allocation is carved **out of** `total_amount`, never added to it. Exact Nett formula below. Snapshot values are stored on the reservation so later meal-plan edits never change historical reports. |
+| 7 | **Unified Guest Folio** | The guest folio keeps one room charge line, e.g. `Room charge 1 night(s) — RB (2 pax)`. The breakfast allocation and split cost are internal and are **not** shown on the folio, invoice, or WhatsApp receipt. |
+| 8 | **Today — Daftar Sarapan Hari Ini** | Today cards show a compact `RO` or `RB • X Pax` badge. A collapsible panel lists every in-house reservation with `breakfast_pax > 0`: room number, guest name, meal plan code, pax, and total breakfast pax today. |
+| 9 | **Reports — Room vs Breakfast Revenue** | The Revenue report shows the VHP split in Nett terms (package, room allocation, breakfast allocation) and exports `meal_plan_code`, `breakfast_pax`, `breakfast_allocation`. PB1 and Service Charge reporting is unchanged because `breakfast_allocation` is already Nett/tax-inclusive. |
+
+#### VHP Inclusive Split — exact calculation
+
+```
+mealPlan.includes_breakfast = true:
+  breakfast_pax            = adults
+  breakfast_rate_per_pax   = mealPlan.breakfast_rate_per_pax   (Nett, tax & service inclusive)
+  breakfast_allocation     = min(total_amount, breakfast_rate_per_pax * adults * nights)
+
+mealPlan.includes_breakfast = false:
+  breakfast_pax            = 0
+  breakfast_rate_per_pax   = 0
+  breakfast_allocation     = 0
+
+total_amount             = unchanged by the meal plan (room rate × nights, per tax mode)
+room_revenue_nett        = total_amount - breakfast_allocation
+```
+
+Rules:
+
+- `adults` is the sole multiplier. `children` do **not** multiply breakfast.
+- Selecting `RB` never increases `total_amount`; the guest pays the same package price.
+- `breakfast_allocation` is capped at `total_amount` via `Math.min`.
+- Snapshot values (`meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`,
+  `breakfast_allocation`) are written to `reservations` at booking time.
+- Reports aggregate: **Total Pendapatan Paket Kamar (Nett)** = `SUM(total_amount)`,
+  **Alokasi Pendapatan Kamar (Nett)** = `SUM(total_amount - breakfast_allocation)`,
+  **Alokasi Pendapatan Sarapan (Nett)** = `SUM(breakfast_allocation)`.
+
+Schema additions shipped with v1.1.x (`supabase/migrations/0004_meal_plans.sql`):
+
+- `public.meal_plans` (`property_id`, `code`, `name`, `includes_breakfast`,
+  `breakfast_rate_per_pax`, `is_default`, `is_active`, unique `(property_id, code)`), RLS
+  `meal_plans_select` / `meal_plans_write`, `set_updated_at` trigger, single-default index.
+- Seed `RO` + `RB` for every existing property; `bootstrap_property` also creates both for new
+  properties.
+- `reservations.meal_plan_id`, `meal_plan_code` (default `'RO'`), `breakfast_pax` (default `0`),
+  `breakfast_rate_per_pax` (default `0`), `breakfast_allocation` (default `0`).
+
 ### v1.2 — Backlog
 
 - Group Booking & Master Bill (multi-room reservations with one payer).
@@ -120,7 +169,30 @@ folio_charges.created_at / payments.created_at ──▶ posting date lock (past
 6. The UI shows a lock icon and hides move / edit actions for locked charges and payments, and
    surfaces `POSTING_DATE_LOCKED` gracefully if a request still hits the trigger.
 
-### 3.5 OTA receivables
+### 3.5 Meal plan → booking → VHP split → reports
+
+```
+meal_plans (RO / RB) ──▶ New Booking / Walk-In meal plan selector
+                              │
+                              ├── breakfast_pax = adults (children excluded)
+                              ├── breakfast_allocation = min(total_amount, rate × adults × nights)
+                              └── snapshot on reservations (never mutated by later edits)
+                                        │
+                                        ├──▶ Guest Folio: 1 unified room charge line
+                                        ├──▶ Today: RB • X Pax badge + Daftar Sarapan Hari Ini
+                                        └──▶ Reports: total package = room allocation + breakfast allocation
+```
+
+1. Owner / `settings.manage` maintains meal plans in Settings → **Set Meal Plan**.
+2. The New Booking / Walk-In modal defaults to the property's default meal plan (`RO`) and lets
+   staff pick another active plan in a selector separate from Rate Plan.
+3. On save, `createBooking` re-reads the meal plan from the database (never trusting the client),
+   computes the Nett split, and snapshots it on the reservation.
+4. The guest folio shows a single room charge line with the package code and pax; allocation cost
+   stays internal.
+5. Today surfaces the breakfast list for Front Office / Kitchen; Reports exposes the Nett split.
+
+### 3.6 OTA receivables
 
 1. An `OTA_COLLECT` payment records a credit on the folio and creates/updates
    `ota_receivables` (`UNSETTLED`).
@@ -157,6 +229,27 @@ folio_charges.created_at / payments.created_at ──▶ posting date lock (past
   **Catat Pembayaran** (partial or full, amount cannot exceed the outstanding balance).
 - Locked charges/payments show a lock icon and no edit/delete/move controls.
 
+### 4.4 Meal Plan & VHP Inclusive Split
+
+- Settings → **Set Meal Plan** is separate from Rate Plans. Fields: code, name, includes-breakfast
+  toggle, and breakfast allocation per pax per night in Rupiah, labelled
+  **“Nett (sudah termasuk PB1 & Service)”**. Only one plan may be `is_default`.
+- Owner / `settings.manage` can create, edit, activate/deactivate, and set the default. The default
+  plan cannot be deactivated until another plan becomes default.
+- New Booking / Walk-In shows Rate Plan (optional) and Meal Plan selectors; the meal plan defaults to
+  `is_default`. `adults` is the only breakfast multiplier.
+- `total_amount` never changes when the meal plan changes; `breakfast_allocation` is capped at the
+  package total.
+- Reservations snapshot `meal_plan_id`, `meal_plan_code`, `breakfast_pax`,
+  `breakfast_rate_per_pax`, `breakfast_allocation` at booking time.
+- Guest Folio shows exactly one room charge line, e.g. `Room charge 1 night(s) — RB (2 pax)`.
+  Allocation and split cost must never appear on the folio, invoice, or WhatsApp receipt.
+- Today shows a `RO` or `RB • X Pax` badge per card and a collapsible **Daftar Sarapan Hari Ini**
+  panel for all `IN_HOUSE` reservations with `breakfast_pax > 0`, including the day's total pax.
+- Reports → Revenue shows **Total Pendapatan Paket Kamar (Nett)**, **Alokasi Pendapatan Kamar
+  (Nett)**, and **Alokasi Pendapatan Sarapan (Nett)**, and the CSV export includes
+  `meal_plan_code`, `breakfast_pax`, `breakfast_allocation`.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -180,7 +273,8 @@ folio_charges.created_at / payments.created_at ──▶ posting date lock (past
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. |
 | `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. |
 | `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). |
-| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`. |
+| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. |
+| `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
 | `shifts` | Source of the verified-shift lock for payments. |
 | `ota_receivables` | Unchanged; settled from Finance. |
 

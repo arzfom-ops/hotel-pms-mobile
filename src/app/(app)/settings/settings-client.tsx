@@ -4,14 +4,17 @@ import { useState } from "react";
 import {
   Building2,
   Check,
+  Coffee,
   Copy,
   DoorOpen,
   KeyRound,
   Layers,
   LogOut,
   Lock,
+  Pencil,
   Plus,
   ShieldCheck,
+  Star,
   Users,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
@@ -21,26 +24,31 @@ import { EmptyState, Field } from "@/components/ui/primitives";
 import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { formatIDR } from "@/lib/format";
-import type { Role, SettingsData } from "@/lib/types";
+import type { MealPlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
+  createMealPlan,
   createRatePlan,
   createRole,
   createRoom,
   createRoomType,
   deleteRole,
   regenerateCmApiKey,
+  setDefaultMealPlan,
+  toggleMealPlan,
+  updateMealPlan,
   updateRole,
   updateTaxConfig,
 } from "@/app/actions/settings";
 
-type Tab = "property" | "types" | "rooms" | "rates" | "roles" | "team";
+type Tab = "property" | "types" | "rooms" | "rates" | "meal" | "roles" | "team";
 
 const TABS: { key: Tab; label: string; icon: typeof Building2 }[] = [
   { key: "property", label: "Property", icon: Building2 },
   { key: "types", label: "Types", icon: Layers },
   { key: "rooms", label: "Rooms", icon: DoorOpen },
   { key: "rates", label: "Rates", icon: KeyRound },
+  { key: "meal", label: "Meal Plans", icon: Coffee },
   { key: "roles", label: "Roles", icon: ShieldCheck },
   { key: "team", label: "Team", icon: Users },
 ];
@@ -55,8 +63,9 @@ export function SettingsClient({
   isDemo: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("property");
-  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "role">(null);
+  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role">(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
+  const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
 
   const canManage = can(permissions, "settings.manage");
 
@@ -122,6 +131,14 @@ export function SettingsClient({
             {tab === "rates" ? (
               <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
             ) : null}
+            {tab === "meal" ? (
+              <MealPlanSection
+                data={data}
+                canManage={canManage}
+                onAdd={() => setSheet("mealPlan")}
+                onEdit={(plan) => setEditingMealPlan(plan)}
+              />
+            ) : null}
             {tab === "roles" ? (
               <RoleSection
                 data={data}
@@ -186,6 +203,14 @@ export function SettingsClient({
       ) : null}
       {tab === "rates" ? (
         <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
+      ) : null}
+      {tab === "meal" ? (
+        <MealPlanSection
+          data={data}
+          canManage={canManage}
+          onAdd={() => setSheet("mealPlan")}
+          onEdit={(plan) => setEditingMealPlan(plan)}
+        />
       ) : null}
       {tab === "roles" ? (
         <RoleSection
@@ -279,6 +304,83 @@ export function SettingsClient({
             </Field>
           </div>
         </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet open={sheet === "mealPlan"} onClose={() => setSheet(null)} title="New meal plan">
+        <ActionForm action={createMealPlan} submitLabel="Create meal plan" onSuccess={() => setSheet(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Code">
+              <input className={inputClass} name="code" placeholder="RB" required />
+            </Field>
+            <Field label="Name">
+              <input className={inputClass} name="name" placeholder="Room Breakfast" required />
+            </Field>
+          </div>
+          <Field
+            label="Alokasi Breakfast / Pax / Malam (Rp)"
+            hint="Nett (sudah termasuk PB1 & Service). Dipakai hanya untuk split laporan, bukan menambah total tamu."
+          >
+            <input
+              className={inputClass}
+              name="breakfastRatePerPax"
+              inputMode="numeric"
+              placeholder="35000"
+            />
+          </Field>
+          <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+            <input
+              type="checkbox"
+              name="includesBreakfast"
+              className="h-4 w-4 rounded border-outline-variant text-primary"
+            />
+            Termasuk sarapan (includes breakfast)
+          </label>
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editingMealPlan !== null}
+        onClose={() => setEditingMealPlan(null)}
+        title={editingMealPlan ? `Edit ${editingMealPlan.code}` : "Edit meal plan"}
+        subtitle="Perubahan harga tidak mengubah snapshot reservasi lama."
+      >
+        {editingMealPlan ? (
+          <ActionForm
+            action={updateMealPlan}
+            submitLabel="Save meal plan"
+            onSuccess={() => setEditingMealPlan(null)}
+          >
+            <input type="hidden" name="mealPlanId" value={editingMealPlan.id} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Code">
+                <input className={inputClass} name="code" defaultValue={editingMealPlan.code} required />
+              </Field>
+              <Field label="Name">
+                <input className={inputClass} name="name" defaultValue={editingMealPlan.name} required />
+              </Field>
+            </div>
+            <Field
+              label="Alokasi Breakfast / Pax / Malam (Rp)"
+              hint="Nett (sudah termasuk PB1 & Service)."
+            >
+              <input
+                className={inputClass}
+                name="breakfastRatePerPax"
+                inputMode="numeric"
+                defaultValue={String(editingMealPlan.breakfast_rate_per_pax)}
+              />
+            </Field>
+            <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+              <input
+                type="checkbox"
+                name="includesBreakfast"
+                defaultChecked={editingMealPlan.includes_breakfast}
+                className="h-4 w-4 rounded border-outline-variant text-primary"
+              />
+              Termasuk sarapan (includes breakfast)
+            </label>
+          </ActionForm>
+        ) : null}
       </BottomSheet>
 
       <BottomSheet open={sheet === "role"} onClose={() => setSheet(null)} title="New custom role">
@@ -604,6 +706,113 @@ function RatePlanSection({
           </Badge>
         </article>
       ))}
+    </section>
+  );
+}
+
+function MealPlanSection({
+  data,
+  canManage,
+  onAdd,
+  onEdit,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onAdd: () => void;
+  onEdit: (plan: MealPlan) => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-start justify-between gap-2 px-1">
+        <div className="min-w-0">
+          <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Set Meal Plan</h2>
+          <p className="mt-0.5 text-[10px] text-on-surface-variant">
+            Paket kamar &amp; sarapan untuk VHP inclusive split. Alokasi breakfast bersifat Nett, sudah
+            termasuk PB1 &amp; Service.
+          </p>
+        </div>
+        {canManage ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-8 flex-shrink-0 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        ) : null}
+      </div>
+
+      {data.mealPlans.length === 0 ? (
+        <EmptyState title="Belum ada meal plan" hint="Tambahkan RO (Room Only) dan RB (Room Breakfast)." />
+      ) : (
+        data.mealPlans.map((plan) => (
+          <article key={plan.id} className={`${cardClass} p-3`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
+                  {plan.name}
+                  <span className="font-mono text-[10px] text-on-surface-variant">{plan.code}</span>
+                  {plan.is_default ? <Badge tone="indigo">Default</Badge> : null}
+                  <Badge tone={plan.is_active ? "emerald" : "slate"}>
+                    {plan.is_active ? "Active" : "Inactive"}
+                  </Badge>
+                </p>
+                <p className="mt-0.5 truncate text-[10px] text-on-surface-variant">
+                  {plan.includes_breakfast
+                    ? `Termasuk sarapan • ${formatIDR(plan.breakfast_rate_per_pax)} / pax / malam (Nett)`
+                    : "Room only • tanpa alokasi sarapan"}
+                </p>
+              </div>
+              <p className="tnum flex-shrink-0 text-xs font-semibold text-on-surface">
+                {plan.includes_breakfast ? formatIDR(plan.breakfast_rate_per_pax) : "—"}
+              </p>
+            </div>
+
+            {canManage ? (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onEdit(plan)}
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-on-surface"
+                >
+                  <Pencil className="h-3 w-3" /> Edit
+                </button>
+                {!plan.is_default ? (
+                  <ActionForm
+                    action={setDefaultMealPlan}
+                    className="flex-1"
+                    submitLabel="Set default"
+                    pendingLabel="Saving…"
+                    submitIcon={<Star className="h-3 w-3" />}
+                    submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-primary"
+                  >
+                    <input type="hidden" name="mealPlanId" value={plan.id} />
+                  </ActionForm>
+                ) : null}
+                <ActionForm
+                  action={toggleMealPlan}
+                  className="flex-1"
+                  submitLabel={plan.is_active ? "Deactivate" : "Activate"}
+                  pendingLabel="Saving…"
+                  submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg px-2.5 text-label-sm ${
+                    plan.is_active
+                      ? "bg-error-container text-on-error-container"
+                      : "bg-tertiary-fixed text-on-tertiary-fixed"
+                  }`}
+                >
+                  <input type="hidden" name="mealPlanId" value={plan.id} />
+                  <input type="hidden" name="active" value={plan.is_active ? "0" : "1"} />
+                </ActionForm>
+              </div>
+            ) : null}
+          </article>
+        ))
+      )}
+
+      <p className="px-1 text-[10px] text-on-surface-variant">
+        Alokasi sarapan tidak menambah total tagihan tamu. Nilai disalin ke reservasi saat booking sehingga
+        perubahan harga paket tidak mengubah laporan historis.
+      </p>
     </section>
   );
 }

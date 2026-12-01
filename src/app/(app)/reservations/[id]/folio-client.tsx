@@ -192,9 +192,15 @@ export function FolioClient({
                   {statusLabel}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-body-sm text-on-surface-variant lg:text-body-md">
-                {guest.full_name} • {roomType.name} •{" "}
-                <span className="font-mono text-label-md">{reservation.code}</span>
+              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-body-sm text-on-surface-variant lg:text-body-md">
+                <span className="truncate">
+                  {guest.full_name} • {roomType.name} •{" "}
+                  <span className="font-mono text-label-md">{reservation.code}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2 py-0.5 text-label-sm font-semibold text-on-surface">
+                  Paket {reservation.meal_plan_code}
+                  {reservation.breakfast_pax > 0 ? ` · ${reservation.breakfast_pax} pax` : ""}
+                </span>
               </p>
             </div>
           </div>

@@ -6,6 +6,7 @@ import type {
   FolioCharge,
   Guest,
   HousekeepingLog,
+  MealPlan,
   OtaReceivable,
   Payment,
   Property,
@@ -198,6 +199,29 @@ const ratePlans: RatePlan[] = [
   },
 ];
 
+const mealPlans: MealPlan[] = [
+  {
+    id: "mp-ro",
+    property_id: PROPERTY_ID,
+    code: "RO",
+    name: "Room Only",
+    includes_breakfast: false,
+    breakfast_rate_per_pax: 0,
+    is_default: true,
+    is_active: true,
+  },
+  {
+    id: "mp-rb",
+    property_id: PROPERTY_ID,
+    code: "RB",
+    name: "Room Breakfast",
+    includes_breakfast: true,
+    breakfast_rate_per_pax: 35000,
+    is_default: false,
+    is_active: true,
+  },
+];
+
 function buildRooms(): Room[] {
   const rooms: Room[] = [];
   const config: [string, number, string][] = [
@@ -286,6 +310,7 @@ interface Seed {
   checkedInAt?: string;
   deposit?: number;
   externalRef?: string;
+  mealPlanCode?: string;
 }
 
 function reservationFromSeed(seed: Seed): Reservation {
@@ -296,6 +321,15 @@ function reservationFromSeed(seed: Seed): Reservation {
     serviceChargeRate: property.service_charge_rate,
     taxMode: property.tax_mode,
   });
+  const adults = seed.adults ?? 2;
+  const mealPlan =
+    mealPlans.find((plan) => plan.code === (seed.mealPlanCode ?? (seed.status === "IN_HOUSE" ? "RB" : "RO"))) ??
+    mealPlans[0];
+  const breakfastPax = mealPlan.includes_breakfast ? adults : 0;
+  const breakfastRatePerPax = mealPlan.includes_breakfast ? mealPlan.breakfast_rate_per_pax : 0;
+  const breakfastAllocation = mealPlan.includes_breakfast
+    ? Math.min(charges.total, Math.round(breakfastRatePerPax * adults * nights * 100) / 100)
+    : 0;
   return {
     id: seed.id,
     property_id: PROPERTY_ID,
@@ -304,10 +338,15 @@ function reservationFromSeed(seed: Seed): Reservation {
     room_id: seed.roomId,
     room_type_id: seed.roomTypeId,
     rate_plan_id: seed.source === "OTA" ? "rp-ota" : seed.source === "WALK_IN" ? "rp-walkin" : "rp-rack",
+    meal_plan_id: mealPlan.id,
+    meal_plan_code: mealPlan.code,
+    breakfast_pax: breakfastPax,
+    breakfast_rate_per_pax: breakfastRatePerPax,
+    breakfast_allocation: breakfastAllocation,
     check_in: seed.checkIn,
     check_out: seed.checkOut,
     nights,
-    adults: seed.adults ?? 2,
+    adults,
     children: 0,
     source: seed.source,
     ota_name: seed.otaName ?? null,
@@ -625,7 +664,9 @@ export function createDemoDataset(): Dataset {
       property_id: PROPERTY_ID,
       reservation_id: reservation.id,
       category: "ROOM",
-      description: `Room charge · ${reservation.nights} night${reservation.nights > 1 ? "s" : ""}`,
+      description: `Room charge ${reservation.nights} night(s) — ${reservation.meal_plan_code}${
+        reservation.breakfast_pax > 0 ? ` (${reservation.breakfast_pax} pax)` : ""
+      }`,
       quantity: reservation.nights,
       unit_price: reservation.room_rate,
       amount: reservation.room_total,
@@ -881,6 +922,7 @@ export function createDemoDataset(): Dataset {
     roomTypes,
     rooms,
     ratePlans,
+    mealPlans,
     guests,
     reservations,
     charges,
