@@ -33,7 +33,8 @@ export type Permission =
   | "hk.actions"
   | "finance.verify"
   | "settings.manage"
-  | "reports.export";
+  | "reports.export"
+  | "night_audit";
 
 export interface Property {
   id: string;
@@ -49,6 +50,7 @@ export interface Property {
   service_charge_rate: number;
   tax_mode: TaxMode;
   cm_api_key: string;
+  current_business_date: string;
 }
 
 export interface Role {
@@ -178,6 +180,8 @@ export interface FolioCharge {
   amount: number;
   tax_amount: number;
   folio_window: FolioWindow;
+  business_date: string | null;
+  is_room_night_charge: boolean;
   created_at: string;
 }
 
@@ -192,6 +196,7 @@ export interface Payment {
   notes: string | null;
   received_by: string | null;
   folio_window: FolioWindow;
+  business_date: string | null;
   created_at: string;
 }
 
@@ -246,6 +251,43 @@ export interface DailyAri {
   min_stay: number;
 }
 
+export interface NightAudit {
+  id: string;
+  property_id: string;
+  business_date: string;
+  rooms_posted: number;
+  no_shows_marked: number;
+  total_available_rooms: number;
+  occupied_rooms: number;
+  occupancy_rate: number;
+  room_revenue_nett: number;
+  breakfast_revenue_nett: number;
+  arr: number;
+  revpar: number;
+  cashier_summary: Record<string, number>;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface PreAuditReservation {
+  id: string;
+  code: string;
+  guestName: string;
+  roomNumber: string;
+  roomTypeName: string;
+  checkIn: string;
+  checkOut: string;
+  ratePerNight: number;
+  notes: string | null;
+}
+
+export interface NightAuditChecklist {
+  pendingCheckOut: PreAuditReservation[];
+  pendingArrival: PreAuditReservation[];
+  zeroRate: PreAuditReservation[];
+  unassigned: PreAuditReservation[];
+}
+
 export interface Dataset {
   property: Property;
   roles: Role[];
@@ -263,6 +305,7 @@ export interface Dataset {
   receivables: OtaReceivable[];
   housekeeping: HousekeepingLog[];
   ari: DailyAri[];
+  nightAudits: NightAudit[];
 }
 
 export type SourceLabel = "Walk-in" | "Direct WA" | "OTA";
@@ -393,6 +436,8 @@ export interface FolioData {
   summary: FolioSummary;
   postingDate: string;
   verifiedShiftIds: string[];
+  roomNightChargeCount: number;
+  hasNightChargeForBusinessDate: boolean;
 }
 
 export interface FinanceData {
@@ -415,6 +460,12 @@ export interface FinanceData {
   otaNames: string[];
   hangingBills: HangingBill[];
   permissions: string[];
+  propertyName: string;
+  currentBusinessDate: string;
+  wallClockDate: string;
+  canNightAudit: boolean;
+  nightAudits: NightAudit[];
+  preAudit: NightAuditChecklist;
 }
 
 export interface HangingBill {

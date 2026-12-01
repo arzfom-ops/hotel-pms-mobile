@@ -20,6 +20,7 @@ import type {
   Guest,
   HousekeepingLog,
   MealPlan,
+  NightAudit,
   OtaReceivable,
   Payment,
   Property,
@@ -81,10 +82,10 @@ const RESERVATION_COLUMNS = [
 ].join(", ");
 
 const FOLIO_CHARGE_COLUMNS =
-  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, created_at";
+  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, business_date, is_room_night_charge, created_at";
 
 const PAYMENT_COLUMNS =
-  "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, created_at";
+  "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, business_date, created_at";
 
 const HOUSEKEEPING_LOG_COLUMNS =
   "id, property_id, room_id, staff_id, started_at, completed_at, duration_minutes, notes";
@@ -148,6 +149,12 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
       .limit(1000),
     supabase.from("daily_ari").select("*").eq("property_id", propertyId).gte("date", today).lte("date", addDays(today, 90)).limit(3000),
     supabase.from("meal_plans").select("*").eq("property_id", propertyId).order("code"),
+    supabase
+      .from("night_audits")
+      .select("*")
+      .eq("property_id", propertyId)
+      .order("business_date", { ascending: false })
+      .limit(60),
   ]);
 
   const firstError = results.find((result) => result.error)?.error;
@@ -172,20 +179,25 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
     housekeeping: rows<HousekeepingLog>(11),
     ari: rows<DailyAri>(12),
     mealPlans: rows<MealPlan>(13),
+    nightAudits: rows<NightAudit>(14),
   };
 });
+
+function businessDateOf(dataset: Dataset): string {
+  return dataset.property.current_business_date || todayInTz(dataset.property.timezone);
+}
 
 export async function getDashboard(
   viewer: Viewer,
   filters?: DashboardFilters,
 ): Promise<DashboardData> {
   const dataset = await loadDataset(viewer);
-  return buildDashboard(dataset, todayInTz(dataset.property.timezone), filters);
+  return buildDashboard(dataset, businessDateOf(dataset), filters);
 }
 
 export async function getRooms(viewer: Viewer): Promise<RoomsData> {
   const dataset = await loadDataset(viewer);
-  return buildRoomsData(dataset, todayInTz(dataset.property.timezone));
+  return buildRoomsData(dataset, businessDateOf(dataset));
 }
 
 export async function getFolio(viewer: Viewer, reservationId: string): Promise<FolioData | null> {

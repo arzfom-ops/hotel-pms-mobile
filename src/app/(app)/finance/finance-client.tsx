@@ -12,6 +12,7 @@ import {
   Landmark,
   Lock,
   LockKeyhole,
+  MoonStar,
   ReceiptText,
   ShieldAlert,
   ShieldCheck,
@@ -27,8 +28,9 @@ import { can } from "@/lib/permissions";
 import { formatDate, formatDateTime, formatIDR, formatTime, shiftLabel } from "@/lib/format";
 import type { FinanceData, Shift } from "@/lib/types";
 import { closeShift, openShift, recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
+import { NightAuditPanel } from "./night-audit-panel";
 
-type Tab = "shift" | "ota" | "hanging";
+type Tab = "shift" | "ota" | "hanging" | "night";
 
 const DENOMINATIONS = [100000, 50000, 20000, 10000];
 
@@ -139,6 +141,24 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               <span className="rounded-full bg-error-container px-1.5 py-0.5 text-label-sm font-bold text-on-error-container">
                 {hangingBills.length}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("night")}
+              aria-pressed={tab === "night"}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-label-md transition-all ${
+                tab === "night"
+                  ? "bg-surface-container-lowest text-primary shadow-sm"
+                  : "text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              <MoonStar className="h-[18px] w-[18px]" strokeWidth={1.9} />
+              Night Audit
+              {data.canNightAudit ? (
+                <span className="rounded-full bg-primary-fixed px-1.5 py-0.5 text-label-sm font-bold text-on-primary-fixed">
+                  Tutup
+                </span>
+              ) : null}
             </button>
           </div>
         </div>
@@ -450,7 +470,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               </div>
             )}
           </div>
-        ) : (
+        ) : tab === "hanging" ? (
           <div className="flex flex-col gap-space-md">
             <div className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-lowest px-space-md py-3 shadow-sm">
               <div>
@@ -519,7 +539,9 @@ export function FinanceClient({ data }: { data: FinanceData }) {
               </div>
             )}
           </div>
-        )}
+        ) : tab === "night" ? (
+          <NightAuditPanel data={data} />
+        ) : null}
       </div>
 
       {/* ===================== MOBILE (< lg) — unchanged ===================== */}
@@ -533,23 +555,24 @@ export function FinanceClient({ data }: { data: FinanceData }) {
           </span>
         </div>
         <span className="flex flex-shrink-0 items-center gap-1 rounded-full bg-surface-container px-2.5 py-1 text-label-sm text-on-surface">
-          <CalendarDays className="h-4 w-4 text-primary" strokeWidth={1.9} /> Hari Ini
+          <CalendarDays className="h-4 w-4 text-primary" strokeWidth={1.9} /> Buku{" "}
+          {formatDate(data.currentBusinessDate)}
         </span>
       </div>
 
       {/* Segmented control */}
-      <div className="flex w-full items-center gap-1 rounded-xl bg-surface-container-high p-1 shadow-sm">
+      <div className="grid w-full grid-cols-4 items-center gap-1 rounded-xl bg-surface-container-high p-1 shadow-sm">
         <button
           type="button"
           onClick={() => setTab("shift")}
           aria-pressed={tab === "shift"}
-          className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-all ${
+          className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-1 py-2 text-[11px] font-semibold whitespace-nowrap transition-all ${
             tab === "shift"
               ? "bg-surface-container-lowest text-primary shadow-sm"
               : "text-on-surface-variant hover:text-on-surface"
           }`}
         >
-          Shift Handover
+          Shift
           <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-primary-fixed px-1.5 py-0.5 text-[10px] font-bold text-on-primary-fixed">
             {pendingShifts.length} Pending
           </span>
@@ -583,6 +606,18 @@ export function FinanceClient({ data }: { data: FinanceData }) {
           <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-error-container px-1.5 py-0.5 text-[10px] font-bold text-on-error-container">
             {hangingBills.length}
           </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("night")}
+          aria-pressed={tab === "night"}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10px] font-semibold whitespace-nowrap transition-all ${
+            tab === "night"
+              ? "bg-surface-container-lowest text-primary shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Night Audit
         </button>
       </div>
 
@@ -858,7 +893,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             </div>
           )}
         </div>
-      ) : (
+      ) : tab === "hanging" ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between rounded-xl bg-surface-container-lowest p-3 shadow-sm">
             <div>
@@ -913,7 +948,9 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             </div>
           )}
         </div>
-      )}
+      ) : tab === "night" ? (
+        <NightAuditPanel data={data} />
+      ) : null}
       </div>
 
       <BottomSheet

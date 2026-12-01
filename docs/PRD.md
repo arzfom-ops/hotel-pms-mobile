@@ -85,7 +85,7 @@ Schema additions shipped with v1.1.x (`supabase/migrations/0004_meal_plans.sql`)
 - `reservations.meal_plan_id`, `meal_plan_code` (default `'RO'`), `breakfast_pax` (default `0`),
   `breakfast_rate_per_pax` (default `0`), `breakfast_allocation` (default `0`).
 
-### v1.2 — VHP Reservation Modal & Today Per-Tab Filters (Current Release)
+### v1.2 — VHP Reservation Modal & Today Per-Tab Filters (Previous Release)
 
 | # | Feature | Summary |
 | --- | --- | --- |
@@ -152,11 +152,54 @@ available(room) =
 - **Belum Ada Kamar** = `room_id IS NULL` on a `CONFIRMED` booking; **KTP belum diisi** =
   `IN_HOUSE` with an empty `guest.id_number`.
 
-### v1.3 — Backlog
+### v1.3 — Night Audit Engine & Business Date (Current Release)
 
-- Group Booking & Master Bill (multi-room reservations with one payer).
-- ARR / RevPAR metrics surfaced in the Reports module (currently available through Occupancy metrics).
-- Optional POS / NSG Billing integration.
+Release v1.3 replaces wall-clock accounting with an explicit **hotel business date** and moves room
+revenue from booking-time pre-posting to **night-by-night posting during Night Audit**.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 18 | **Business Date architecture** | `properties.current_business_date` is the single hotel day used by every posting, filter, and report. It advances only when Night Audit closes the day. The app header shows a **`Buku: DD MMM YYYY`** badge; it turns amber when the wall-clock date in the property timezone is ahead of the business date, reminding staff to run Night Audit. |
+| 19 | **Night Audit custom permission** | New permission key `night_audit` (**Jalankan Night Audit / Tutup Hari**) appears in Settings → Roles & Permissions. Owners can toggle it per custom role. Owner, Front Office, and Finance defaults include it. Finance/Owner can still view the Night Audit tab read-only without the action permission. |
+| 20 | **No early room posting** | Creating a reservation or checking in no longer posts the full-stay room charge. Only the upfront **Deposit** is recorded in `payments`, stamped with `business_date = current_business_date`. Room revenue is recognised one night at a time. |
+| 21 | **Nightly room charge auto-posting** | Night Audit posts exactly one `folio_charges` row per in-house reservation per business date (`is_room_night_charge = true`, `folio_window = 'A'`). The guest folio keeps one unified line, e.g. `Room charge 1 night(s) — RB (2 pax)`; VHP breakfast allocation stays internal and feeds the Manager Flash Report. |
+| 22 | **Double-posting guarantee** | Unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE` makes a second room-night posting for the same stay and date impossible, even under concurrent requests. |
+| 23 | **Extend / early check-out** | Changing `check_out` only recalculates the stay and future nights. Already-posted nights are untouched; future nights are added or removed from what Night Audit will post. No void, no double posting. |
+| 24 | **Same-day check-out** | On `/reservations/[id]`, an in-house guest with zero room-night rows sees a one-click **Posting 1 Malam & Check-Out** prompt. It posts one night (`business_date = current_business_date`) and completes check-out only when the folio balance is zero. |
+| 25 | **Pre-Audit Checklist** | Finance → **Night Audit** tab shows four green/red checks: Pending Check-Out, Pending Arrival (1-click Check-In / No-Show), Tarif Rp 0 without a compliment note, and Kamar Belum Ditentukan. |
+| 26 | **Manager Flash Report** | Night Audit snapshots Occupancy %, ARR, RevPAR, Room Revenue Nett, Breakfast Revenue Nett, and Cashier Summary (Cash / QRIS / Transfer / EDC) into `night_audits`. Staff can **Salin Ringkasan WA** (clipboard + toast) or **Export PDF** (print-optimised `@media print` view) from desktop and mobile. |
+| 27 | **Business-date posting lock** | Postings lock when `business_date < properties.current_business_date` (or the payment belongs to a `VERIFIED` shift), not at wall-clock midnight. The insert trigger auto-stamps `NEW.business_date := current_business_date`. |
+
+Schema additions shipped with v1.3 (`supabase/migrations/0006_night_audit_business_date.sql`):
+
+- `properties.current_business_date` (date, default property-local today).
+- `folio_charges.business_date`, `folio_charges.is_room_night_charge` (default `false`), and the
+  unique partial index `folio_charges_room_night_unique_idx`.
+- `payments.business_date`.
+- `public.night_audits` with `UNIQUE (property_id, business_date)`, RLS select/insert guarded by
+  `has_permission('night_audit')`, and `run_night_audit()` as a `SECURITY DEFINER` RPC.
+- `bootstrap_property()` seeds `night_audit` into Owner / Front Office / Finance and backfills
+  existing roles.
+
+#### Night Audit — exact run sequence
+
+```
+run_night_audit()  [requires night_audit permission]
+  1. lock properties row FOR UPDATE; read current_business_date
+  2. reject if night_audits already has (property_id, current_business_date)
+  3. INSERT one room night charge for every IN_HOUSE reservation without one for that date
+       amount        = room_total / nights
+       tax_amount    = (service_charge + pb1) / nights
+       folio_window  = 'A'
+       business_date = current_business_date
+  4. mark leftover CONFIRMED arrivals with check_in <= current_business_date as NO_SHOW
+  5. snapshot occupancy, ARR, RevPAR, room/breakfast nett, cashier summary
+  6. INSERT night_audits(property_id, current_business_date, ...)
+  7. UPDATE properties SET current_business_date = current_business_date + 1
+```
+
+After step 7 the posting trigger rejects every insert/update/delete whose `business_date` is the
+closed day, so late edits cannot reopen a closed ledger.
 
 ---
 
@@ -164,15 +207,21 @@ available(room) =
 
 | Role | Default modules | Key actions |
 | --- | --- | --- |
-| **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage, finance.verify. |
-| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking. |
+| **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage, finance.verify, night_audit. |
+| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking, night_audit. |
 | **Housekeeping** | today, rooms | Start/finish cleaning, report OOO. |
-| **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement. |
-| **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`). |
+| **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, night_audit. |
+| **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`, `night_audit`). |
 
 Force Check-Out and blacklist management require `is_system_owner` **or** `settings.manage`.
 Split-bill move requires `fo.actions`. Hanging-bill settlement requires `finance`,
 `finance.verify`, or Owner.
+
+`night_audit` (**Jalankan Night Audit / Tutup Hari**) gates the execute button and the
+`run_night_audit()` RPC. Users who can open Finance but lack `night_audit` see the Night Audit tab
+read-only: checklist, latest report, WA copy, and PDF export remain available, but the close-day
+button does not run. Check-in and No-Show from the Pre-Audit Checklist accept `fo.actions` or
+`night_audit`.
 
 ---
 
@@ -190,7 +239,8 @@ guests ──▶ reservations ──▶ folio_charges (Folio A/B) ──┐
 
 shifts ──▶ payments.shift_id ──▶ VERIFIED shift ──▶ posting date lock
 ota_receivables ◀── OTA_COLLECT payment ──▶ Finance settlement
-folio_charges.created_at / payments.created_at ──▶ posting date lock (past-day)
+properties.current_business_date ──▶ folio_charges.business_date / payments.business_date
+current_business_date ──▶ Night Audit ──▶ room night charges ──▶ night_audits ──▶ +1 day
 ```
 
 ### 3.1 Guest identity (double input check)
@@ -288,7 +338,26 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
    charge and the optional deposit with the selected method, flips the room to `OCCUPIED`, and opens
    the folio. KTP may still be captured later from the folio.
 
-### 3.8 6 PM release → room back on sale
+### 3.8 Business date → Night Audit → Manager Flash Report
+
+1. Every posting action reads `properties.current_business_date` and writes it to
+   `folio_charges.business_date` or `payments.business_date`. The database trigger also stamps it on
+   insert, so a stale browser tab cannot post into a closed day.
+2. Staff open Finance → **Night Audit**. The Pre-Audit Checklist surfaces pending departures,
+   pending arrivals, zero-rate stays, and unassigned arrivals.
+3. Staff fix the checklist, then press **Jalankan Night Audit — Tutup Buku [Tanggal]**.
+4. `run_night_audit()` posts one room night per in-house stay, marks leftover arrivals as no-show,
+   snapshots the Manager Flash Report, and advances `current_business_date` by one day.
+5. The just-closed date is now immutable: the posting trigger rejects any later write whose
+   `business_date` is earlier than the new business date.
+6. Staff share the result with **Salin Ringkasan WA** or **Export PDF**. Past audits stay available
+   in the history list.
+
+Same-day check-out before Night Audit: the folio shows **Posting 1 Malam & Check-Out**, which posts
+the current night once and completes check-out when the balance is zero. Extending or shortening a
+stay only changes future nights; posted nights are never voided or duplicated.
+
+### 3.9 6 PM release → room back on sale
 
 1. A `SIX_PM_RELEASE` reservation that has not arrived shows **Lewat 18:00** on the Arrivals tab once
    the property clock passes 18:00 and `check_in <= today`.
@@ -372,6 +441,47 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
 - **Badges** — `Lewat 18:00` + `Rilis Kamar` (6 PM Release), `Belum Ada Kamar` (unassigned), and
   `KTP belum diisi` (in-house without ID number).
 
+### 4.6 Night Audit & Business Date (v1.3)
+
+- **Header badge** — every app screen shows `Buku: DD MMM YYYY` from
+  `properties.current_business_date`. If the property-local wall-clock date is later, the badge turns
+  amber and its tooltip tells staff to run Night Audit.
+- **Posting stamps** — every new `folio_charges` and `payments` row stores
+  `business_date = current_business_date`. Inserts with a missing value are stamped by trigger; inserts
+  or edits into an earlier business date raise `POSTING_DATE_LOCKED`.
+- **Booking and check-in** — no full-stay room charge is created. The optional deposit is written to
+  `payments` with the current business date. The reservation keeps its rate, nights, tax, and VHP
+  breakfast snapshot for later night-by-night posting.
+- **Extend / early check-out** — `check_out` can be changed while the stay is active. The server
+  recomputes `nights`, `room_total`, tax, and `breakfast_allocation`. Existing room-night charges are
+  not touched; future nights follow the new date. A shorter stay simply stops posting after the new
+  check-out date.
+- **Same-day check-out** — if an `IN_HOUSE` guest has zero `is_room_night_charge` rows, the folio shows
+  **Posting 1 Malam & Check-Out**. The action inserts one room-night charge for
+  `current_business_date` (idempotent through the partial unique index) and only completes check-out
+  when the remaining balance is zero. Otherwise it reports the outstanding balance and leaves the
+  guest in-house.
+- **Pre-Audit Checklist** — Finance → Night Audit renders four cards, each green when empty and red
+  with a count when action is needed:
+  1. **Pending Check-Out** — `IN_HOUSE` with `check_out <= current_business_date`; links to the folio.
+  2. **Pending Arrival** — `CONFIRMED` with `check_in <= current_business_date`; 1-click **Check-In**
+     or **Tandai No-Show**.
+  3. **Tarif Rp 0** — `IN_HOUSE` with `rate_per_night = 0` and no compliment note.
+  4. **Kamar Belum Ditentukan** — `CONFIRMED` arrivals on the business date with `room_id IS NULL`.
+- **Execute Night Audit** — the button reads **Jalankan Night Audit — Tutup Buku [Tanggal]**. It is
+  available only with `night_audit`, is blocked for a date already audited, and runs atomically:
+  posts one room night per in-house stay, marks leftover arrivals no-show, writes the flash report,
+  then advances the business date by one day.
+- **Manager Flash Report** — shows Occupancy %, ARR, RevPAR, Room Revenue Nett, Breakfast Revenue
+  Nett, and Cashier Summary (Cash / QRIS / Transfer / EDC), plus rooms posted and no-shows. The latest
+  report and a history list stay on the tab.
+- **Salin Ringkasan WA** — copies a plain WhatsApp-formatted summary (date, occupancy, ARR, RevPAR,
+  room vs breakfast revenue, cashier breakdown) and confirms with a toast.
+- **Export PDF** — opens the browser print dialog on a clean, print-only report (`@media print` hides
+  the app chrome) so desktop and mobile staff can save a PDF.
+- **Filters** — Today's per-tab default dates and the Walk-In / reservation modal `check_in` default
+  to `current_business_date`, not the wall-clock date.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -384,8 +494,9 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
 - **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
   actor, reason, and timestamps.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1, v1.1.x, and v1.2 fields (titles, nationalities, guarantee types, segments, an unassigned
-  advance booking and an overdue 6 PM release), so every screen can be reviewed without a backend.
+  the v1.1, v1.1.x, v1.2, and v1.3 fields (titles, nationalities, guarantee types, segments, an
+  unassigned advance booking, an overdue 6 PM release, business-date stamps, and a completed Night
+  Audit history entry), so every screen can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -393,11 +504,13 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 / v1.2 columns & behaviour |
+| Table | v1.1 / v1.2 / v1.3 columns & behaviour |
 | --- | --- |
+| `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. |
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
-| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. |
-| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). |
+| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. |
+| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). |
+| `night_audits` | v1.3 snapshot: `property_id`, `business_date`, `rooms_posted`, `no_shows_marked`, `total_available_rooms`, `occupied_rooms`, `occupancy_rate`, `room_revenue_nett`, `breakfast_revenue_nett`, `arr`, `revpar`, `cashier_summary` (JSONB), `created_by`, `created_at`; `UNIQUE (property_id, business_date)`; RLS select/insert guarded by `night_audit`. |
 | `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. |
 | `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
@@ -406,10 +519,11 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
 
 ---
 
-## 7. Out of Scope for v1.2
+## 7. Out of Scope for v1.3
 
-- Group bookings and master bills (v1.3).
-- POS / NSG billing (v1.3).
+- Group bookings and master bills.
+- POS / NSG billing.
 - Automatic 6 PM release (the release stays a manual, audited receptionist action).
-- Night audit automation beyond the manual shift handover.
+- Scheduled / automatic Night Audit. v1.3 is a deliberate manual close-day action so staff can fix
+  the Pre-Audit Checklist first.
 - Multi-currency settlement (IDR only).

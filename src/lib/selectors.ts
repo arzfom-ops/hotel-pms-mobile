@@ -8,7 +8,9 @@ import type {
   FolioWindow,
   FolioWindowSummary,
   Guest,
+  NightAuditChecklist,
   Payment,
+  PreAuditReservation,
   ReportData,
   ReportModule,
   Reservation,
@@ -334,6 +336,9 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
     };
   };
 
+  const businessDate = dataset.property.current_business_date;
+  const roomNightCharges = charges.filter((charge) => charge.is_room_night_charge);
+
   return {
     reservation,
     guest,
@@ -357,10 +362,65 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
       folioA: windowSummary("A"),
       folioB: windowSummary("B"),
     },
-    postingDate: todayInTz(dataset.property.timezone),
+    postingDate: businessDate,
     verifiedShiftIds: dataset.shifts
       .filter((shift) => shift.status === "VERIFIED")
       .map((shift) => shift.id),
+    roomNightChargeCount: roomNightCharges.length,
+    hasNightChargeForBusinessDate: roomNightCharges.some(
+      (charge) => charge.business_date === businessDate,
+    ),
+  };
+}
+
+function preAuditRow(dataset: Dataset, reservation: Reservation): PreAuditReservation {
+  return {
+    id: reservation.id,
+    code: reservation.code,
+    guestName: guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+    roomNumber: roomOf(dataset, reservation.room_id)?.room_number ?? "—",
+    roomTypeName:
+      dataset.roomTypes.find((type) => type.id === reservation.room_type_id)?.name ?? "—",
+    checkIn: reservation.check_in,
+    checkOut: reservation.check_out,
+    ratePerNight: Number(reservation.room_rate),
+    notes: reservation.notes,
+  };
+}
+
+export function buildNightAuditChecklist(
+  dataset: Dataset,
+  businessDate: string,
+): NightAuditChecklist {
+  const inHouse = dataset.reservations.filter((reservation) => reservation.status === "IN_HOUSE");
+  const isComplimentary = (notes: string | null) =>
+    Boolean(notes && /compliment|complimentary|free of charge|\bcomp\b/i.test(notes));
+
+  return {
+    pendingCheckOut: inHouse
+      .filter((reservation) => reservation.check_out <= businessDate)
+      .map((reservation) => preAuditRow(dataset, reservation))
+      .sort((a, b) => a.checkOut.localeCompare(b.checkOut)),
+    pendingArrival: dataset.reservations
+      .filter(
+        (reservation) => reservation.status === "CONFIRMED" && reservation.check_in <= businessDate,
+      )
+      .map((reservation) => preAuditRow(dataset, reservation))
+      .sort((a, b) => a.checkIn.localeCompare(b.checkIn)),
+    zeroRate: inHouse
+      .filter(
+        (reservation) =>
+          Number(reservation.room_rate) === 0 && !isComplimentary(reservation.notes),
+      )
+      .map((reservation) => preAuditRow(dataset, reservation)),
+    unassigned: dataset.reservations
+      .filter(
+        (reservation) =>
+          reservation.status === "CONFIRMED" &&
+          reservation.check_in === businessDate &&
+          !reservation.room_id,
+      )
+      .map((reservation) => preAuditRow(dataset, reservation)),
   };
 }
 
@@ -411,6 +471,8 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     .filter((bill): bill is NonNullable<typeof bill> => bill !== null)
     .sort((a, b) => b.checkOut.localeCompare(a.checkOut));
 
+  const businessDate = dataset.property.current_business_date;
+
   return {
     activeShift,
     activeShiftPaymentCount: activeShift
@@ -422,6 +484,14 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     otaNames: [...new Set(receivables.map((item) => item.otaName))].sort(),
     hangingBills,
     permissions,
+    propertyName: dataset.property.name,
+    currentBusinessDate: businessDate,
+    wallClockDate: todayInTz(dataset.property.timezone),
+    canNightAudit: permissions.includes("night_audit"),
+    nightAudits: [...dataset.nightAudits].sort((a, b) =>
+      b.business_date.localeCompare(a.business_date),
+    ),
+    preAudit: buildNightAuditChecklist(dataset, businessDate),
   };
 }
 

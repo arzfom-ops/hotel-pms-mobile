@@ -8,10 +8,9 @@ export function postingDateOf(value: string, timezone: string): string {
 }
 
 export function isPostingLocked(
-  createdAt: string,
-  timezone: string,
-  today: string,
+  businessDate: string | null,
+  currentBusinessDate: string,
   shiftVerified = false,
 ): boolean {
-  return shiftVerified || postingDateOf(createdAt, timezone) < today;
+  return shiftVerified || (businessDate !== null && businessDate < currentBusinessDate);
 }

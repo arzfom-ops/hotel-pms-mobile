@@ -14,6 +14,7 @@ import { MODULES } from "@/lib/permissions";
 import type { ModuleKey } from "@/lib/types";
 import { initials } from "@/lib/format";
 import { NAV_ICONS } from "@/components/shell/bottom-nav";
+import { BusinessDateBadge } from "@/components/shell/business-date-badge";
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`) || (href === "/dashboard" && pathname === "/");
@@ -120,11 +121,15 @@ export function DesktopTopbar({
   staffName,
   roleName,
   canBook,
+  businessDate,
+  wallClockDate,
 }: {
   propertyName: string;
   staffName: string;
   roleName: string;
   canBook: boolean;
+  businessDate: string;
+  wallClockDate: string;
 }) {
   return (
     <header className="fixed left-0 right-0 top-0 z-40 hidden h-16 items-center justify-between gap-space-md bg-surface/80 px-margin shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:left-64 lg:flex">
@@ -141,6 +146,7 @@ export function DesktopTopbar({
       </div>
 
       <div className="flex flex-shrink-0 items-center gap-space-md">
+        <BusinessDateBadge businessDate={businessDate} wallClockDate={wallClockDate} />
         {canBook ? (
           <Link
             href="/dashboard?new=1"
