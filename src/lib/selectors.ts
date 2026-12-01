@@ -97,6 +97,8 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     status: reservation.status,
     notes: reservation.notes,
     hasOtaCollect,
+    mealPlanCode: reservation.meal_plan_code || "RO",
+    breakfastPax: reservation.breakfast_pax ?? 0,
   };
 }
 
@@ -122,6 +124,23 @@ export function buildDashboard(dataset: Dataset, today: string): DashboardData {
       floor: room.floor,
       roomTypeName: dataset.roomTypes.find((type) => type.id === room.room_type_id)?.name ?? "—",
     }));
+  const breakfastList = dataset.reservations
+    .filter(
+      (reservation) =>
+        reservation.status === "IN_HOUSE" &&
+        reservation.breakfast_pax > 0 &&
+        reservation.check_in <= today &&
+        reservation.check_out >= today,
+    )
+    .map((reservation) => ({
+      id: reservation.id,
+      roomNumber: roomOf(dataset, reservation.room_id)?.room_number ?? "—",
+      guestName: guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+      mealPlanCode: reservation.meal_plan_code || "RO",
+      breakfastPax: reservation.breakfast_pax,
+    }))
+    .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
+  const breakfastPaxToday = breakfastList.reduce((total, row) => total + row.breakfastPax, 0);
 
   return {
     today,
@@ -147,6 +166,9 @@ export function buildDashboard(dataset: Dataset, today: string): DashboardData {
     rooms: buildRoomRows(dataset, today),
     roomTypes: dataset.roomTypes,
     ratePlans: dataset.ratePlans.filter((plan) => plan.is_active),
+    mealPlans: dataset.mealPlans.filter((plan) => plan.is_active),
+    breakfastList,
+    breakfastPaxToday,
   };
 }
 
@@ -338,6 +360,7 @@ export function buildSettings(dataset: Dataset): SettingsData {
       roomTypeName: dataset.roomTypes.find((type) => type.id === room.room_type_id)?.name ?? "—",
     })),
     ratePlans: dataset.ratePlans,
+    mealPlans: dataset.mealPlans,
     staff: dataset.staff,
   };
 }
@@ -464,14 +487,42 @@ export function buildReport(
       byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + payment.amount);
     }
 
+    // VHP inclusive split: the package total already contains breakfast, so the
+    // Nett allocation is carved out of total_amount instead of added on top.
+    const stayReservations = dataset.reservations.filter(
+      (reservation) =>
+        inRange(reservation.check_in) &&
+        reservation.status !== "CANCELLED" &&
+        reservation.status !== "NO_SHOW",
+    );
+    const packageRevenue = sum(stayReservations.map((reservation) => reservation.total_amount));
+    const breakfastRevenue = sum(
+      stayReservations.map((reservation) => reservation.breakfast_allocation ?? 0),
+    );
+    const roomPackageRevenue = sum(
+      stayReservations.map(
+        (reservation) => reservation.total_amount - (reservation.breakfast_allocation ?? 0),
+      ),
+    );
+
     return {
       module,
       from,
       to,
       metrics: [
-        { label: "Room revenue", value: formatIDR(roomGross) },
-        { label: "Add-on revenue", value: formatIDR(addOnGross) },
+        {
+          label: "Total Pendapatan Paket Kamar (Nett)",
+          value: formatIDR(packageRevenue),
+          hint: "Termasuk alokasi sarapan",
+        },
+        { label: "Alokasi Pendapatan Kamar (Nett)", value: formatIDR(roomPackageRevenue) },
+        {
+          label: "Alokasi Pendapatan Sarapan (Nett)",
+          value: formatIDR(breakfastRevenue),
+          hint: "Sudah termasuk PB1 & service",
+        },
         { label: "Total revenue", value: formatIDR(roomGross + addOnGross) },
+        { label: "Add-on revenue", value: formatIDR(addOnGross) },
         { label: "Tax & service", value: formatIDR(taxCollected) },
         { label: "Cashier collection", value: formatIDR(sum(payments.map((payment) => payment.amount))) },
       ],
@@ -482,6 +533,27 @@ export function buildReport(
           rows: [...byCategory.entries()]
             .sort((a, b) => b[1] - a[1])
             .map(([category, value]) => [category.replaceAll("_", " "), formatIDR(value)]),
+        },
+        {
+          title: "VHP Inclusive Split",
+          columns: [
+            "Code",
+            "Guest",
+            "meal_plan_code",
+            "breakfast_pax",
+            "breakfast_allocation",
+            "Room Allocation (Nett)",
+            "Total Package (Nett)",
+          ],
+          rows: stayReservations.map((reservation) => [
+            reservation.code,
+            guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+            reservation.meal_plan_code || "RO",
+            reservation.breakfast_pax ?? 0,
+            formatIDR(reservation.breakfast_allocation ?? 0),
+            formatIDR(reservation.total_amount - (reservation.breakfast_allocation ?? 0)),
+            formatIDR(reservation.total_amount),
+          ]),
         },
         {
           title: "Payments by method",

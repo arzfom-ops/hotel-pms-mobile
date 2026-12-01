@@ -9,8 +9,10 @@ import {
   Bell,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
+  Coffee,
   DoorOpen,
   Hotel,
   KeyRound,
@@ -51,7 +53,7 @@ import {
 } from "@/lib/format";
 import { computeCharges } from "@/lib/charges";
 import { checkIn, checkOut, createBooking, searchGuests } from "@/app/actions/bookings";
-import type { DashboardData, GuestMatch, ReservationCard } from "@/lib/types";
+import type { DashboardData, GuestMatch, MealPlan, ReservationCard } from "@/lib/types";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
 
@@ -401,6 +403,8 @@ export function DashboardClient({
               </div>
             </section>
 
+            <BreakfastListCard data={data} />
+
             <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
               <div className="mb-space-sm flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
@@ -612,6 +616,8 @@ export function DashboardClient({
         <ProgressBar value={data.occupancy.rate} />
       </div>
 
+      <BreakfastListCard data={data} />
+
       {/* Stream */}
       {filter === "dirty" ? (
         dirtyRooms.length === 0 ? (
@@ -709,6 +715,13 @@ function StayCard({
           <CalendarRange className="h-4 w-4" strokeWidth={1.9} />
           <span className="text-body-sm">
             {card.nights} Malam ({formatDateShort(card.checkIn)}–{formatDateShort(card.checkOut)})
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1 rounded-lg bg-surface-container-low px-2 py-1 text-on-surface-variant">
+          <Coffee className="h-4 w-4 text-tertiary" strokeWidth={1.9} />
+          <span className="text-body-sm font-semibold">
+            {card.mealPlanCode}
+            {card.breakfastPax > 0 ? ` • ${card.breakfastPax} Pax` : ""}
           </span>
         </div>
       </div>
@@ -810,6 +823,71 @@ function StayCard({
   );
 }
 
+function BreakfastListCard({ data }: { data: DashboardData }) {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <section className="rounded-xl bg-surface-container-lowest p-3 shadow-sm lg:p-space-md">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-tertiary-fixed text-tertiary">
+            <Coffee className="h-[18px] w-[18px]" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="truncate text-label-lg font-bold text-on-surface">Daftar Sarapan Hari Ini</h3>
+            <p className="truncate text-label-sm text-on-surface-variant">
+              {data.breakfastList.length} kamar • {data.breakfastPaxToday} pax
+            </p>
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 flex-shrink-0 text-outline transition-transform ${open ? "rotate-180" : ""}`}
+          strokeWidth={1.9}
+        />
+      </button>
+
+      {open ? (
+        data.breakfastList.length === 0 ? (
+          <p className="mt-2 rounded-lg bg-surface-container-low px-2.5 py-2 text-label-sm text-on-surface-variant">
+            Belum ada tamu in-house dengan paket sarapan hari ini.
+          </p>
+        ) : (
+          <div className="mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-1">
+            {data.breakfastList.map((row) => (
+              <div
+                key={row.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-surface-container-low px-2.5 py-1.5"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="tnum w-10 flex-shrink-0 text-label-lg font-bold text-primary">
+                    {row.roomNumber}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-label-md text-on-surface">{row.guestName}</p>
+                    <p className="truncate text-label-sm text-on-surface-variant">{row.mealPlanCode}</p>
+                  </div>
+                </div>
+                <span className="flex-shrink-0 rounded-full bg-surface-container px-2 py-0.5 text-label-sm font-bold text-on-surface">
+                  {row.breakfastPax} pax
+                </span>
+              </div>
+            ))}
+            <div className="flex items-center justify-between rounded-lg bg-tertiary-fixed px-2.5 py-1.5 text-on-tertiary-fixed">
+              <span className="text-label-sm font-semibold">Total pax sarapan</span>
+              <span className="tnum text-label-lg font-bold">{data.breakfastPaxToday} pax</span>
+            </div>
+          </div>
+        )
+      ) : null}
+    </section>
+  );
+}
+
 function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open: boolean; onClose: () => void }) {
   const cleanRooms = useMemo(
     () => data.rooms.filter((room) => room.status === "CLEAN" || room.status === "DIRTY"),
@@ -821,6 +899,10 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
   const [checkOutDate, setCheckOutDate] = useState(addDays(data.today, 1));
   const selectedRoom = cleanRooms.find((room) => room.id === roomId) ?? cleanRooms[0];
   const [rate, setRate] = useState(String(selectedRoom?.roomType.base_rate ?? 0));
+  const [adults, setAdults] = useState(2);
+  const defaultMealPlan: MealPlan | undefined =
+    data.mealPlans.find((plan) => plan.is_default) ?? data.mealPlans[0];
+  const [mealPlanId, setMealPlanId] = useState(defaultMealPlan?.id ?? "");
 
   const [guestName, setGuestName] = useState("");
   const [phone, setPhone] = useState("");
@@ -875,6 +957,14 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
     serviceChargeRate: data.property.service_charge_rate,
     taxMode: data.property.tax_mode,
   });
+  const selectedMealPlan = data.mealPlans.find((plan) => plan.id === mealPlanId) ?? defaultMealPlan;
+  const breakfastPax = selectedMealPlan?.includes_breakfast ? Math.max(1, adults) : 0;
+  const breakfastAllocation = selectedMealPlan?.includes_breakfast
+    ? Math.min(
+        preview.total,
+        Math.round(selectedMealPlan.breakfast_rate_per_pax * Math.max(1, adults) * nights * 100) / 100,
+      )
+    : 0;
 
   return (
     <BottomSheet
@@ -1080,6 +1170,37 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
           </Field>
         </div>
 
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Rate plan (opsional)">
+            <select className={inputClass} name="ratePlanId" defaultValue="">
+              <option value="">Tanpa rate plan</option>
+              {data.ratePlans.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.code} • {plan.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Meal plan">
+            <select
+              className={inputClass}
+              name="mealPlanId"
+              value={mealPlanId}
+              onChange={(event) => setMealPlanId(event.target.value)}
+            >
+              {data.mealPlans.length === 0 ? (
+                <option value="">RO • Room Only</option>
+              ) : (
+                data.mealPlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.code} • {plan.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </Field>
+        </div>
+
         <div className="grid grid-cols-3 gap-3">
           <Field label="Tarif / malam">
             <input
@@ -1091,8 +1212,15 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
               required
             />
           </Field>
-          <Field label="Dewasa">
-            <input className={inputClass} type="number" name="adults" min={1} defaultValue={2} />
+          <Field label="Dewasa" hint="Pengali breakfast pax (anak tidak menambah).">
+            <input
+              className={inputClass}
+              type="number"
+              name="adults"
+              min={1}
+              value={adults}
+              onChange={(event) => setAdults(Math.max(1, Math.round(Number(event.target.value) || 1)))}
+            />
           </Field>
           <Field label="Deposit">
             <input className={inputClass} name="deposit" inputMode="numeric" placeholder="0" />
@@ -1127,6 +1255,25 @@ function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open:
               <dd className="tnum">{formatIDR(preview.total)}</dd>
             </div>
           </dl>
+          {selectedMealPlan ? (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1 rounded-lg bg-surface-container px-2 py-1.5 text-label-sm">
+              <span className="font-semibold text-on-surface">
+                Paket: {selectedMealPlan.code}
+                {selectedMealPlan.includes_breakfast
+                  ? ` • Termasuk sarapan ${breakfastPax} pax`
+                  : " • Room only"}
+              </span>
+              {selectedMealPlan.includes_breakfast ? (
+                <span className="text-on-surface-variant">
+                  Alokasi sarapan internal (Nett): {formatIDR(breakfastAllocation)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <p className="mt-1 text-[10px] text-on-surface-variant">
+            Total tamu tidak berubah saat memilih paket sarapan. Alokasi sarapan dipotong dari paket kamar
+            (VHP inclusive split).
+          </p>
         </div>
 
         <Field label="Catatan">

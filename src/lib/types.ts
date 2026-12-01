@@ -91,6 +91,17 @@ export interface RatePlan {
   is_active: boolean;
 }
 
+export interface MealPlan {
+  id: string;
+  property_id: string;
+  code: string;
+  name: string;
+  includes_breakfast: boolean;
+  breakfast_rate_per_pax: number;
+  is_default: boolean;
+  is_active: boolean;
+}
+
 export interface Guest {
   id: string;
   property_id: string;
@@ -112,6 +123,11 @@ export interface Reservation {
   room_id: string | null;
   room_type_id: string;
   rate_plan_id: string | null;
+  meal_plan_id: string | null;
+  meal_plan_code: string;
+  breakfast_pax: number;
+  breakfast_rate_per_pax: number;
+  breakfast_allocation: number;
   check_in: string;
   check_out: string;
   nights: number;
@@ -224,6 +240,7 @@ export interface Dataset {
   roomTypes: RoomType[];
   rooms: Room[];
   ratePlans: RatePlan[];
+  mealPlans: MealPlan[];
   guests: Guest[];
   reservations: Reservation[];
   charges: FolioCharge[];
@@ -257,6 +274,16 @@ export interface ReservationCard {
   status: ReservationStatus;
   notes: string | null;
   hasOtaCollect: boolean;
+  mealPlanCode: string;
+  breakfastPax: number;
+}
+
+export interface BreakfastRow {
+  id: string;
+  roomNumber: string;
+  guestName: string;
+  mealPlanCode: string;
+  breakfastPax: number;
 }
 
 export interface DashboardData {
@@ -274,6 +301,9 @@ export interface DashboardData {
   rooms: RoomWithType[];
   roomTypes: RoomType[];
   ratePlans: RatePlan[];
+  mealPlans: MealPlan[];
+  breakfastList: BreakfastRow[];
+  breakfastPaxToday: number;
 }
 
 export interface RoomWithType extends Room {
@@ -379,6 +409,7 @@ export interface SettingsData {
   roomTypes: RoomType[];
   rooms: (Room & { roomTypeName: string })[];
   ratePlans: RatePlan[];
+  mealPlans: MealPlan[];
   staff: StaffMember[];
 }
 

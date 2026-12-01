@@ -126,6 +126,156 @@ export async function createRatePlan(_prev: ActionState, formData: FormData): Pr
   return { ok: true, message: `Rate plan ${name} created.` };
 }
 
+function readMealPlanForm(formData: FormData) {
+  return {
+    code: readText(formData, "code").toUpperCase(),
+    name: readText(formData, "name"),
+    includesBreakfast: readText(formData, "includesBreakfast") === "on",
+    breakfastRatePerPax: Math.max(0, readNumber(formData, "breakfastRatePerPax", 0)),
+  };
+}
+
+function validateMealPlan(input: ReturnType<typeof readMealPlanForm>): string | null {
+  if (!input.code) return "Kode paket (mis. RO / RB) wajib diisi.";
+  if (!/^[A-Z0-9]{2,8}$/.test(input.code)) return "Kode paket 2–8 karakter (huruf/angka).";
+  if (!input.name) return "Nama paket wajib diisi.";
+  if (input.includesBreakfast && input.breakfastRatePerPax <= 0) {
+    return "Alokasi breakfast harus lebih dari 0 saat paket termasuk sarapan.";
+  }
+  return null;
+}
+
+export async function createMealPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const input = readMealPlanForm(formData);
+  const invalid = validateMealPlan(input);
+  if (invalid) return { ok: false, message: invalid };
+
+  const { error } = await supabase.from("meal_plans").insert({
+    property_id: viewer.property.id,
+    code: input.code,
+    name: input.name,
+    includes_breakfast: input.includesBreakfast,
+    breakfast_rate_per_pax: input.includesBreakfast ? input.breakfastRatePerPax : 0,
+    is_default: false,
+    is_active: true,
+  });
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("duplicate")
+        ? `Kode paket ${input.code} sudah dipakai.`
+        : error.message,
+    };
+  }
+
+  revalidateSettings();
+  return { ok: true, message: `Meal plan ${input.name} dibuat.` };
+}
+
+export async function updateMealPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const mealPlanId = readText(formData, "mealPlanId");
+  if (!mealPlanId) return { ok: false, message: "Meal plan tidak ditemukan." };
+
+  const input = readMealPlanForm(formData);
+  const invalid = validateMealPlan(input);
+  if (invalid) return { ok: false, message: invalid };
+
+  const { error } = await supabase
+    .from("meal_plans")
+    .update({
+      code: input.code,
+      name: input.name,
+      includes_breakfast: input.includesBreakfast,
+      breakfast_rate_per_pax: input.includesBreakfast ? input.breakfastRatePerPax : 0,
+    })
+    .eq("id", mealPlanId)
+    .eq("property_id", viewer.property.id);
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("duplicate")
+        ? `Kode paket ${input.code} sudah dipakai.`
+        : error.message,
+    };
+  }
+
+  revalidateSettings();
+  return { ok: true, message: `Meal plan ${input.name} diperbarui.` };
+}
+
+export async function toggleMealPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const mealPlanId = readText(formData, "mealPlanId");
+  const active = readText(formData, "active") === "1";
+  if (!mealPlanId) return { ok: false, message: "Meal plan tidak ditemukan." };
+
+  const { data: plan } = await supabase
+    .from("meal_plans")
+    .select("id, code, is_default")
+    .eq("id", mealPlanId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!plan) return { ok: false, message: "Meal plan tidak ditemukan." };
+  if (!active && plan.is_default) {
+    return { ok: false, message: "Jadikan paket lain sebagai default sebelum menonaktifkan paket default." };
+  }
+
+  const { error } = await supabase
+    .from("meal_plans")
+    .update({ is_active: active })
+    .eq("id", mealPlanId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `${plan.code} ${active ? "diaktifkan" : "dinonaktifkan"}.` };
+}
+
+export async function setDefaultMealPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const mealPlanId = readText(formData, "mealPlanId");
+  if (!mealPlanId) return { ok: false, message: "Meal plan tidak ditemukan." };
+
+  const { data: plan } = await supabase
+    .from("meal_plans")
+    .select("id, code")
+    .eq("id", mealPlanId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!plan) return { ok: false, message: "Meal plan tidak ditemukan." };
+
+  const { error: clearError } = await supabase
+    .from("meal_plans")
+    .update({ is_default: false })
+    .eq("property_id", viewer.property.id)
+    .neq("id", mealPlanId);
+  if (clearError) return { ok: false, message: clearError.message };
+
+  const { error } = await supabase
+    .from("meal_plans")
+    .update({ is_default: true, is_active: true })
+    .eq("id", mealPlanId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `${plan.code} menjadi meal plan default.` };
+}
+
 export async function createRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const ctx = await actionContext("settings.manage");
   if ("error" in ctx) return { ok: false, message: ctx.error };

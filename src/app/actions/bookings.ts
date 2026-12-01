@@ -143,6 +143,50 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     taxMode: viewer.property.tax_mode,
   });
 
+  const mealPlanId = readText(formData, "mealPlanId");
+  const mealPlanColumns = "id, code, includes_breakfast, breakfast_rate_per_pax";
+  let mealPlan = mealPlanId
+    ? (
+        await supabase
+          .from("meal_plans")
+          .select(mealPlanColumns)
+          .eq("id", mealPlanId)
+          .eq("property_id", viewer.property.id)
+          .eq("is_active", true)
+          .maybeSingle()
+      ).data
+    : null;
+  if (!mealPlan) {
+    mealPlan = (
+      await supabase
+        .from("meal_plans")
+        .select(mealPlanColumns)
+        .eq("property_id", viewer.property.id)
+        .eq("is_default", true)
+        .maybeSingle()
+    ).data;
+  }
+  if (!mealPlan) {
+    mealPlan = (
+      await supabase
+        .from("meal_plans")
+        .select(mealPlanColumns)
+        .eq("property_id", viewer.property.id)
+        .eq("code", "RO")
+        .maybeSingle()
+    ).data;
+  }
+
+  // VHP inclusive split: breakfast is carved out of the package total, never
+  // added on top, and only adults multiply the breakfast pax.
+  const mealPlanCode = (mealPlan?.code as string | undefined) ?? "RO";
+  const includesBreakfast = Boolean(mealPlan?.includes_breakfast);
+  const breakfastPax = includesBreakfast ? adults : 0;
+  const breakfastRatePerPax = includesBreakfast ? Number(mealPlan?.breakfast_rate_per_pax ?? 0) : 0;
+  const breakfastAllocation = includesBreakfast
+    ? Math.min(breakdown.total, Math.round(breakfastRatePerPax * adults * nights * 100) / 100)
+    : 0;
+
   let guestId: string | null = null;
   if (linkedGuestId) {
     const { data: linked } = await supabase
@@ -198,6 +242,11 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       room_id: roomId,
       room_type_id: roomRow.room_type_id,
       rate_plan_id: readText(formData, "ratePlanId") || null,
+      meal_plan_id: (mealPlan?.id as string | undefined) ?? null,
+      meal_plan_code: mealPlanCode,
+      breakfast_pax: breakfastPax,
+      breakfast_rate_per_pax: breakfastRatePerPax,
+      breakfast_allocation: breakfastAllocation,
       check_in: checkIn,
       check_out: checkOut,
       nights,
@@ -226,7 +275,9 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     property_id: viewer.property.id,
     reservation_id: reservation.id,
     category: "ROOM",
-    description: `Room charge ${nights} night(s) @ ${formatIDR(rate)}`,
+    description: `Room charge ${nights} night(s) — ${mealPlanCode}${
+      breakfastPax > 0 ? ` (${breakfastPax} pax)` : ""
+    }`,
     quantity: nights,
     unit_price: rate,
     amount: breakdown.roomTotal,

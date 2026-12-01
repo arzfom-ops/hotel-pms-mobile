@@ -649,7 +649,7 @@ function buildInsight(report: ReportData, breakdown?: ReportTable): string {
     return `${top.name} menyumbang ${share}% pendapatan kamar pada rentang ini. Okupansi ${metrics[0]?.value ?? ""} — pertimbangkan penyesuaian tarif akhir pekan untuk memaksimalkan RevPAR.`;
   }
   if (report.module === "revenue") {
-    return `Total pendapatan ${metrics[2]?.value ?? "—"} dengan pajak & service ${metrics[3]?.value ?? "—"}. Pastikan setiap metode pembayaran direkonsiliasi saat serah terima shift.`;
+    return `Paket kamar ${metrics[0]?.value ?? "—"} terbagi menjadi pendapatan kamar ${metrics[1]?.value ?? "—"} dan alokasi sarapan ${metrics[2]?.value ?? "—"}. Pastikan setiap metode pembayaran direkonsiliasi saat serah terima shift.`;
   }
   if (report.module === "receivables") {
     return `Piutang OTA belum cair ${metrics[0]?.value ?? "—"} dari ${metrics[2]?.value ?? "0"} invoice. Settle invoice sebelum periode tutup buku agar kas sesuai.`;

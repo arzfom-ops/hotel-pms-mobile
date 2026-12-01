@@ -19,6 +19,7 @@ import type {
   FolioData,
   Guest,
   HousekeepingLog,
+  MealPlan,
   OtaReceivable,
   Payment,
   Property,
@@ -47,6 +48,11 @@ const RESERVATION_COLUMNS = [
   "guest_id",
   "room_id",
   "room_type_id",
+  "meal_plan_id",
+  "meal_plan_code",
+  "breakfast_pax",
+  "breakfast_rate_per_pax",
+  "breakfast_allocation",
   "check_in",
   "check_out",
   "nights",
@@ -137,6 +143,7 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
       .order("started_at", { ascending: false })
       .limit(1000),
     supabase.from("daily_ari").select("*").eq("property_id", propertyId).gte("date", today).lte("date", addDays(today, 90)).limit(3000),
+    supabase.from("meal_plans").select("*").eq("property_id", propertyId).order("code"),
   ]);
 
   const firstError = results.find((result) => result.error)?.error;
@@ -160,6 +167,7 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
     receivables: rows<OtaReceivable>(10),
     housekeeping: rows<HousekeepingLog>(11),
     ari: rows<DailyAri>(12),
+    mealPlans: rows<MealPlan>(13),
   };
 });
 
