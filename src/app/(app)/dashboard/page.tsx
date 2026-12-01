@@ -30,7 +30,7 @@ export default async function DashboardPage({
   const [viewer, params] = await Promise.all([requireViewer(), searchParams]);
   requireModule(viewer, "today");
 
-  const today = todayInTz(viewer.property.timezone);
+  const today = viewer.property.current_business_date || todayInTz(viewer.property.timezone);
   const filters: DashboardFilters = {
     arrivals: {
       date: isoDateOr(params.arrival, today),

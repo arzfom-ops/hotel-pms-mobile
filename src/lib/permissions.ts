@@ -11,6 +11,7 @@ export const ALL_PERMISSIONS: { key: Permission; label: string; group: string }[
   { key: "finance.verify", label: "Verify shift handover & settle OTA", group: "Actions" },
   { key: "settings.manage", label: "Manage property & master data", group: "Actions" },
   { key: "reports.export", label: "Export report CSV", group: "Actions" },
+  { key: "night_audit", label: "Jalankan Night Audit / Tutup Hari", group: "Actions" },
 ];
 
 export const MODULES: {

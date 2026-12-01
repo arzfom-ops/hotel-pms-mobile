@@ -8,6 +8,7 @@ import {
   Banknote,
   BedDouble,
   Building2,
+  CalendarClock,
   CheckCircle2,
   Clock3,
   CreditCard,
@@ -36,8 +37,8 @@ import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
 import { inputClass, labelClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
-import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
-import { isPostingLocked } from "@/lib/posting";
+import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
 import type {
   ChargeCategory,
@@ -53,8 +54,10 @@ import {
   checkOut,
   forceCheckOut,
   moveCharge,
+  postRoomNightAndCheckOut,
   recordPayment,
   toggleGuestBlacklist,
+  updateCheckOut,
 } from "@/app/actions/bookings";
 
 const ADD_ONS: { category: ChargeCategory; label: string; description: string; price: number }[] = [
@@ -137,6 +140,7 @@ export function FolioClient({
   const [addOnOpen, setAddOnOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
   const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
 
   const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
@@ -148,17 +152,20 @@ export function FolioClient({
   const totalRemaining = Math.round((summary.folioA.balanceDue + summary.folioB.balanceDue) * 100) / 100;
   const checkoutBlocked = totalRemaining > 0;
   const canCheckout = canCashier && reservation.status === "IN_HOUSE";
+  const needsSameDayNightCharge = canCheckout && folio.roomNightChargeCount === 0;
 
   const windowCharges = charges.filter((charge) => charge.folio_window === activeWindow);
   const windowPayments = payments.filter((payment) => payment.folio_window === activeWindow);
   const activeSummary = activeWindow === "A" ? summary.folioA : summary.folioB;
 
   const chargeLocked = (charge: FolioCharge) =>
-    isPostingLocked(charge.created_at, timezone, postingDate);
+    isPostingLocked(
+      charge.business_date ?? postingDateOf(charge.created_at, timezone),
+      postingDate,
+    );
   const paymentLocked = (payment: Payment) =>
     isPostingLocked(
-      payment.created_at,
-      timezone,
+      payment.business_date ?? postingDateOf(payment.created_at, timezone),
       postingDate,
       payment.shift_id ? folio.verifiedShiftIds.includes(payment.shift_id) : false,
     );
@@ -246,7 +253,8 @@ export function FolioClient({
 
         {created ? (
           <p className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3 py-2 text-label-md text-on-tertiary-fixed">
-            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Biaya kamar sudah masuk ke Folio A.
+            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Deposit (jika ada) tercatat; kamar
+            diposting per malam saat Night Audit.
           </p>
         ) : null}
 
@@ -543,6 +551,28 @@ export function FolioClient({
                 <Wallet className="h-[18px] w-[18px]" strokeWidth={1.9} /> Catat Pembayaran
               </button>
 
+              {needsSameDayNightCharge ? (
+                <div className="rounded-xl border border-secondary/30 bg-secondary-fixed/50 p-3">
+                  <p className="text-label-md font-bold text-on-secondary-fixed-variant">
+                    Belum ada posting malam
+                  </p>
+                  <p className="mt-0.5 text-body-sm text-on-surface-variant">
+                    Tamu check-out sebelum Night Audit. Posting 1 malam kamar (buku{" "}
+                    {formatDate(postingDate)}) lalu selesaikan check-out.
+                  </p>
+                  <ActionForm
+                    action={postRoomNightAndCheckOut}
+                    className="mt-2"
+                    submitLabel="Posting 1 Malam & Check-Out"
+                    submitIcon={<LogOut className="h-[18px] w-[18px]" />}
+                    pendingLabel="Memproses…"
+                    submitClassName="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-secondary text-label-lg text-on-secondary shadow-sm transition hover:opacity-90"
+                  >
+                    <input type="hidden" name="reservationId" value={reservation.id} />
+                  </ActionForm>
+                </div>
+              ) : null}
+
               {canCheckout ? (
                 checkoutBlocked ? (
                   <div className="rounded-lg bg-error-container px-3 py-2 text-center text-label-sm text-on-error-container">
@@ -686,6 +716,16 @@ export function FolioClient({
                   <dd className="text-on-surface">{reservation.ota_name ?? reservation.source}</dd>
                 </div>
               </dl>
+              {canCashier && reservation.status !== "CHECKED_OUT" ? (
+                <button
+                  type="button"
+                  onClick={() => setExtendOpen(true)}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-surface-container text-label-md text-on-surface transition hover:bg-surface-container-high"
+                >
+                  <CalendarClock className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
+                  Extend / Ubah Check-out
+                </button>
+              ) : null}
             </section>
           </aside>
         </div>
@@ -712,7 +752,18 @@ export function FolioClient({
               >
                 <Wallet className="h-4 w-4 text-primary" strokeWidth={1.9} /> Catat Bayar
               </button>
-              {canCheckout ? (
+              {needsSameDayNightCharge ? (
+                <ActionForm
+                  action={postRoomNightAndCheckOut}
+                  className="flex-1"
+                  submitLabel="1 Malam & Check-Out"
+                  submitIcon={<LogOut className="h-[18px] w-[18px]" />}
+                  pendingLabel="Memproses…"
+                  submitClassName="flex h-11 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-secondary px-2.5 text-label-sm text-on-secondary"
+                >
+                  <input type="hidden" name="reservationId" value={reservation.id} />
+                </ActionForm>
+              ) : canCheckout ? (
                 checkoutBlocked ? (
                   canForceCheckout ? (
                     <button
@@ -760,6 +811,13 @@ export function FolioClient({
         onClose={() => setAddOnOpen(false)}
         reservationId={reservation.id}
         defaultWindow={activeWindow}
+      />
+      <ExtendStaySheet
+        open={extendOpen}
+        onClose={() => setExtendOpen(false)}
+        reservationId={reservation.id}
+        checkIn={reservation.check_in}
+        checkOut={reservation.check_out}
       />
       <PaymentSheet
         open={paymentOpen}
@@ -930,6 +988,43 @@ function AddOnSheet({
         <p className="text-body-sm text-on-surface-variant">
           Service charge dan PB1 mengikuti snapshot konfigurasi pajak properti saat diposting.
         </p>
+      </ActionForm>
+    </BottomSheet>
+  );
+}
+
+function ExtendStaySheet({
+  open,
+  onClose,
+  reservationId,
+  checkIn,
+  checkOut,
+}: {
+  open: boolean;
+  onClose: () => void;
+  reservationId: string;
+  checkIn: string;
+  checkOut: string;
+}) {
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Extend / Ubah Check-out"
+      subtitle="Malam tambahan diposting otomatis saat Night Audit. Tidak ada void atau double posting."
+    >
+      <ActionForm action={updateCheckOut} submitLabel="Simpan Tanggal Check-out">
+        <input type="hidden" name="reservationId" value={reservationId} />
+        <Field label="Check-out baru">
+          <input
+            type="date"
+            name="checkOut"
+            required
+            defaultValue={checkOut}
+            min={addDays(checkIn, 1)}
+            className={inputClass}
+          />
+        </Field>
       </ActionForm>
     </BottomSheet>
   );

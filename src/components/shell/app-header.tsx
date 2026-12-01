@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
 import { initials } from "@/lib/format";
+import { BusinessDateBadge } from "@/components/shell/business-date-badge";
 
 const TITLES: { match: string; title: string }[] = [
   { match: "/rooms", title: "Rooms" },
@@ -17,10 +18,14 @@ const TITLES: { match: string; title: string }[] = [
 export function AppHeader({
   propertyName,
   staffName,
+  businessDate,
+  wallClockDate,
   unread = true,
 }: {
   propertyName: string;
   staffName: string;
+  businessDate: string;
+  wallClockDate: string;
   unread?: boolean;
 }) {
   const pathname = usePathname();
@@ -33,7 +38,10 @@ export function AppHeader({
           <span className="truncate text-label-sm uppercase tracking-wider text-on-surface-variant">
             {propertyName}
           </span>
-          <h1 className="truncate text-headline-sm text-on-surface">{title}</h1>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h1 className="truncate text-headline-sm text-on-surface">{title}</h1>
+            <BusinessDateBadge businessDate={businessDate} wallClockDate={wallClockDate} />
+          </div>
         </div>
         <div className="flex flex-shrink-0 items-center gap-space-xs">
           <Link

@@ -7,7 +7,7 @@ import { getViewer } from "@/lib/auth";
 import { createDemoDataset } from "@/lib/demo-data";
 import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
-import { isPostingLocked } from "@/lib/posting";
+import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   BookingSource,
@@ -91,7 +91,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
-  const today = todayInTz(viewer.property.timezone);
+  const today = viewer.property.current_business_date || todayInTz(viewer.property.timezone);
   const intent = readText(formData, "intent") === "checkin" ? "checkin" : "save";
 
   const titleInput = readText(formData, "title") as GuestTitle;
@@ -337,23 +337,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     return { ok: false, message: reservationError?.message ?? "Gagal membuat reservasi." };
   }
 
-  const { error: chargeError } = await supabase.from("folio_charges").insert({
-    property_id: viewer.property.id,
-    reservation_id: reservation.id,
-    category: "ROOM",
-    description: `Room charge ${nights} night(s) — ${mealPlanCode}${
-      breakfastPax > 0 ? ` (${breakfastPax} pax)` : ""
-    }`,
-    quantity: nights,
-    unit_price: rate,
-    amount: breakdown.roomTotal,
-    tax_amount: breakdown.serviceCharge + breakdown.pb1,
-    posted_by: viewer.staff.id,
-  });
-  if (chargeError) {
-    return { ok: false, message: `Reservasi dibuat tetapi room charge gagal: ${chargeError.message}` };
-  }
-
+  // Room revenue is posted night-by-night by Night Audit. Only the upfront
+  // deposit is recorded here, stamped with the current hotel business date.
   if (deposit > 0) {
     const { data: activeShift } = await supabase
       .from("shifts")
@@ -369,6 +354,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       method: depositMethod,
       amount: deposit,
       reference: `Deposit ${depositMethod} at booking`,
+      folio_window: "A",
+      business_date: today,
       received_by: viewer.staff.id,
     });
     if (depositError) {
@@ -392,9 +379,13 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
 }
 
 export async function checkIn(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const ctx = await actionContext("fo.actions");
+  const ctx = await actionContext();
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
+
+  if (!can(viewer.permissions, "fo.actions") && !can(viewer.permissions, "night_audit")) {
+    return { ok: false, message: "Your role does not allow check-in." };
+  }
 
   const reservationId = readText(formData, "reservationId");
   const { data: reservation } = await supabase
@@ -407,7 +398,8 @@ export async function checkIn(_prev: ActionState, formData: FormData): Promise<A
   if (reservation.status !== "CONFIRMED") {
     return { ok: false, message: "Only confirmed reservations can be checked in." };
   }
-  if ((reservation.check_in as string) > todayInTz(viewer.property.timezone)) {
+  const businessDate = viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+  if ((reservation.check_in as string) > businessDate) {
     return { ok: false, message: "Tanggal kedatangan belum tiba. Check-in hanya pada hari H." };
   }
 
@@ -492,6 +484,173 @@ export async function checkOut(_prev: ActionState, formData: FormData): Promise<
   return { ok: true, message: `${reservation.code} checked out. Room flagged dirty for housekeeping.` };
 }
 
+export async function updateCheckOut(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("fo.actions");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const reservationId = readText(formData, "reservationId");
+  const checkOut = readText(formData, "checkOut");
+  if (!isIsoDate(checkOut)) return { ok: false, message: "Tanggal check-out tidak valid." };
+
+  const { data: row } = await supabase
+    .from("reservations")
+    .select(
+      "id, code, status, check_in, nights, room_rate, breakfast_pax, breakfast_rate_per_pax, meal_plan_code",
+    )
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!row) return { ok: false, message: "Reservation not found." };
+  if (row.status === "CHECKED_OUT" || row.status === "CANCELLED" || row.status === "NO_SHOW") {
+    return { ok: false, message: "Tanggal menginap tidak dapat diubah untuk reservasi ini." };
+  }
+  if (checkOut <= (row.check_in as string)) {
+    return { ok: false, message: "Check-out harus setelah check-in." };
+  }
+
+  const nights = nightsBetween(row.check_in as string, checkOut);
+  const breakdown = computeCharges(Number(row.room_rate), nights, {
+    pb1Rate: Number(viewer.property.pb1_rate),
+    serviceChargeEnabled: viewer.property.service_charge_enabled,
+    serviceChargeRate: Number(viewer.property.service_charge_rate),
+    taxMode: viewer.property.tax_mode,
+  });
+  const breakfastPax = Number(row.breakfast_pax ?? 0);
+  const breakfastAllocation =
+    breakfastPax > 0
+      ? Math.min(
+          breakdown.total,
+          Math.round(Number(row.breakfast_rate_per_pax ?? 0) * breakfastPax * nights * 100) / 100,
+        )
+      : 0;
+
+  const { error } = await supabase
+    .from("reservations")
+    .update({
+      check_out: checkOut,
+      nights,
+      room_total: breakdown.roomTotal,
+      service_charge: breakdown.serviceCharge,
+      pb1: breakdown.pb1,
+      total_amount: breakdown.total,
+      breakfast_allocation: breakfastAllocation,
+    })
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateStay(reservationId);
+  return {
+    ok: true,
+    message: `Check-out ${row.code} menjadi ${checkOut} (${nights} malam). Posting kamar mengikuti Night Audit.`,
+  };
+}
+
+/**
+ * Same-day checkout before Night Audit: the guest has no room night charge yet,
+ * so post tonight once (idempotent via the room-night unique index) and then
+ * continue with the standard check-out balance check.
+ */
+export async function postRoomNightAndCheckOut(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const ctx = await actionContext();
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  if (!can(viewer.permissions, "fo.actions") && !can(viewer.permissions, "night_audit")) {
+    return { ok: false, message: "Your role does not allow check-out." };
+  }
+
+  const reservationId = readText(formData, "reservationId");
+  const { data: reservationRow } = await supabase
+    .from("reservations")
+    .select("*")
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!reservationRow) return { ok: false, message: "Reservation not found." };
+  const reservation = reservationRow as unknown as Reservation;
+  if (reservation.status !== "IN_HOUSE") {
+    return { ok: false, message: "Hanya tamu in-house yang dapat check-out." };
+  }
+
+  const { data: existingNightCharges } = await supabase
+    .from("folio_charges")
+    .select("id")
+    .eq("reservation_id", reservationId)
+    .eq("is_room_night_charge", true)
+    .limit(1);
+  if (existingNightCharges && existingNightCharges.length > 0) {
+    return { ok: false, message: "Room night charge sudah ada. Gunakan Check-Out standar." };
+  }
+
+  const businessDate = viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+  const nights = Math.max(1, reservation.nights);
+  const { error: chargeError } = await supabase.from("folio_charges").insert({
+    property_id: viewer.property.id,
+    reservation_id: reservationId,
+    category: "ROOM",
+    description: `Room charge 1 night(s) — ${reservation.meal_plan_code || "RO"}${
+      reservation.breakfast_pax > 0 ? ` (${reservation.breakfast_pax} pax)` : ""
+    }`,
+    quantity: 1,
+    unit_price: reservation.room_rate,
+    amount: Math.round((reservation.room_total / nights) * 100) / 100,
+    tax_amount: Math.round(((reservation.service_charge + reservation.pb1) / nights) * 100) / 100,
+    folio_window: "A",
+    business_date: businessDate,
+    is_room_night_charge: true,
+    posted_by: viewer.staff.id,
+  });
+  if (chargeError) return { ok: false, message: postingErrorMessage(chargeError.message) };
+
+  const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
+    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
+  ]);
+  const chargesTotal = (chargeRows ?? []).reduce(
+    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
+    0,
+  );
+  let credits = 0;
+  for (const payment of paymentRows ?? []) {
+    const amount = Number(payment.amount);
+    credits += payment.method === "DEPOSIT_REFUND" ? -amount : amount;
+  }
+  const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
+  if (balanceDue > 0) {
+    revalidateStay(reservationId);
+    return {
+      ok: false,
+      message: `1 malam diposting. Sisa tagihan ${formatIDR(balanceDue)} belum lunas — lunasi lalu Check-Out.`,
+    };
+  }
+
+  const { error } = await supabase
+    .from("reservations")
+    .update({ status: "CHECKED_OUT", checked_out_at: new Date().toISOString() })
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  if (reservation.room_id) {
+    await supabase
+      .from("rooms")
+      .update({ status: "DIRTY" })
+      .eq("id", reservation.room_id)
+      .eq("property_id", viewer.property.id);
+  }
+
+  revalidateStay(reservationId);
+  return {
+    ok: true,
+    message: `${reservation.code} diposting 1 malam & check-out. Kamar ditandai kotor.`,
+  };
+}
+
 export async function addCharge(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const ctx = await actionContext("fo.actions");
   if ("error" in ctx) return { ok: false, message: ctx.error };
@@ -527,6 +686,8 @@ export async function addCharge(_prev: ActionState, formData: FormData): Promise
     amount,
     tax_amount: tax,
     folio_window: folioWindow,
+    business_date: viewer.property.current_business_date,
+    is_room_night_charge: false,
     posted_by: viewer.staff.id,
   });
   if (error) return { ok: false, message: postingErrorMessage(error.message) };
@@ -575,6 +736,7 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
     reference: reference || null,
     notes: notes || null,
     folio_window: folioWindow,
+    business_date: viewer.property.current_business_date,
     received_by: viewer.staff.id,
   });
   if (error) return { ok: false, message: postingErrorMessage(error.message) };
@@ -704,14 +866,18 @@ export async function moveCharge(_prev: ActionState, formData: FormData): Promis
 
   const { data: charge } = await supabase
     .from("folio_charges")
-    .select("id, reservation_id, created_at, folio_window")
+    .select("id, reservation_id, business_date, created_at, folio_window")
     .eq("id", chargeId)
     .eq("property_id", viewer.property.id)
     .maybeSingle();
   if (!charge) return { ok: false, message: "Charge not found." };
 
-  const today = todayInTz(viewer.property.timezone);
-  if (isPostingLocked(charge.created_at as string, viewer.property.timezone, today)) {
+  const businessDate =
+    viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+  const chargeBusinessDate =
+    (charge.business_date as string | null) ??
+    postingDateOf(charge.created_at as string, viewer.property.timezone);
+  if (isPostingLocked(chargeBusinessDate, businessDate)) {
     return { ok: false, message: "POSTING_DATE_LOCKED: tagihan hari lalu atau shift terverifikasi tidak dapat dipindah." };
   }
 

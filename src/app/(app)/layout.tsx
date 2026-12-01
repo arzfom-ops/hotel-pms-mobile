@@ -4,11 +4,14 @@ import { BottomNav } from "@/components/shell/bottom-nav";
 import { DesktopSidebar, DesktopTopbar } from "@/components/shell/desktop-shell";
 import { allowedModules, can } from "@/lib/permissions";
 import { requireViewer } from "@/lib/auth";
+import { todayInTz } from "@/lib/format";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();
   const modules = allowedModules(viewer.permissions);
   const canBook = can(viewer.permissions, "fo.actions");
+  const wallClockDate = todayInTz(viewer.property.timezone);
+  const businessDate = viewer.property.current_business_date || wallClockDate;
 
   return (
     <div className="min-h-dvh bg-background">
@@ -20,12 +23,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       />
 
       <div className="lg:pl-64">
-        <AppHeader propertyName={viewer.property.name} staffName={viewer.staff.full_name} />
+        <AppHeader
+          propertyName={viewer.property.name}
+          staffName={viewer.staff.full_name}
+          businessDate={businessDate}
+          wallClockDate={wallClockDate}
+        />
         <DesktopTopbar
           propertyName={viewer.property.name}
           staffName={viewer.staff.full_name}
           roleName={viewer.role.name}
           canBook={canBook}
+          businessDate={businessDate}
+          wallClockDate={wallClockDate}
         />
 
         <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)] lg:mx-0 lg:min-h-0 lg:max-w-none lg:shadow-none">

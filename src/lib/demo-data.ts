@@ -7,6 +7,7 @@ import type {
   Guest,
   HousekeepingLog,
   MealPlan,
+  NightAudit,
   OtaReceivable,
   Payment,
   Property,
@@ -35,6 +36,7 @@ const property: Property = {
   service_charge_rate: 5,
   tax_mode: "EXCLUSIVE",
   cm_api_key: "demo-cm-api-key",
+  current_business_date: todayInTz("Asia/Jakarta"),
 };
 
 const roles: Role[] = [
@@ -55,6 +57,7 @@ const roles: Role[] = [
       "finance.verify",
       "settings.manage",
       "reports.export",
+      "night_audit",
     ],
   },
   {
@@ -63,7 +66,15 @@ const roles: Role[] = [
     name: "Front Office",
     description: "Arrivals, departures, walk-in bookings and folio cashiering.",
     is_system_owner: false,
-    permissions: ["today", "rooms", "finance", "reports", "fo.actions", "reports.export"],
+    permissions: [
+      "today",
+      "rooms",
+      "finance",
+      "reports",
+      "fo.actions",
+      "reports.export",
+      "night_audit",
+    ],
   },
   {
     id: "role-hk",
@@ -79,7 +90,7 @@ const roles: Role[] = [
     name: "Finance",
     description: "Shift handover verification, OTA receivables and financial reports.",
     is_system_owner: false,
-    permissions: ["finance", "reports", "finance.verify", "reports.export"],
+    permissions: ["finance", "reports", "finance.verify", "reports.export", "night_audit"],
   },
   {
     id: "role-night",
@@ -87,7 +98,15 @@ const roles: Role[] = [
     name: "Night Auditor",
     description: "Overnight front desk with blind cash count access.",
     is_system_owner: false,
-    permissions: ["today", "rooms", "finance", "reports", "fo.actions", "reports.export"],
+    permissions: [
+      "today",
+      "rooms",
+      "finance",
+      "reports",
+      "fo.actions",
+      "reports.export",
+      "night_audit",
+    ],
   },
 ];
 
@@ -719,6 +738,8 @@ export function createDemoDataset(): Dataset {
       amount: reservation.room_total,
       tax_amount: reservation.service_charge + reservation.pb1,
       folio_window: "A",
+      business_date: reservation.check_in,
+      is_room_night_charge: false,
       created_at: `${reservation.check_in}T04:00:00.000Z`,
     });
 
@@ -734,6 +755,7 @@ export function createDemoDataset(): Dataset {
         notes: "Collected by channel — awaiting settlement",
         received_by: null,
         folio_window: "A",
+        business_date: reservation.check_in,
         created_at: `${reservation.check_in}T04:00:00.000Z`,
       });
       const settled = reservation.external_ref === "TVL-88101" || reservation.external_ref === "BDC-7711980";
@@ -762,6 +784,7 @@ export function createDemoDataset(): Dataset {
         notes: null,
         received_by: "staff-owner",
         folio_window: "A",
+        business_date: (reservation.checked_in_at ?? reservation.check_in).slice(0, 10),
         created_at: `${reservation.checked_in_at ?? reservation.check_in}T05:00:00.000Z`,
       });
     }
@@ -779,6 +802,7 @@ export function createDemoDataset(): Dataset {
     notes: "Guest paid remaining balance in cash",
     received_by: "staff-owner",
     folio_window: "A",
+    business_date: today,
     created_at: `${today}T02:30:00.000Z`,
   });
   payments.push({
@@ -792,6 +816,7 @@ export function createDemoDataset(): Dataset {
     notes: null,
     received_by: "staff-owner",
     folio_window: "A",
+    business_date: today,
     created_at: `${today}T03:10:00.000Z`,
   });
 
@@ -822,6 +847,8 @@ export function createDemoDataset(): Dataset {
       amount,
       tax_amount: tax.serviceCharge + tax.pb1,
       folio_window: category === "ROOM" ? "A" : "B",
+      business_date: addDays(today, -1),
+      is_room_night_charge: false,
       created_at: `${addDays(today, -1)}T12:00:00.000Z`,
     });
   }
@@ -846,6 +873,8 @@ export function createDemoDataset(): Dataset {
       amount,
       tax_amount: tax.serviceCharge + tax.pb1,
       folio_window: "B",
+      business_date: today,
+      is_room_night_charge: false,
       created_at: `${today}T05:00:00.000Z`,
     });
   }
@@ -961,6 +990,26 @@ export function createDemoDataset(): Dataset {
     }
   }
 
+  const nightAudits: NightAudit[] = [
+    {
+      id: "audit-yesterday",
+      property_id: PROPERTY_ID,
+      business_date: addDays(today, -1),
+      rooms_posted: 7,
+      no_shows_marked: 1,
+      total_available_rooms: 15,
+      occupied_rooms: 7,
+      occupancy_rate: 46.67,
+      room_revenue_nett: 2716000,
+      breakfast_revenue_nett: 140000,
+      arr: 388000,
+      revpar: 181066.67,
+      cashier_summary: { CASH: 1350000, QRIS: 402500, TRANSFER: 0, EDC: 0 },
+      created_by: "staff-owner",
+      created_at: `${addDays(today, -1)}T17:05:00.000Z`,
+    },
+  ];
+
   return {
     property,
     roles,
@@ -978,5 +1027,6 @@ export function createDemoDataset(): Dataset {
     receivables,
     housekeeping,
     ari,
+    nightAudits,
   };
 }

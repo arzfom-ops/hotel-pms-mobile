@@ -1,14 +1,82 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { formatIDR } from "@/lib/format";
+import { addDays, formatDate, formatIDR, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
 
 function revalidateFinance() {
   revalidatePath("/finance");
   revalidatePath("/dashboard");
+  revalidatePath("/rooms");
   revalidatePath("/reports");
+}
+
+export async function runNightAudit(_prev: ActionState, _formData: FormData): Promise<ActionState> {
+  void _prev;
+  void _formData;
+  const ctx = await actionContext("night_audit");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const businessDate =
+    viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+
+  const { data, error } = await supabase.rpc("run_night_audit");
+  if (error) {
+    if (error.message.includes("NIGHT_AUDIT_ALREADY_RUN")) {
+      return { ok: false, message: "Night Audit untuk tanggal buku ini sudah dijalankan." };
+    }
+    if (error.message.includes("FORBIDDEN")) {
+      return { ok: false, message: "Role Anda tidak memiliki izin Night Audit." };
+    }
+    return { ok: false, message: error.message };
+  }
+
+  const snapshot = (data ?? {}) as { rooms_posted?: number; no_shows_marked?: number };
+  revalidateFinance();
+  return {
+    ok: true,
+    message: `Night Audit ${formatDate(businessDate)} selesai. ${snapshot.rooms_posted ?? 0} kamar diposting, ${
+      snapshot.no_shows_marked ?? 0
+    } no-show. Buku maju ke ${formatDate(addDays(businessDate, 1))}.`,
+  };
+}
+
+export async function markNoShow(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("night_audit");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const reservationId = readText(formData, "reservationId");
+  if (!reservationId) return { ok: false, message: "Reservasi tidak ditemukan." };
+
+  const { data: reservation } = await supabase
+    .from("reservations")
+    .select("id, code, status, check_in")
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!reservation) return { ok: false, message: "Reservasi tidak ditemukan." };
+  if (reservation.status !== "CONFIRMED") {
+    return { ok: false, message: "Hanya reservasi CONFIRMED yang dapat ditandai no-show." };
+  }
+
+  const businessDate =
+    viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+  if ((reservation.check_in as string) > businessDate) {
+    return { ok: false, message: "Tanggal kedatangan belum tiba." };
+  }
+
+  const { error } = await supabase
+    .from("reservations")
+    .update({ status: "NO_SHOW" })
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateFinance();
+  return { ok: true, message: `${reservation.code} ditandai NO_SHOW.` };
 }
 
 export async function openShift(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -230,6 +298,7 @@ export async function recordHangingPayment(_prev: ActionState, formData: FormDat
     reference: reference || null,
     notes: notes || "Tagihan gantung settlement",
     folio_window: "A",
+    business_date: viewer.property.current_business_date,
     received_by: viewer.staff.id,
   });
   if (error) return { ok: false, message: error.message };

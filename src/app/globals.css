@@ -194,3 +194,28 @@
 .fade-in {
   animation: fade-in 0.18s ease-out;
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  #night-audit-print,
+  #night-audit-print * {
+    visibility: visible;
+  }
+
+  #night-audit-print {
+    display: block !important;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 24px;
+    background: #fff;
+    color: #000;
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
