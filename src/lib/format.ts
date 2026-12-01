@@ -22,6 +22,19 @@ export function todayInTz(timezone = "Asia/Jakarta"): string {
   }).format(new Date());
 }
 
+/** Minutes since midnight in the property timezone (used for the 6 PM release). */
+export function minutesInTz(timezone = "Asia/Jakarta"): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: timezone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
 export function formatDate(iso: string, timezone = "Asia/Jakarta"): string {
   const date = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
   return new Intl.DateTimeFormat("id-ID", {

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { addOnTax, computeCharges } from "@/lib/charges";
 import { getViewer } from "@/lib/auth";
 import { createDemoDataset } from "@/lib/demo-data";
-import { formatIDR, nightsBetween, todayInTz } from "@/lib/format";
+import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { isPostingLocked } from "@/lib/posting";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -14,6 +14,9 @@ import type {
   ChargeCategory,
   FolioWindow,
   GuestMatch,
+  GuestSegment,
+  GuestTitle,
+  GuaranteeType,
   PaymentMethod,
   Reservation,
 } from "@/lib/types";
@@ -50,10 +53,24 @@ const METHODS: PaymentMethod[] = [
   "CASH",
   "TRANSFER",
   "QRIS",
+  "EDC",
   "OTA_COLLECT",
   "DEPOSIT",
   "DEPOSIT_REFUND",
 ];
+
+const DEPOSIT_METHODS: PaymentMethod[] = ["CASH", "QRIS", "TRANSFER", "EDC"];
+const TITLES: GuestTitle[] = ["Mr.", "Mrs.", "Ms."];
+const SEGMENTS: GuestSegment[] = ["WALK_IN", "CORPORATE", "OTA", "VIP"];
+const GUARANTEE_TYPES: GuaranteeType[] = ["GUARANTEED", "SIX_PM_RELEASE", "TENTATIVE"];
+const SIX_PM_CUTOFF_MINUTES = 18 * 60;
+
+type RoomLookup = {
+  id: string;
+  room_number: string;
+  status: string;
+  room_type_id: string;
+};
 
 const sourcePrefix: Record<BookingSource, string> = {
   WALK_IN: "BKG-WI",
@@ -74,66 +91,102 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
+  const today = todayInTz(viewer.property.timezone);
+  const intent = readText(formData, "intent") === "checkin" ? "checkin" : "save";
+
+  const titleInput = readText(formData, "title") as GuestTitle;
+  const title = TITLES.includes(titleInput) ? titleInput : "Mr.";
+  const nationality = (readText(formData, "nationality") || "INA").toUpperCase().slice(0, 3);
   const guestName = readText(formData, "guestName");
   const phone = readText(formData, "phone");
   const email = readText(formData, "email");
   const idNumber = readText(formData, "idNumber");
   const linkedGuestId = readText(formData, "guestId");
   const roomId = readText(formData, "roomId");
+  const roomTypeInput = readText(formData, "roomTypeId");
   const checkIn = readText(formData, "checkIn");
   const checkOut = readText(formData, "checkOut");
   const adults = Math.max(1, Math.round(readNumber(formData, "adults", 1)));
   const children = Math.max(0, Math.round(readNumber(formData, "children", 0)));
   const sourceInput = readText(formData, "source") as BookingSource;
   const source = SOURCES.includes(sourceInput) ? sourceInput : "WALK_IN";
+  const segmentInput = readText(formData, "segment") as GuestSegment;
+  const segment = SEGMENTS.includes(segmentInput) ? segmentInput : "WALK_IN";
+  const guaranteeInput = readText(formData, "guaranteeType") as GuaranteeType;
+  const guaranteeType = GUARANTEE_TYPES.includes(guaranteeInput) ? guaranteeInput : "GUARANTEED";
+  const depositMethodInput = readText(formData, "depositMethod") as PaymentMethod;
+  const depositMethod = DEPOSIT_METHODS.includes(depositMethodInput) ? depositMethodInput : "CASH";
   const otaName = readText(formData, "otaName");
   const notes = readText(formData, "notes");
   const deposit = Math.max(0, readNumber(formData, "deposit", 0));
 
-  if (!guestName) return { ok: false, message: "Guest name is required." };
-  if (!roomId) return { ok: false, message: "Select a room." };
+  if (!guestName) return { ok: false, message: "Nama tamu wajib diisi." };
   if (!isIsoDate(checkIn) || !isIsoDate(checkOut)) {
-    return { ok: false, message: "Check-in and check-out dates are required." };
+    return { ok: false, message: "Check-in dan check-out wajib diisi." };
   }
   if (checkOut <= checkIn) {
-    return { ok: false, message: "Check-out must be after check-in." };
+    return { ok: false, message: "Check-out harus setelah check-in." };
   }
   if (source === "OTA" && !otaName) {
-    return { ok: false, message: "OTA name is required for OTA bookings." };
+    return { ok: false, message: "Nama OTA wajib diisi untuk booking OTA." };
   }
 
-  const { data: roomRow, error: roomError } = await supabase
-    .from("rooms")
-    .select("*")
-    .eq("id", roomId)
-    .eq("property_id", viewer.property.id)
-    .maybeSingle();
-  if (roomError || !roomRow) return { ok: false, message: "Room not found." };
-  if (roomRow.status === "OUT_OF_ORDER") {
-    return { ok: false, message: `Room ${roomRow.room_number} is out of order.` };
+  // Room is optional: advance bookings may be saved without a physical room.
+  let roomRow: RoomLookup | null = null;
+  if (roomId) {
+    const { data, error } = await supabase
+      .from("rooms")
+      .select("id, room_number, status, room_type_id")
+      .eq("id", roomId)
+      .eq("property_id", viewer.property.id)
+      .maybeSingle();
+    if (error || !data) return { ok: false, message: "Kamar tidak ditemukan." };
+    roomRow = data as unknown as RoomLookup;
+    if (roomRow && roomRow.status === "OUT_OF_ORDER") {
+      return { ok: false, message: `Kamar ${roomRow.room_number} sedang out of order.` };
+    }
   }
+
+  const roomTypeId = roomRow?.room_type_id ?? roomTypeInput;
+  if (!roomTypeId) return { ok: false, message: "Pilih kategori kamar." };
 
   const { data: roomTypeRow } = await supabase
     .from("room_types")
-    .select("*")
-    .eq("id", roomRow.room_type_id)
+    .select("id, code, base_rate")
+    .eq("id", roomTypeId)
+    .eq("property_id", viewer.property.id)
     .maybeSingle();
-  if (!roomTypeRow) return { ok: false, message: "Room type not found." };
+  if (!roomTypeRow) return { ok: false, message: "Kategori kamar tidak ditemukan." };
 
-  const { data: overlapping } = await supabase
-    .from("reservations")
-    .select("id")
-    .eq("room_id", roomId)
-    .in("status", ["CONFIRMED", "IN_HOUSE"])
-    .lt("check_in", checkOut)
-    .gt("check_out", checkIn)
-    .limit(1);
-  if (overlapping && overlapping.length > 0) {
-    return { ok: false, message: `Room ${roomRow.room_number} is already booked for those dates.` };
+  if (intent === "checkin") {
+    if (!roomRow) {
+      return { ok: false, message: "Check-in langsung membutuhkan nomor kamar." };
+    }
+    if (checkIn !== today) {
+      return { ok: false, message: "Check-in langsung hanya untuk kedatangan hari ini." };
+    }
+    if (roomRow.status !== "CLEAN") {
+      return { ok: false, message: `Kamar ${roomRow.room_number} belum CLEAN.` };
+    }
+  }
+
+  if (roomRow) {
+    const { data: overlapping } = await supabase
+      .from("reservations")
+      .select("id")
+      .eq("property_id", viewer.property.id)
+      .eq("room_id", roomRow.id)
+      .in("status", ["CONFIRMED", "IN_HOUSE"])
+      .lt("check_in", checkOut)
+      .gt("check_out", checkIn)
+      .limit(1);
+    if (overlapping && overlapping.length > 0) {
+      return { ok: false, message: `Kamar ${roomRow.room_number} sudah terisi pada tanggal tersebut.` };
+    }
   }
 
   const rate = readNumber(formData, "roomRate", 0) || Number(roomTypeRow.base_rate);
-  if (rate <= 0) return { ok: false, message: "Nightly rate must be greater than zero." };
+  if (rate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
 
   const nights = nightsBetween(checkIn, checkOut);
   const breakdown = computeCharges(rate, nights, {
@@ -191,11 +244,19 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   if (linkedGuestId) {
     const { data: linked } = await supabase
       .from("guests")
-      .select("id")
+      .select("id, id_number")
       .eq("id", linkedGuestId)
       .eq("property_id", viewer.property.id)
       .maybeSingle();
     guestId = linked?.id ?? null;
+    // Receptionists often capture the KTP after the guest is already known.
+    if (guestId && !linked?.id_number && idNumber) {
+      await supabase
+        .from("guests")
+        .update({ id_number: idNumber })
+        .eq("id", guestId)
+        .eq("property_id", viewer.property.id);
+    }
   }
   if (!guestId && phone) {
     const { data: existing } = await supabase
@@ -220,6 +281,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       .from("guests")
       .insert({
         property_id: viewer.property.id,
+        title,
+        nationality,
         full_name: guestName,
         phone: phone || null,
         email: email || null,
@@ -228,7 +291,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       .select("id")
       .single();
     if (guestError || !guest) {
-      return { ok: false, message: guestError?.message ?? "Unable to save the guest." };
+      return { ok: false, message: guestError?.message ?? "Gagal menyimpan data tamu." };
     }
     guestId = guest.id;
   }
@@ -239,8 +302,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       property_id: viewer.property.id,
       code: randomCode(sourcePrefix[source]),
       guest_id: guestId,
-      room_id: roomId,
-      room_type_id: roomRow.room_type_id,
+      room_id: roomRow?.id ?? null,
+      room_type_id: roomTypeRow.id,
       rate_plan_id: readText(formData, "ratePlanId") || null,
       meal_plan_id: (mealPlan?.id as string | undefined) ?? null,
       meal_plan_code: mealPlanCode,
@@ -254,7 +317,9 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       children,
       source,
       ota_name: source === "OTA" ? otaName : null,
-      status: "CONFIRMED",
+      status: intent === "checkin" ? "IN_HOUSE" : "CONFIRMED",
+      guarantee_type: guaranteeType,
+      segment,
       room_rate: rate,
       room_total: breakdown.roomTotal,
       service_charge: breakdown.serviceCharge,
@@ -262,13 +327,14 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       total_amount: breakdown.total,
       deposit_amount: deposit,
       notes: notes || null,
+      checked_in_at: intent === "checkin" ? new Date().toISOString() : null,
       created_by: viewer.staff.id,
     })
     .select("*")
     .single();
 
   if (reservationError || !reservation) {
-    return { ok: false, message: reservationError?.message ?? "Unable to create the reservation." };
+    return { ok: false, message: reservationError?.message ?? "Gagal membuat reservasi." };
   }
 
   const { error: chargeError } = await supabase.from("folio_charges").insert({
@@ -285,7 +351,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     posted_by: viewer.staff.id,
   });
   if (chargeError) {
-    return { ok: false, message: `Reservation created but the room charge failed: ${chargeError.message}` };
+    return { ok: false, message: `Reservasi dibuat tetapi room charge gagal: ${chargeError.message}` };
   }
 
   if (deposit > 0) {
@@ -296,15 +362,29 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       .eq("status", "OPEN")
       .maybeSingle();
 
-    await supabase.from("payments").insert({
+    const { error: depositError } = await supabase.from("payments").insert({
       property_id: viewer.property.id,
       reservation_id: reservation.id,
-      shift_id: activeShift?.id ?? null,
-      method: "DEPOSIT",
+      shift_id: depositMethod === "CASH" ? activeShift?.id ?? null : null,
+      method: depositMethod,
       amount: deposit,
-      reference: "Deposit at booking",
+      reference: `Deposit ${depositMethod} at booking`,
       received_by: viewer.staff.id,
     });
+    if (depositError) {
+      return { ok: false, message: `Reservasi dibuat tetapi deposit gagal: ${depositError.message}` };
+    }
+  }
+
+  if (intent === "checkin" && roomRow) {
+    const { error: roomError } = await supabase
+      .from("rooms")
+      .update({ status: "OCCUPIED", ooo_reason: null })
+      .eq("id", roomRow.id)
+      .eq("property_id", viewer.property.id);
+    if (roomError) {
+      return { ok: false, message: `Reservasi dibuat tetapi status kamar gagal diubah: ${roomError.message}` };
+    }
   }
 
   revalidateStay(reservation.id);
@@ -326,6 +406,9 @@ export async function checkIn(_prev: ActionState, formData: FormData): Promise<A
   if (!reservation) return { ok: false, message: "Reservation not found." };
   if (reservation.status !== "CONFIRMED") {
     return { ok: false, message: "Only confirmed reservations can be checked in." };
+  }
+  if ((reservation.check_in as string) > todayInTz(viewer.property.timezone)) {
+    return { ok: false, message: "Tanggal kedatangan belum tiba. Check-in hanya pada hari H." };
   }
 
   const { error } = await supabase
@@ -560,6 +643,8 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
       .slice(0, 8)
       .map((guest) => ({
         id: guest.id,
+        title: guest.title,
+        nationality: guest.nationality,
         full_name: guest.full_name,
         phone: guest.phone,
         email: guest.email,
@@ -576,7 +661,7 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
   const like = `%${safe}%`;
   const { data, error } = await supabase
     .from("guests")
-    .select("id, full_name, phone, email, id_number, is_blacklisted, blacklist_reason")
+    .select("id, title, nationality, full_name, phone, email, id_number, is_blacklisted, blacklist_reason")
     .eq("property_id", viewer.property.id)
     .or(`full_name.ilike.${like},phone.ilike.${like},id_number.ilike.${like}`)
     .limit(8);
@@ -595,6 +680,8 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
 
   return data.map((guest) => ({
     id: guest.id as string,
+    title: (guest.title as GuestTitle) ?? "Mr.",
+    nationality: (guest.nationality as string) ?? "INA",
     full_name: guest.full_name as string,
     phone: (guest.phone as string | null) ?? null,
     email: (guest.email as string | null) ?? null,
@@ -742,4 +829,49 @@ export async function toggleGuestBlacklist(_prev: ActionState, formData: FormDat
     ok: true,
     message: blacklisted ? "Tamu ditandai BLACKLIST." : "Status blacklist tamu dicabut.",
   };
+}
+
+/**
+ * Manual 6 PM release: the room is handed back when a 6 PM Release booking
+ * never showed up. Enforced server-side so a stale tab cannot release early.
+ */
+export async function releaseSixPmRoom(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("fo.actions");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const reservationId = readText(formData, "reservationId");
+  if (!reservationId) return { ok: false, message: "Reservasi tidak ditemukan." };
+
+  const { data: reservation } = await supabase
+    .from("reservations")
+    .select("id, code, status, guarantee_type, check_in")
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!reservation) return { ok: false, message: "Reservasi tidak ditemukan." };
+  if (reservation.status !== "CONFIRMED") {
+    return { ok: false, message: "Hanya reservasi CONFIRMED yang dapat dirilis." };
+  }
+  if (reservation.guarantee_type !== "SIX_PM_RELEASE") {
+    return { ok: false, message: "Reservasi ini bukan 6 PM Release." };
+  }
+
+  const today = todayInTz(viewer.property.timezone);
+  if ((reservation.check_in as string) > today) {
+    return { ok: false, message: "Tanggal kedatangan belum tiba." };
+  }
+  if (minutesInTz(viewer.property.timezone) < SIX_PM_CUTOFF_MINUTES) {
+    return { ok: false, message: "Rilis kamar hanya setelah 18:00 waktu properti." };
+  }
+
+  const { error } = await supabase
+    .from("reservations")
+    .update({ status: "CANCELLED" })
+    .eq("id", reservationId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateStay(reservationId);
+  return { ok: true, message: `${reservation.code} dirilis. Kamar kembali siap dijual.` };
 }

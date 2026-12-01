@@ -256,6 +256,8 @@ function guest(
   return {
     id,
     property_id: PROPERTY_ID,
+    title: extra.title ?? "Mr.",
+    nationality: extra.nationality ?? "INA",
     full_name: name,
     phone,
     email,
@@ -270,8 +272,11 @@ function guest(
 const guests: Guest[] = [
   guest("g-1", "Budi Santoso", "+628112345671", "budi.santoso@gmail.com"),
   guest("g-2", "Siti Rahma", "+628112345672"),
-  guest("g-3", "Andi Wijaya", "+628112345673", "andi.w@corp.co.id"),
-  guest("g-4", "Maya Kartika", "+628112345674"),
+  guest("g-3", "Andi Wijaya", "+628112345673", "andi.w@corp.co.id", {
+    title: "Mr.",
+    nationality: "SGP",
+  }),
+  guest("g-4", "Maya Kartika", "+628112345674", null, { title: "Mrs.", nationality: "INA" }),
   guest("g-5", "Rizky Pratama", "+628112345675"),
   guest("g-6", "Nadia Islami", "+628112345676"),
   guest("g-7", "Hendra Gunawan", "+628112345677"),
@@ -286,6 +291,10 @@ const guests: Guest[] = [
     id_number: "3404123456780001",
     is_blacklisted: true,
     blacklist_reason: "Meninggalkan tagihan Rp 1.850.000 pada kunjungan sebelumnya.",
+  }),
+  guest("g-17", "Sari Wulandari", "+628112345686", null, {
+    title: "Ms.",
+    nationality: "INA",
   }),
   guest("g-16", "Budi Santoso", "+628119988771", "budi.s@gmail.com", {
     id_number: "3404123456780099",
@@ -304,6 +313,8 @@ interface Seed {
   source: Reservation["source"];
   otaName?: string;
   status: Reservation["status"];
+  guaranteeType?: Reservation["guarantee_type"];
+  segment?: Reservation["segment"];
   rate: number;
   adults?: number;
   notes?: string;
@@ -351,6 +362,8 @@ function reservationFromSeed(seed: Seed): Reservation {
     source: seed.source,
     ota_name: seed.otaName ?? null,
     status: seed.status,
+    guarantee_type: seed.guaranteeType ?? "GUARANTEED",
+    segment: seed.segment ?? (seed.source === "OTA" ? "OTA" : "WALK_IN"),
     room_rate: seed.rate,
     room_total: charges.roomTotal,
     service_charge: charges.serviceCharge,
@@ -400,6 +413,7 @@ export function createDemoDataset(): Dataset {
       checkOut: addDays(today, 1),
       source: "WALK_IN",
       status: "CONFIRMED",
+      guaranteeType: "SIX_PM_RELEASE",
       rate: 332500,
       adults: 1,
       notes: "Walk-in from lobby, asking for late check-out.",
@@ -414,6 +428,7 @@ export function createDemoDataset(): Dataset {
       checkOut: addDays(today, 3),
       source: "DIRECT_WA",
       status: "CONFIRMED",
+      segment: "CORPORATE",
       rate: 427500,
       notes: "Corporate rate, invoice to PT Sinar Abadi.",
     },
@@ -428,6 +443,7 @@ export function createDemoDataset(): Dataset {
       source: "OTA",
       otaName: "Booking.com",
       status: "CONFIRMED",
+      segment: "VIP",
       rate: 575000,
       externalRef: "BDC-7712034",
     },
@@ -600,6 +616,37 @@ export function createDemoDataset(): Dataset {
       rate: 600000,
       checkedInAt: `${addDays(today, -4)}T06:10:00.000Z`,
       externalRef: "BDC-7711980",
+    },
+    // 6 PM Release no-show from yesterday: the desk can release the room.
+    {
+      id: "res-19",
+      code: "BKG-WI-0397",
+      guestId: "g-17",
+      roomId: "room-206",
+      roomTypeId: "rt-sup",
+      checkIn: addDays(today, -1),
+      checkOut: addDays(today, 1),
+      source: "WALK_IN",
+      status: "CONFIRMED",
+      guaranteeType: "SIX_PM_RELEASE",
+      rate: 427500,
+      notes: "Tamu belum tiba sampai 18:00 — kamar dapat dirilis.",
+    },
+    // Advance booking without a physical room yet (Unassigned).
+    {
+      id: "res-18",
+      code: "BKG-WA-0416",
+      guestId: "g-16",
+      roomId: null,
+      roomTypeId: "rt-dlx",
+      checkIn: addDays(today, 4),
+      checkOut: addDays(today, 7),
+      source: "DIRECT_WA",
+      status: "CONFIRMED",
+      segment: "VIP",
+      guaranteeType: "TENTATIVE",
+      rate: 585000,
+      notes: "Advance booking via WhatsApp — assign room closer to arrival.",
     },
     // Unpaid check-out left as Tagihan Gantung for Finance.
     {

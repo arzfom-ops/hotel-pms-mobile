@@ -81,6 +81,7 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     code: reservation.code,
     guestName: guest?.full_name ?? "Guest",
     guestPhone: guest?.phone ?? null,
+    guestIdNumber: guest?.id_number ?? null,
     source: reservation.source,
     otaName: reservation.ota_name,
     roomId: reservation.room_id,
@@ -95,6 +96,8 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     totalCredits: credits,
     balanceDue: Math.max(0, Math.round((chargesTotal - credits) * 100) / 100),
     status: reservation.status,
+    guaranteeType: reservation.guarantee_type ?? "GUARANTEED",
+    segment: reservation.segment ?? "WALK_IN",
     notes: reservation.notes,
     hasOtaCollect,
     mealPlanCode: reservation.meal_plan_code || "RO",
@@ -102,20 +105,93 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
   };
 }
 
-export function buildDashboard(dataset: Dataset, today: string): DashboardData {
+export interface DashboardFilters {
+  arrivals: { date: string; upcoming: boolean };
+  inHouse: { date: string };
+  departures: { date: string };
+}
+
+export function defaultDashboardFilters(today: string): DashboardFilters {
+  return {
+    arrivals: { date: today, upcoming: false },
+    inHouse: { date: today },
+    departures: { date: today },
+  };
+}
+
+export function buildDashboard(
+  dataset: Dataset,
+  today: string,
+  filters: DashboardFilters = defaultDashboardFilters(today),
+): DashboardData {
   const sellableRooms = dataset.rooms.filter((room) => room.status !== "OUT_OF_ORDER");
   const occupied = dataset.rooms.filter((room) => room.status === "OCCUPIED").length;
-  const arrivals = dataset.reservations
-    .filter((reservation) => reservation.status === "CONFIRMED" && reservation.check_in <= today)
-    .map((reservation) => cardFor(dataset, reservation))
-    .sort((a, b) => a.checkIn.localeCompare(b.checkIn));
-  const inHouse = dataset.reservations
-    .filter((reservation) => reservation.status === "IN_HOUSE" && reservation.check_out > today)
-    .map((reservation) => cardFor(dataset, reservation))
-    .sort((a, b) => a.checkOut.localeCompare(b.checkOut));
-  const departures = dataset.reservations
-    .filter((reservation) => reservation.status === "IN_HOUSE" && reservation.check_out <= today)
-    .map((reservation) => cardFor(dataset, reservation));
+
+  const byCheckIn = (a: ReservationCard, b: ReservationCard) =>
+    a.checkIn.localeCompare(b.checkIn) || a.guestName.localeCompare(b.guestName);
+  const byCheckOut = (a: ReservationCard, b: ReservationCard) =>
+    a.checkOut.localeCompare(b.checkOut) || a.guestName.localeCompare(b.guestName);
+
+  // Arrivals keep overdue confirmed bookings on the desk's radar (`check_in <= date`)
+  // so a no-show from yesterday is never silently forgotten.
+  const arrivalCards = (date: string, upcoming: boolean) =>
+    dataset.reservations
+      .filter(
+        (reservation) =>
+          reservation.status === "CONFIRMED" &&
+          (upcoming ? reservation.check_in >= date : reservation.check_in <= date),
+      )
+      .map((reservation) => cardFor(dataset, reservation))
+      .sort(byCheckIn);
+
+  const inHouseCards = (date: string) =>
+    dataset.reservations
+      .filter(
+        (reservation) =>
+          reservation.status === "IN_HOUSE" &&
+          reservation.check_in <= date &&
+          reservation.check_out > date,
+      )
+      .map((reservation) => cardFor(dataset, reservation))
+      .sort(byCheckOut);
+
+  const departureCards = (date: string) =>
+    dataset.reservations
+      .filter((reservation) => reservation.status === "IN_HOUSE" && reservation.check_out <= date)
+      .map((reservation) => cardFor(dataset, reservation))
+      .sort(byCheckOut);
+
+  const tabs = {
+    arrivals: {
+      date: filters.arrivals.date,
+      upcoming: filters.arrivals.upcoming,
+      cards: arrivalCards(filters.arrivals.date, filters.arrivals.upcoming),
+    },
+    inHouse: { date: filters.inHouse.date, upcoming: false, cards: inHouseCards(filters.inHouse.date) },
+    departures: {
+      date: filters.departures.date,
+      upcoming: false,
+      cards: departureCards(filters.departures.date),
+    },
+  };
+
+  const arrivals = arrivalCards(today, false);
+  const inHouse = inHouseCards(today);
+  const departures = departureCards(today);
+
+  // Anti-overlap room filter source: every stay that still holds a room.
+  const reservationBlocks = dataset.reservations
+    .filter(
+      (reservation) =>
+        reservation.room_id !== null &&
+        (reservation.status === "CONFIRMED" || reservation.status === "IN_HOUSE"),
+    )
+    .map((reservation) => ({
+      reservationId: reservation.id,
+      roomId: reservation.room_id as string,
+      checkIn: reservation.check_in,
+      checkOut: reservation.check_out,
+    }));
   const dirtyRooms = dataset.rooms
     .filter((room) => room.status === "DIRTY" || room.status === "CLEANING")
     .map((room) => ({
@@ -162,6 +238,8 @@ export function buildDashboard(dataset: Dataset, today: string): DashboardData {
     arrivals,
     inHouse,
     departures,
+    tabs,
+    reservationBlocks,
     dirtyRooms,
     rooms: buildRoomRows(dataset, today),
     roomTypes: dataset.roomTypes,

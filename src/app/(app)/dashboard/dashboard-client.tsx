@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
+  AlarmClock,
   ArrowRight,
   BadgeCheck,
   BedDouble,
@@ -10,6 +12,7 @@ import {
   CalendarRange,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ClipboardList,
   Coffee,
@@ -32,30 +35,23 @@ import {
   Wallet,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
-import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge, SourceBadge, roomStatusMeta } from "@/components/ui/badge";
-import { Chip, EmptyState, Field, ProgressBar } from "@/components/ui/primitives";
-import {
-  iconButtonClass,
-  inputClass,
-  labelClass,
-  primaryButton,
-  secondaryButton,
-} from "@/components/styles";
+import { Chip, EmptyState, ProgressBar } from "@/components/ui/primitives";
+import { iconButtonClass, primaryButton, secondaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
-import {
-  addDays,
-  formatDateShort,
-  formatIDR,
-  longToday,
-  nightsBetween,
-  shiftLabel,
-} from "@/lib/format";
-import { computeCharges } from "@/lib/charges";
-import { checkIn, checkOut, createBooking, searchGuests } from "@/app/actions/bookings";
-import type { DashboardData, GuestMatch, MealPlan, ReservationCard } from "@/lib/types";
+import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
+import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
+import type { DashboardData, ReservationCard } from "@/lib/types";
+import { ReservationModal } from "./reservation-modal";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
+export type DashboardTabKey = Filter;
+
+const DATE_TABS: { key: "arrivals" | "inHouse" | "departures"; label: string }[] = [
+  { key: "arrivals", label: "Kedatangan" },
+  { key: "inHouse", label: "In-House" },
+  { key: "departures", label: "Keberangkatan" },
+];
 
 const FILTERS: { key: Filter; label: string; icon: typeof Luggage | null }[] = [
   { key: "arrivals", label: "Arrivals", icon: Luggage },
@@ -68,15 +64,30 @@ export function DashboardClient({
   data,
   permissions,
   initialBookingOpen = false,
+  initialTab = "arrivals",
 }: {
   data: DashboardData;
   permissions: string[];
   initialBookingOpen?: boolean;
+  initialTab?: Filter;
 }) {
-  const [filter, setFilter] = useState<Filter>("arrivals");
+  const [filter, setFilter] = useState<Filter>(initialTab);
   const [bookingOpen, setBookingOpen] = useState(initialBookingOpen);
   const [query, setQuery] = useState("");
+  const [nowMinutes, setNowMinutes] = useState<number | null>(null);
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
   const canBook = can(permissions, "fo.actions");
+
+  // Property-local clock for the 6 PM release badge. Computed after mount so the
+  // server HTML and the first client render agree.
+  useEffect(() => {
+    const tick = () => setNowMinutes(minutesInTz(data.property.timezone));
+    tick();
+    const timer = setInterval(tick, 60_000);
+    return () => clearInterval(timer);
+  }, [data.property.timezone]);
+  const isPastSixPm = nowMinutes !== null && nowMinutes >= 18 * 60;
 
   const needle = query.trim().toLowerCase();
   const filterCards = (cards: ReservationCard[]) =>
@@ -89,7 +100,9 @@ export function DashboardClient({
         )
       : cards;
 
-  const cards = filterCards(data[filter === "dirty" ? "arrivals" : filter]);
+  const activeDateTab = filter === "dirty" ? null : filter;
+  const activeTab = activeDateTab ? data.tabs[activeDateTab] : null;
+  const cards = filterCards(activeTab?.cards ?? []);
   const dirtyRooms = needle
     ? data.dirtyRooms.filter((room) =>
         [room.roomNumber, room.roomTypeName, `lantai ${room.floor}`]
@@ -98,6 +111,36 @@ export function DashboardClient({
           .includes(needle),
       )
     : data.dirtyRooms;
+
+  const tabCount = (key: Filter) => (key === "dirty" ? data.counts.dirty : data.tabs[key].cards.length);
+
+  const dashboardUrl = (
+    tab: Filter,
+    patch: { date?: string; upcoming?: boolean } = {},
+  ): string => {
+    const params = new URLSearchParams({
+      tab,
+      arrival: tab === "arrivals" && patch.date ? patch.date : data.tabs.arrivals.date,
+      inhouse: tab === "inHouse" && patch.date ? patch.date : data.tabs.inHouse.date,
+      departure: tab === "departures" && patch.date ? patch.date : data.tabs.departures.date,
+    });
+    const upcoming =
+      tab === "arrivals" ? patch.upcoming ?? data.tabs.arrivals.upcoming : data.tabs.arrivals.upcoming;
+    if (upcoming) params.set("upcoming", "1");
+    return `/dashboard?${params.toString()}`;
+  };
+
+  const selectTab = (next: Filter) => {
+    setFilter(next);
+    window.history.replaceState(null, "", dashboardUrl(next));
+  };
+
+  const changeTabDate = (
+    tab: "arrivals" | "inHouse" | "departures",
+    patch: { date?: string; upcoming?: boolean },
+  ) => {
+    startTransition(() => router.replace(dashboardUrl(tab, patch), { scroll: false }));
+  };
 
   const channelMix = [
     { key: "OTA", label: "OTA", value: data.arrivals.filter((card) => card.source === "OTA").length, dot: "bg-secondary" },
@@ -275,7 +318,8 @@ export function DashboardClient({
         </div>
 
         {/* Filter strip */}
-        <div className="mb-space-md flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm md:flex-row md:items-center md:justify-between">
+        <div className="mb-space-md flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm">
+          <div className="flex flex-col gap-space-sm md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0">
             {FILTERS.map((item) => {
               const active = filter === item.key;
@@ -283,7 +327,7 @@ export function DashboardClient({
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setFilter(item.key)}
+                  onClick={() => selectTab(item.key)}
                   aria-pressed={active}
                   className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-label-md transition-all ${
                     active
@@ -301,7 +345,7 @@ export function DashboardClient({
                           : "bg-surface-container text-on-surface-variant"
                     }`}
                   >
-                    {data.counts[item.key]}
+                    {tabCount(item.key)}
                   </span>
                 </button>
               );
@@ -313,10 +357,22 @@ export function DashboardClient({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Cari nama, kamar, ID…"
+              placeholder="Cari nama tamu atau kode booking…"
               className="h-9 w-full rounded-lg bg-surface-container-low pl-8 pr-3 text-body-sm text-on-surface outline-none placeholder:text-outline focus:ring-1 focus:ring-primary"
             />
           </div>
+          </div>
+          {activeDateTab && activeTab ? (
+            <TabDateBar
+              tab={activeDateTab}
+              date={activeTab.date}
+              upcoming={activeTab.upcoming}
+              today={data.today}
+              pending={pending}
+              onDate={(date) => changeTabDate(activeDateTab, { date })}
+              onUpcoming={(upcoming) => changeTabDate("arrivals", { upcoming })}
+            />
+          ) : null}
         </div>
 
         {/* Split: action desk + station panel */}
@@ -361,7 +417,14 @@ export function DashboardClient({
             ) : (
               <div className="flex flex-col gap-space-sm">
                 {cards.map((card) => (
-                  <StayCard key={card.id} card={card} tab={filter} permissions={permissions} />
+                  <StayCard
+                    key={card.id}
+                    card={card}
+                    tab={filter}
+                    permissions={permissions}
+                    today={data.today}
+                    isPastSixPm={isPastSixPm}
+                  />
                 ))}
               </div>
             )}
@@ -578,7 +641,7 @@ export function DashboardClient({
         {FILTERS.map((item) => {
           const Icon = item.icon;
           return (
-            <Chip key={item.key} active={filter === item.key} onClick={() => setFilter(item.key)}>
+            <Chip key={item.key} active={filter === item.key} onClick={() => selectTab(item.key)}>
               {Icon ? (
                 <Icon
                   className={`h-4 w-4 ${filter === item.key ? "text-on-primary" : "text-outline"}`}
@@ -591,11 +654,23 @@ export function DashboardClient({
                   }`}
                 />
               )}
-              {item.label} ({data.counts[item.key]})
+              {item.label} ({tabCount(item.key)})
             </Chip>
           );
         })}
       </div>
+
+      {activeDateTab && activeTab ? (
+        <TabDateBar
+          tab={activeDateTab}
+          date={activeTab.date}
+          upcoming={activeTab.upcoming}
+          today={data.today}
+          pending={pending}
+          onDate={(date) => changeTabDate(activeDateTab, { date })}
+          onUpcoming={(upcoming) => changeTabDate("arrivals", { upcoming })}
+        />
+      ) : null}
 
       {/* Occupancy glance */}
       <div className="flex w-full flex-col gap-2 rounded-xl bg-surface-container-lowest p-3 shadow-sm">
@@ -656,13 +731,20 @@ export function DashboardClient({
       ) : (
         <div className="flex flex-col gap-3">
           {cards.map((card) => (
-            <StayCard key={card.id} card={card} tab={filter} permissions={permissions} />
+            <StayCard
+              key={card.id}
+              card={card}
+              tab={filter}
+              permissions={permissions}
+              today={data.today}
+              isPastSixPm={isPastSixPm}
+            />
           ))}
         </div>
       )}
       </div>
 
-      <QuickBookingSheet data={data} open={bookingOpen} onClose={() => setBookingOpen(false)} />
+      <ReservationModal data={data} open={bookingOpen} onClose={() => setBookingOpen(false)} />
     </div>
   );
 }
@@ -671,13 +753,26 @@ function StayCard({
   card,
   tab,
   permissions,
+  today,
+  isPastSixPm,
 }: {
   card: ReservationCard;
   tab: Filter;
   permissions: string[];
+  today: string;
+  isPastSixPm: boolean;
 }) {
   const canOperate = can(permissions, "fo.actions");
   const settled = card.balanceDue <= 0 || card.hasOtaCollect;
+  const unassigned = !card.roomId && card.status === "CONFIRMED";
+  const releaseDue =
+    tab === "arrivals" &&
+    card.status === "CONFIRMED" &&
+    card.guaranteeType === "SIX_PM_RELEASE" &&
+    card.checkIn <= today &&
+    isPastSixPm;
+  const missingKtp = card.status === "IN_HOUSE" && !card.guestIdNumber;
+  const futureArrival = tab === "arrivals" && card.checkIn > today;
   const deposit = Math.max(0, Math.round(card.totalCredits - card.paidAmount));
   const showDeposit = deposit > 0 && !settled && !card.hasOtaCollect;
 
@@ -704,11 +799,58 @@ function StayCard({
         <SourceBadge source={card.source} otaName={card.otaName} />
       </div>
 
+      {unassigned ||
+      releaseDue ||
+      missingKtp ||
+      card.guaranteeType !== "GUARANTEED" ||
+      card.segment !== "WALK_IN" ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {unassigned ? (
+            <Badge tone="amber">
+              <ShieldAlert className="h-3 w-3" /> Belum Ada Kamar
+            </Badge>
+          ) : null}
+          {card.guaranteeType === "SIX_PM_RELEASE" ? (
+            <Badge tone={releaseDue ? "rose" : "slate"}>
+              <AlarmClock className="h-3 w-3" /> 6 PM Release
+            </Badge>
+          ) : null}
+          {card.guaranteeType === "TENTATIVE" ? <Badge tone="slate">Tentative</Badge> : null}
+          {card.segment === "VIP" ? <Badge tone="violet">VIP</Badge> : null}
+          {card.segment === "CORPORATE" ? <Badge tone="indigo">Corporate</Badge> : null}
+          {missingKtp ? (
+            <Badge tone="slate">
+              <UserCheck className="h-3 w-3" /> KTP belum diisi
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
+
+      {releaseDue ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-error-container px-2.5 py-1.5 text-on-error-container">
+          <span className="flex items-center gap-1.5 text-label-sm font-bold">
+            <AlarmClock className="h-4 w-4" /> Lewat 18:00 — tamu 6 PM Release belum datang
+          </span>
+          {canOperate ? (
+            <ActionForm
+              action={releaseSixPmRoom}
+              className="flex-shrink-0"
+              submitLabel="Rilis Kamar"
+              pendingLabel="Merilis…"
+              submitClassName="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-error px-3 text-label-sm text-on-error transition hover:opacity-90 disabled:opacity-60"
+              confirmMessage={`Rilis kamar untuk ${card.guestName} (${card.code})? Reservasi akan dibatalkan.`}
+            >
+              <input type="hidden" name="reservationId" value={card.id} />
+            </ActionForm>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2 text-on-surface">
         <div className="inline-flex items-center gap-1.5 rounded-lg bg-surface-container-low px-2.5 py-1">
           <DoorOpen className="h-4 w-4 text-primary" strokeWidth={1.9} />
           <span className="text-label-md">
-            {card.roomNumber} • {card.roomTypeName}
+            {card.roomId ? card.roomNumber : "Unassigned"} • {card.roomTypeName}
           </span>
         </div>
         <div className="inline-flex items-center gap-1 rounded-lg bg-surface-container-low px-2 py-1 text-on-surface-variant">
@@ -768,7 +910,7 @@ function StayCard({
       ) : null}
 
       <div className="flex items-center gap-2 pt-1">
-        {tab === "arrivals" && canOperate ? (
+        {tab === "arrivals" && canOperate && !futureArrival ? (
           <ActionForm
             action={checkIn}
             className="flex-1"
@@ -796,9 +938,10 @@ function StayCard({
           </ActionForm>
         ) : null}
 
-        {tab === "inHouse" || !canOperate ? (
+        {tab === "inHouse" || !canOperate || futureArrival ? (
           <Link href={`/reservations/${card.id}`} className={`${primaryButton} flex-1`}>
-            Buka Folio <ChevronRight className="h-4 w-4" />
+            {futureArrival ? "Buka Folio (belum hari-H)" : "Buka Folio"}{" "}
+            <ChevronRight className="h-4 w-4" />
           </Link>
         ) : null}
 
@@ -888,398 +1031,85 @@ function BreakfastListCard({ data }: { data: DashboardData }) {
   );
 }
 
-function QuickBookingSheet({ data, open, onClose }: { data: DashboardData; open: boolean; onClose: () => void }) {
-  const cleanRooms = useMemo(
-    () => data.rooms.filter((room) => room.status === "CLEAN" || room.status === "DIRTY"),
-    [data.rooms],
-  );
-  const [source, setSource] = useState<"WALK_IN" | "DIRECT_WA" | "OTA">("WALK_IN");
-  const [roomId, setRoomId] = useState(cleanRooms[0]?.id ?? "");
-  const [checkInDate, setCheckInDate] = useState(data.today);
-  const [checkOutDate, setCheckOutDate] = useState(addDays(data.today, 1));
-  const selectedRoom = cleanRooms.find((room) => room.id === roomId) ?? cleanRooms[0];
-  const [rate, setRate] = useState(String(selectedRoom?.roomType.base_rate ?? 0));
-  const [adults, setAdults] = useState(2);
-  const defaultMealPlan: MealPlan | undefined =
-    data.mealPlans.find((plan) => plan.is_default) ?? data.mealPlans[0];
-  const [mealPlanId, setMealPlanId] = useState(defaultMealPlan?.id ?? "");
-
-  const [guestName, setGuestName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [idNumber, setIdNumber] = useState("");
-  const [guestId, setGuestId] = useState("");
-  const [selectedGuest, setSelectedGuest] = useState<GuestMatch | null>(null);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [matches, setMatches] = useState<GuestMatch[]>([]);
-  const [searching, setSearching] = useState(false);
-
-  useEffect(() => {
-    if (selectedGuest || searchTerm.trim().length < 2) {
-      setMatches([]);
-      setSearching(false);
-      return;
-    }
-    let active = true;
-    setSearching(true);
-    const timer = setTimeout(async () => {
-      const result = await searchGuests(searchTerm);
-      if (!active) return;
-      setMatches(result);
-      setSearching(false);
-    }, 350);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [searchTerm, selectedGuest]);
-
-  const clearSelection = () => {
-    setSelectedGuest(null);
-    setGuestId("");
-  };
-
-  const applyGuest = (match: GuestMatch) => {
-    setSelectedGuest(match);
-    setGuestId(match.id);
-    setGuestName(match.full_name);
-    setPhone(match.phone ?? "");
-    setEmail(match.email ?? "");
-    setIdNumber(match.id_number ?? "");
-    setMatches([]);
-    setSearchTerm("");
-  };
-
-  const nights = nightsBetween(checkInDate || data.today, checkOutDate || addDays(data.today, 1));
-  const preview = computeCharges(Number(rate) || 0, nights, {
-    pb1Rate: data.property.pb1_rate,
-    serviceChargeEnabled: data.property.service_charge_enabled,
-    serviceChargeRate: data.property.service_charge_rate,
-    taxMode: data.property.tax_mode,
-  });
-  const selectedMealPlan = data.mealPlans.find((plan) => plan.id === mealPlanId) ?? defaultMealPlan;
-  const breakfastPax = selectedMealPlan?.includes_breakfast ? Math.max(1, adults) : 0;
-  const breakfastAllocation = selectedMealPlan?.includes_breakfast
-    ? Math.min(
-        preview.total,
-        Math.round(selectedMealPlan.breakfast_rate_per_pax * Math.max(1, adults) * nights * 100) / 100,
-      )
-    : 0;
+function TabDateBar({
+  tab,
+  date,
+  upcoming,
+  today,
+  pending,
+  onDate,
+  onUpcoming,
+}: {
+  tab: "arrivals" | "inHouse" | "departures";
+  date: string;
+  upcoming: boolean;
+  today: string;
+  pending: boolean;
+  onDate: (date: string) => void;
+  onUpcoming: (upcoming: boolean) => void;
+}) {
+  const isToday = date === today;
+  const label = DATE_TABS.find((item) => item.key === tab)?.label ?? "";
 
   return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      title="Booking Baru"
-      subtitle={`${data.property.name} • ${data.today}`}
-    >
-      <ActionForm
-        action={createBooking}
-        submitLabel="Simpan Reservasi"
-        pendingLabel="Menyimpan…"
-        className="space-y-3.5"
+    <div className="flex flex-wrap items-center gap-2 border-t border-surface-container pt-2">
+      <span className="text-label-sm font-bold uppercase tracking-wider text-on-surface-variant">
+        {label} • {formatDate(date)}
+      </span>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-label="Hari sebelumnya"
+          onClick={() => onDate(addDays(date, -1))}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-container-low text-on-surface transition hover:bg-surface-container"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <input
+          type="date"
+          value={date}
+          onChange={(event) => {
+            if (event.target.value) onDate(event.target.value);
+          }}
+          aria-label={`Tanggal ${label}`}
+          className="h-8 rounded-lg bg-surface-container-low px-2 text-label-md text-on-surface outline-none focus:ring-1 focus:ring-primary"
+        />
+        <button
+          type="button"
+          aria-label="Hari berikutnya"
+          onClick={() => onDate(addDays(date, 1))}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-container-low text-on-surface transition hover:bg-surface-container"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => onDate(today)}
+        disabled={isToday}
+        className={`h-8 rounded-lg px-3 text-label-sm transition ${
+          isToday
+            ? "bg-primary-fixed text-on-primary-fixed"
+            : "bg-surface-container-low text-on-surface-variant hover:text-on-surface"
+        }`}
       >
-        <div>
-          <span className={labelClass}>Sumber</span>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface-container-low p-1">
-            {[
-              { key: "WALK_IN", label: "Walk-in" },
-              { key: "DIRECT_WA", label: "Direct WA" },
-              { key: "OTA", label: "OTA" },
-            ].map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => setSource(option.key as typeof source)}
-                className={`h-9 rounded-lg text-label-md transition ${
-                  source === option.key
-                    ? "bg-surface-container-lowest text-primary shadow-sm"
-                    : "text-on-surface-variant"
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <input type="hidden" name="source" value={source} />
-        </div>
-
-        <input type="hidden" name="guestId" value={guestId} />
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Nama tamu">
-            <input
-              className={inputClass}
-              name="guestName"
-              placeholder="Budi Santoso"
-              value={guestName}
-              onChange={(event) => {
-                clearSelection();
-                setGuestName(event.target.value);
-                setSearchTerm(event.target.value);
-              }}
-              autoComplete="off"
-              required
-            />
-          </Field>
-          <Field label="Telepon / WA">
-            <input
-              className={inputClass}
-              name="phone"
-              inputMode="tel"
-              placeholder="0812…"
-              value={phone}
-              onChange={(event) => {
-                clearSelection();
-                setPhone(event.target.value);
-                setSearchTerm(event.target.value);
-              }}
-              autoComplete="off"
-            />
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="No. KTP / Passport">
-            <input
-              className={inputClass}
-              name="idNumber"
-              placeholder="3404…"
-              value={idNumber}
-              onChange={(event) => {
-                clearSelection();
-                setIdNumber(event.target.value);
-                setSearchTerm(event.target.value);
-              }}
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Email (opsional)">
-            <input
-              className={inputClass}
-              type="email"
-              name="email"
-              placeholder="tamu@email.com"
-              value={email}
-              onChange={(event) => {
-                clearSelection();
-                setEmail(event.target.value);
-              }}
-              autoComplete="off"
-            />
-          </Field>
-        </div>
-
-        {selectedGuest ? (
-          <div className="flex items-start gap-2 rounded-xl bg-tertiary-fixed/60 px-3 py-2 text-label-md text-on-tertiary-fixed">
-            <UserCheck className="mt-0.5 h-4 w-4 flex-shrink-0" />
-            <span>
-              Terhubung ke tamu lama <strong>{selectedGuest.full_name}</strong> ({selectedGuest.stayCount}x menginap).
-              Data akan dipakai ulang, bukan membuat baris tamu baru.
-            </span>
-          </div>
-        ) : null}
-
-        {selectedGuest?.is_blacklisted ? (
-          <div className="flex items-start gap-2 rounded-xl bg-error-container px-3 py-2 text-label-md text-on-error-container">
-            <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
-            <span>
-              <strong>BLACKLIST</strong> — {selectedGuest.blacklist_reason ?? "Tanpa alasan tercatat."}
-            </span>
-          </div>
-        ) : null}
-
-        {!selectedGuest && (searching || matches.length > 0) ? (
-          <div className="overflow-hidden rounded-xl border border-surface-container bg-surface-container-lowest">
-            <div className="flex items-center justify-between bg-surface-container-low px-3 py-1.5 text-label-sm text-on-surface-variant">
-              <span>{searching ? "Mencari tamu…" : `${matches.length} tamu cocok`}</span>
-              <span>Klik untuk pakai data lama</span>
-            </div>
-            {matches.map((match) => (
-              <button
-                key={match.id}
-                type="button"
-                onClick={() => applyGuest(match)}
-                className="flex w-full items-start justify-between gap-2 border-t border-surface-container px-3 py-2 text-left transition hover:bg-surface-container-low"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-label-lg text-on-surface">{match.full_name}</p>
-                  <p className="truncate text-label-sm text-on-surface-variant">
-                    {match.phone ?? "Tanpa telepon"}
-                    {match.id_number ? ` • ${match.id_number}` : ""}
-                  </p>
-                  {match.is_blacklisted && match.blacklist_reason ? (
-                    <p className="mt-0.5 text-[10px] font-semibold text-error">{match.blacklist_reason}</p>
-                  ) : null}
-                </div>
-                <div className="flex flex-shrink-0 flex-col items-end gap-1">
-                  <Badge tone="slate">{match.stayCount}x menginap</Badge>
-                  {match.is_blacklisted ? <Badge tone="rose">BLACKLIST</Badge> : null}
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {source === "OTA" ? (
-          <Field label="Nama OTA">
-            <input className={inputClass} name="otaName" placeholder="Traveloka / Booking.com" required />
-          </Field>
-        ) : null}
-
-        <Field label="Kamar">
-          <select
-            className={inputClass}
-            name="roomId"
-            value={roomId}
-            onChange={(event) => {
-              setRoomId(event.target.value);
-              const room = cleanRooms.find((item) => item.id === event.target.value);
-              if (room) setRate(String(room.roomType.base_rate));
-            }}
-            required
-          >
-            {cleanRooms.map((room) => (
-              <option key={room.id} value={room.id}>
-                {room.room_number} · {room.roomType.name} ({formatIDR(room.roomType.base_rate)})
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Check-in">
-            <input
-              className={inputClass}
-              type="date"
-              name="checkIn"
-              value={checkInDate}
-              onChange={(event) => setCheckInDate(event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Check-out">
-            <input
-              className={inputClass}
-              type="date"
-              name="checkOut"
-              value={checkOutDate}
-              onChange={(event) => setCheckOutDate(event.target.value)}
-              required
-            />
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Rate plan (opsional)">
-            <select className={inputClass} name="ratePlanId" defaultValue="">
-              <option value="">Tanpa rate plan</option>
-              {data.ratePlans.map((plan) => (
-                <option key={plan.id} value={plan.id}>
-                  {plan.code} • {plan.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Meal plan">
-            <select
-              className={inputClass}
-              name="mealPlanId"
-              value={mealPlanId}
-              onChange={(event) => setMealPlanId(event.target.value)}
-            >
-              {data.mealPlans.length === 0 ? (
-                <option value="">RO • Room Only</option>
-              ) : (
-                data.mealPlans.map((plan) => (
-                  <option key={plan.id} value={plan.id}>
-                    {plan.code} • {plan.name}
-                  </option>
-                ))
-              )}
-            </select>
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Tarif / malam">
-            <input
-              className={inputClass}
-              name="roomRate"
-              inputMode="numeric"
-              value={rate}
-              onChange={(event) => setRate(event.target.value.replace(/[^\d]/g, ""))}
-              required
-            />
-          </Field>
-          <Field label="Dewasa" hint="Pengali breakfast pax (anak tidak menambah).">
-            <input
-              className={inputClass}
-              type="number"
-              name="adults"
-              min={1}
-              value={adults}
-              onChange={(event) => setAdults(Math.max(1, Math.round(Number(event.target.value) || 1)))}
-            />
-          </Field>
-          <Field label="Deposit">
-            <input className={inputClass} name="deposit" inputMode="numeric" placeholder="0" />
-          </Field>
-        </div>
-
-        <div className="rounded-xl bg-surface-container-low p-3">
-          <div className="flex items-center justify-between gap-2 text-label-sm text-on-surface-variant">
-            <span>
-              {nights} malam • {data.property.tax_mode.toLowerCase()}
-            </span>
-            <span>
-              PB1 {data.property.pb1_rate}% • SC{" "}
-              {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"}
-            </span>
-          </div>
-          <dl className="mt-2 space-y-1 text-body-sm">
-            <div className="flex justify-between text-on-surface-variant">
-              <dt>Total kamar</dt>
-              <dd className="tnum">{formatIDR(preview.roomTotal)}</dd>
-            </div>
-            <div className="flex justify-between text-on-surface-variant">
-              <dt>Service charge</dt>
-              <dd className="tnum">{formatIDR(preview.serviceCharge)}</dd>
-            </div>
-            <div className="flex justify-between text-on-surface-variant">
-              <dt>PB1</dt>
-              <dd className="tnum">{formatIDR(preview.pb1)}</dd>
-            </div>
-            <div className="flex justify-between border-t border-surface-container pt-1 text-label-lg text-on-surface">
-              <dt>Total tagihan</dt>
-              <dd className="tnum">{formatIDR(preview.total)}</dd>
-            </div>
-          </dl>
-          {selectedMealPlan ? (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-1 rounded-lg bg-surface-container px-2 py-1.5 text-label-sm">
-              <span className="font-semibold text-on-surface">
-                Paket: {selectedMealPlan.code}
-                {selectedMealPlan.includes_breakfast
-                  ? ` • Termasuk sarapan ${breakfastPax} pax`
-                  : " • Room only"}
-              </span>
-              {selectedMealPlan.includes_breakfast ? (
-                <span className="text-on-surface-variant">
-                  Alokasi sarapan internal (Nett): {formatIDR(breakfastAllocation)}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          <p className="mt-1 text-[10px] text-on-surface-variant">
-            Total tamu tidak berubah saat memilih paket sarapan. Alokasi sarapan dipotong dari paket kamar
-            (VHP inclusive split).
-          </p>
-        </div>
-
-        <Field label="Catatan">
-          <textarea className={inputClass} name="notes" rows={2} placeholder="Late check-out, extra bed…" />
-        </Field>
-      </ActionForm>
-    </BottomSheet>
+        Hari Ini
+      </button>
+      {tab === "arrivals" ? (
+        <button
+          type="button"
+          onClick={() => onUpcoming(!upcoming)}
+          aria-pressed={upcoming}
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-label-sm transition ${
+            upcoming
+              ? "bg-primary text-on-primary"
+              : "bg-surface-container-low text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          <CalendarRange className="h-3.5 w-3.5" /> Semua Mendatang
+        </button>
+      ) : null}
+      {pending ? <span className="text-label-sm text-outline">Memuat…</span> : null}
+    </div>
   );
 }
