@@ -23,7 +23,14 @@ export type ChargeCategory =
 export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
 export type GuestTitle = "Mr." | "Mrs." | "Ms.";
 export type GuaranteeType = "GUARANTEED" | "SIX_PM_RELEASE" | "TENTATIVE";
-export type GuestSegment = "WALK_IN" | "CORPORATE" | "OTA" | "VIP";
+export type GuestSegment =
+  | "WALK_IN"
+  | "INDIVIDUAL"
+  | "CORPORATE"
+  | "GOVERNMENT"
+  | "OTA"
+  | "TRAVEL_AGENT"
+  | "VIP";
 export type FolioWindow = "A" | "B";
 export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
 
@@ -51,6 +58,8 @@ export interface Property {
   tax_mode: TaxMode;
   cm_api_key: string;
   current_business_date: string;
+  active_segments: GuestSegment[];
+  default_segment: GuestSegment;
 }
 
 export interface Role {
@@ -394,12 +403,19 @@ export interface RoomWithType extends Room {
   cleaningStartedAt: string | null;
 }
 
+export interface ForecastBlock {
+  roomTypeId: string;
+  checkIn: string;
+  checkOut: string;
+}
+
 export interface RoomsData {
   today: string;
   rooms: RoomWithType[];
   roomTypes: RoomType[];
   floors: number[];
   counts: Record<RoomStatus, number>;
+  forecastBlocks: ForecastBlock[];
 }
 
 export interface FolioWindowSummary {
@@ -528,6 +544,15 @@ export interface ReportTrendPoint {
   value: number;
 }
 
+export interface SegmentSummaryRow {
+  segment: GuestSegment;
+  label: string;
+  reservations: number;
+  roomNights: number;
+  revenue: number;
+  share: number;
+}
+
 export interface ReportData {
   module: ReportModule;
   from: string;
@@ -535,4 +560,5 @@ export interface ReportData {
   metrics: Metric[];
   tables: ReportTable[];
   trend?: ReportTrendPoint[];
+  segmentSummary?: SegmentSummaryRow[];
 }

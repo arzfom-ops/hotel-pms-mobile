@@ -1,5 +1,6 @@
 import { addDays, eachDate, formatIDR, formatNumber, nightsBetween, todayInTz } from "./format";
 import { sum, taxBreakdown } from "./charges";
+import { segmentLabel } from "./segments";
 import type {
   DashboardData,
   Dataset,
@@ -8,6 +9,7 @@ import type {
   FolioWindow,
   FolioWindowSummary,
   Guest,
+  GuestSegment,
   NightAuditChecklist,
   Payment,
   PreAuditReservation,
@@ -18,6 +20,7 @@ import type {
   Room,
   RoomWithType,
   RoomsData,
+  SegmentSummaryRow,
   SettingsData,
 } from "./types";
 
@@ -293,6 +296,17 @@ export function buildRoomsData(dataset: Dataset, today: string): RoomsData {
     roomTypes: dataset.roomTypes,
     floors: [...new Set(rooms.map((room) => room.floor))].sort((a, b) => a - b),
     counts,
+    forecastBlocks: dataset.reservations
+      .filter(
+        (reservation) =>
+          (reservation.status === "CONFIRMED" || reservation.status === "IN_HOUSE") &&
+          reservation.check_out > today,
+      )
+      .map((reservation) => ({
+        roomTypeId: reservation.room_type_id,
+        checkIn: reservation.check_in,
+        checkOut: reservation.check_out,
+      })),
   };
 }
 
@@ -526,6 +540,35 @@ function nightsInRange(checkIn: string, checkOut: string, from: string, to: stri
   return nightsBetween(start, end);
 }
 
+function buildSegmentSummary(
+  reservations: Reservation[],
+  from: string,
+  to: string,
+): SegmentSummaryRow[] {
+  const map = new Map<GuestSegment, { reservations: number; roomNights: number; revenue: number }>();
+  for (const reservation of reservations) {
+    const nights = nightsInRange(reservation.check_in, reservation.check_out, from, to);
+    if (!nights) continue;
+    const segment = reservation.segment ?? "WALK_IN";
+    const entry = map.get(segment) ?? { reservations: 0, roomNights: 0, revenue: 0 };
+    entry.reservations += 1;
+    entry.roomNights += nights;
+    entry.revenue += reservation.nights > 0 ? (reservation.total_amount * nights) / reservation.nights : 0;
+    map.set(segment, entry);
+  }
+  const totalRevenue = sum([...map.values()].map((entry) => entry.revenue));
+  return [...map.entries()]
+    .sort((a, b) => b[1].revenue - a[1].revenue)
+    .map(([segment, entry]) => ({
+      segment,
+      label: segmentLabel(segment),
+      reservations: entry.reservations,
+      roomNights: entry.roomNights,
+      revenue: Math.round(entry.revenue * 100) / 100,
+      share: totalRevenue > 0 ? Math.round((entry.revenue / totalRevenue) * 1000) / 10 : 0,
+    }));
+}
+
 export function buildReport(
   dataset: Dataset,
   module: ReportModule,
@@ -596,12 +639,14 @@ export function buildReport(
         },
         {
           title: "Reservation detail",
-          columns: ["Code", "Guest", "Room", "Nights", "Total"],
+          columns: ["Code", "Guest", "Segment", "OTA", "Room", "Nights", "Total"],
           rows: reservations
             .slice(0, 40)
             .map((reservation) => [
               reservation.code,
               guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+              segmentLabel(reservation.segment ?? "WALK_IN"),
+              reservation.ota_name ?? "—",
               roomOf(dataset, reservation.room_id)?.room_number ?? "—",
               formatNumber(nightsInRange(reservation.check_in, reservation.check_out, from, to)),
               formatIDR(reservation.total_amount),
@@ -609,6 +654,7 @@ export function buildReport(
         },
       ],
       trend,
+      segmentSummary: buildSegmentSummary(reservations, from, to),
     };
   }
 
@@ -642,6 +688,9 @@ export function buildReport(
         inRange(reservation.check_in) &&
         reservation.status !== "CANCELLED" &&
         reservation.status !== "NO_SHOW",
+    );
+    const segmentReservations = dataset.reservations.filter((reservation) =>
+      overlaps(reservation, from, to),
     );
     const packageRevenue = sum(stayReservations.map((reservation) => reservation.total_amount));
     const breakfastRevenue = sum(
@@ -687,6 +736,8 @@ export function buildReport(
           columns: [
             "Code",
             "Guest",
+            "Segment",
+            "OTA",
             "meal_plan_code",
             "breakfast_pax",
             "breakfast_allocation",
@@ -696,6 +747,8 @@ export function buildReport(
           rows: stayReservations.map((reservation) => [
             reservation.code,
             guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
+            segmentLabel(reservation.segment ?? "WALK_IN"),
+            reservation.ota_name ?? "—",
             reservation.meal_plan_code || "RO",
             reservation.breakfast_pax ?? 0,
             formatIDR(reservation.breakfast_allocation ?? 0),
@@ -725,6 +778,7 @@ export function buildReport(
             ]),
         },
       ],
+      segmentSummary: buildSegmentSummary(segmentReservations, from, to),
     };
   }
 
@@ -746,13 +800,14 @@ export function buildReport(
       tables: [
         {
           title: "OTA receivable ledger",
-          columns: ["OTA", "Reservation", "Guest", "Amount", "Status", "Bank ref"],
+          columns: ["OTA", "Reservation", "Guest", "Segment", "Amount", "Status", "Bank ref"],
           rows: rows.map((receivable) => {
             const reservation = dataset.reservations.find((item) => item.id === receivable.reservation_id);
             return [
               receivable.ota_name,
               reservation?.code ?? "—",
               reservation ? guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest" : "Guest",
+              segmentLabel(reservation?.segment ?? "OTA"),
               formatIDR(receivable.amount),
               receivable.status,
               receivable.bank_reference ?? "—",
@@ -760,6 +815,11 @@ export function buildReport(
           }),
         },
       ],
+      segmentSummary: buildSegmentSummary(
+        dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
+        from,
+        to,
+      ),
     };
   }
 
@@ -804,6 +864,11 @@ export function buildReport(
             ]),
         },
       ],
+      segmentSummary: buildSegmentSummary(
+        dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
+        from,
+        to,
+      ),
     };
   }
 
@@ -866,5 +931,10 @@ export function buildReport(
         ],
       },
     ],
+    segmentSummary: buildSegmentSummary(
+      dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
+      from,
+      to,
+    ),
   };
 }

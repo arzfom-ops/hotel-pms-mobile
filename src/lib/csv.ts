@@ -33,6 +33,18 @@ export function reportToCsv(report: ReportData): string {
       lines.push(row.map(cell).join(","));
     }
   }
+  if (report.segmentSummary && report.segmentSummary.length > 0) {
+    lines.push("");
+    lines.push("Market Segment Summary");
+    lines.push(["Segment", "Reservations", "Room nights", "Revenue (Nett)", "Share (%)"].map(cell).join(","));
+    for (const row of report.segmentSummary) {
+      lines.push(
+        [row.label, row.reservations, row.roomNights, row.revenue.toFixed(2), row.share]
+          .map(cell)
+          .join(","),
+      );
+    }
+  }
   return `${lines.join("\n")}\n`;
 }
 

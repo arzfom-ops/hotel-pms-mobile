@@ -37,6 +37,16 @@ const property: Property = {
   tax_mode: "EXCLUSIVE",
   cm_api_key: "demo-cm-api-key",
   current_business_date: todayInTz("Asia/Jakarta"),
+  active_segments: [
+    "WALK_IN",
+    "INDIVIDUAL",
+    "CORPORATE",
+    "GOVERNMENT",
+    "OTA",
+    "TRAVEL_AGENT",
+    "VIP",
+  ],
+  default_segment: "WALK_IN",
 };
 
 const roles: Role[] = [
@@ -476,6 +486,7 @@ export function createDemoDataset(): Dataset {
       checkOut: addDays(today, 1),
       source: "WALK_IN",
       status: "CONFIRMED",
+      segment: "INDIVIDUAL",
       rate: 332500,
       adults: 1,
     },
@@ -505,6 +516,7 @@ export function createDemoDataset(): Dataset {
       checkOut: addDays(today, 2),
       source: "DIRECT_WA",
       status: "IN_HOUSE",
+      segment: "GOVERNMENT",
       rate: 450000,
       checkedInAt: `${addDays(today, -1)}T08:15:00.000Z`,
       deposit: 500000,
@@ -520,6 +532,7 @@ export function createDemoDataset(): Dataset {
       source: "OTA",
       otaName: "Airbnb",
       status: "IN_HOUSE",
+      segment: "TRAVEL_AGENT",
       rate: 430000,
       checkedInAt: `${addDays(today, -3)}T09:00:00.000Z`,
       externalRef: "ABB-33921",
@@ -534,6 +547,7 @@ export function createDemoDataset(): Dataset {
       checkOut: addDays(today, 1),
       source: "WALK_IN",
       status: "IN_HOUSE",
+      segment: "VIP",
       rate: 540000,
       checkedInAt: `${addDays(today, -1)}T10:20:00.000Z`,
     },

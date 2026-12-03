@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { normalisePermissions } from "@/lib/permissions";
+import { isGuestSegment } from "@/lib/segments";
 import type { TaxMode } from "@/lib/types";
 import {
   actionContext,
@@ -40,15 +41,65 @@ export async function updateTaxConfig(_prev: ActionState, formData: FormData): P
       service_charge_enabled: serviceChargeEnabled,
       service_charge_rate: serviceChargeRate,
       tax_mode: taxMode,
-      name: readText(formData, "propertyName") || viewer.property.name,
-      phone: readText(formData, "phone") || null,
-      address: readText(formData, "address") || null,
     })
     .eq("id", viewer.property.id);
   if (error) return { ok: false, message: error.message };
 
   revalidateSettings();
   return { ok: true, message: "Property tax configuration saved." };
+}
+
+export async function updatePropertyProfile(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const name = readText(formData, "propertyName");
+  if (!name) return { ok: false, message: "Nama properti wajib diisi." };
+
+  const { error } = await supabase
+    .from("properties")
+    .update({
+      name,
+      legal_name: readText(formData, "legalName") || null,
+      phone: readText(formData, "phone") || null,
+      email: readText(formData, "email") || null,
+      address: readText(formData, "address") || null,
+    })
+    .eq("id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: "Profil properti disimpan." };
+}
+
+export async function updateSegments(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const active = [
+    ...new Set(readList(formData, "activeSegments").filter((segment) => isGuestSegment(segment))),
+  ];
+  if (active.length === 0) {
+    return { ok: false, message: "Pilih minimal satu segmen pasar yang aktif." };
+  }
+
+  const defaultInput = readText(formData, "defaultSegment");
+  const defaultSegment =
+    isGuestSegment(defaultInput) && active.includes(defaultInput) ? defaultInput : active[0];
+
+  const { error } = await supabase
+    .from("properties")
+    .update({ active_segments: active, default_segment: defaultSegment })
+    .eq("id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: "Segmen pasar properti diperbarui." };
 }
 
 export async function createRoomType(_prev: ActionState, formData: FormData): Promise<ActionState> {
