@@ -16,6 +16,7 @@ import {
   Printer,
   ReceiptText,
   Sparkles,
+  Tags,
   TrendingUp,
   Wallet,
   Wrench,
@@ -23,8 +24,8 @@ import {
 
 import { REPORT_MODULES } from "@/lib/csv";
 import { can } from "@/lib/permissions";
-import { addDays, formatDate } from "@/lib/format";
-import type { ReportData, ReportModule, ReportTable } from "@/lib/types";
+import { addDays, formatDate, formatIDR, formatNumber } from "@/lib/format";
+import type { ReportData, ReportModule, ReportTable, SegmentSummaryRow } from "@/lib/types";
 
 const MODULE_ICONS: Record<ReportModule, [typeof Hotel, typeof Hotel, typeof Hotel, typeof Hotel]> = {
   occupancy: [Hotel, Wallet, TrendingUp, Sparkles],
@@ -277,6 +278,10 @@ export function ReportsClient({
           ) : null}
         </div>
 
+        {report.segmentSummary && report.segmentSummary.length > 0 ? (
+          <SegmentSummaryCard rows={report.segmentSummary} />
+        ) : null}
+
         {/* Detail tables */}
         {detailTables.map((table) => (
           <TableCard key={table.title} table={table} />
@@ -501,6 +506,10 @@ export function ReportsClient({
         <BreakdownCard table={breakdown} label={report.module === "occupancy" ? "Komposisi Sumber Tamu" : breakdown.title} />
       ) : null}
 
+      {report.segmentSummary && report.segmentSummary.length > 0 ? (
+        <SegmentSummaryCard rows={report.segmentSummary} />
+      ) : null}
+
       {/* Detail tables */}
       {detailTables.map((table) => (
         <TableCard key={table.title} table={table} />
@@ -526,6 +535,88 @@ export function ReportsClient({
       ) : null}
       </div>
     </div>
+  );
+}
+
+function SegmentSummaryCard({ rows }: { rows: SegmentSummaryRow[] }) {
+  const maxShare = Math.max(...rows.map((row) => row.share), 1);
+  const totals = rows.reduce(
+    (acc, row) => ({
+      reservations: acc.reservations + row.reservations,
+      roomNights: acc.roomNights + row.roomNights,
+      revenue: acc.revenue + row.revenue,
+    }),
+    { reservations: 0, roomNights: 0, revenue: 0 },
+  );
+
+  return (
+    <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-container px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Tags className="h-4 w-4" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-headline-sm text-on-surface">Ringkasan per Segmen Pasar</h3>
+            <p className="text-body-sm text-on-surface-variant">
+              {rows.length} segmen • {formatNumber(totals.reservations)} reservasi
+            </p>
+          </div>
+        </div>
+        <span className="rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm text-on-tertiary-fixed">
+          {formatIDR(totals.revenue)} Nett
+        </span>
+      </header>
+      <div className="no-scrollbar overflow-x-auto">
+        <table className="min-w-full text-left text-body-sm">
+          <thead>
+            <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+              <th className="whitespace-nowrap px-3 py-2 font-bold">Segmen</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Reservasi</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Room nights</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Revenue (Nett)</th>
+              <th className="whitespace-nowrap px-3 py-2 font-bold">Share</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-container">
+            {rows.map((row) => (
+              <tr key={row.segment}>
+                <td className="whitespace-nowrap px-3 py-2 font-semibold text-on-surface">{row.label}</td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface-variant">
+                  {formatNumber(row.reservations)}
+                </td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface-variant">
+                  {formatNumber(row.roomNights)}
+                </td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface">
+                  {formatIDR(row.revenue)}
+                </td>
+                <td className="px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <div className="h-2 w-16 overflow-hidden rounded-full bg-surface-container-high">
+                      <div
+                        className="h-full rounded-full bg-primary-container"
+                        style={{ width: `${Math.max(4, (row.share / maxShare) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="tnum text-label-sm text-on-surface-variant">{row.share.toFixed(1)}%</span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-surface-container-low text-label-sm font-bold text-on-surface">
+              <td className="px-3 py-2">Total</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.reservations)}</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.roomNights)}</td>
+              <td className="tnum px-3 py-2 text-right">{formatIDR(totals.revenue)}</td>
+              <td className="px-3 py-2">100%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
   );
 }
 

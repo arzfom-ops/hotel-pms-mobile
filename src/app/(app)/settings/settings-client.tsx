@@ -7,15 +7,14 @@ import {
   Coffee,
   Copy,
   DoorOpen,
-  KeyRound,
-  Layers,
   LogOut,
   Lock,
   Pencil,
+  Percent,
   Plus,
   ShieldCheck,
   Star,
-  Users,
+  Tags,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
@@ -23,8 +22,9 @@ import { Badge, RoomStatusBadge } from "@/components/ui/badge";
 import { EmptyState, Field } from "@/components/ui/primitives";
 import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
-import { formatIDR } from "@/lib/format";
-import type { MealPlan, Role, SettingsData } from "@/lib/types";
+import { formatDate, formatIDR } from "@/lib/format";
+import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import type { GuestSegment, MealPlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
   createMealPlan,
@@ -37,20 +37,21 @@ import {
   setDefaultMealPlan,
   toggleMealPlan,
   updateMealPlan,
+  updatePropertyProfile,
   updateRole,
+  updateSegments,
   updateTaxConfig,
 } from "@/app/actions/settings";
 
-type Tab = "property" | "types" | "rooms" | "rates" | "meal" | "roles" | "team";
+type Tab = "profile" | "segments" | "meal" | "tax" | "roles" | "rooms";
 
 const TABS: { key: Tab; label: string; icon: typeof Building2 }[] = [
-  { key: "property", label: "Property", icon: Building2 },
-  { key: "types", label: "Types", icon: Layers },
-  { key: "rooms", label: "Rooms", icon: DoorOpen },
-  { key: "rates", label: "Rates", icon: KeyRound },
-  { key: "meal", label: "Meal Plans", icon: Coffee },
-  { key: "roles", label: "Roles", icon: ShieldCheck },
-  { key: "team", label: "Team", icon: Users },
+  { key: "profile", label: "Profil & Channel Manager", icon: Building2 },
+  { key: "segments", label: "Segmen Pasar", icon: Tags },
+  { key: "meal", label: "Set Meal Plan", icon: Coffee },
+  { key: "tax", label: "Pajak (PB1) & Service", icon: Percent },
+  { key: "roles", label: "Peran & Hak Akses", icon: ShieldCheck },
+  { key: "rooms", label: "Kamar & Kategori", icon: DoorOpen },
 ];
 
 export function SettingsClient({
@@ -62,12 +63,51 @@ export function SettingsClient({
   permissions: string[];
   isDemo: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("property");
+  const [tab, setTab] = useState<Tab>("profile");
   const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role">(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
 
   const canManage = can(permissions, "settings.manage");
+
+  const tabContent = (
+    <div className="flex flex-col gap-space-md">
+      {tab === "profile" ? (
+        <>
+          <PropertyProfileSection data={data} canManage={canManage} />
+          <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
+        </>
+      ) : null}
+      {tab === "segments" ? <SegmentSection data={data} canManage={canManage} /> : null}
+      {tab === "meal" ? (
+        <MealPlanSection
+          data={data}
+          canManage={canManage}
+          onAdd={() => setSheet("mealPlan")}
+          onEdit={(plan) => setEditingMealPlan(plan)}
+        />
+      ) : null}
+      {tab === "tax" ? <TaxSection data={data} canManage={canManage} /> : null}
+      {tab === "roles" ? (
+        <>
+          <RoleSection
+            data={data}
+            canManage={canManage}
+            onCreate={() => setSheet("role")}
+            onEdit={(role) => setEditingRole(role)}
+          />
+          <TeamSection data={data} />
+        </>
+      ) : null}
+      {tab === "rooms" ? (
+        <>
+          <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
+          <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
+          <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
+        </>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="pb-space-md">
@@ -121,35 +161,7 @@ export function SettingsClient({
               </p>
             ) : null}
 
-            {tab === "property" ? <PropertySection data={data} canManage={canManage} /> : null}
-            {tab === "types" ? (
-              <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
-            ) : null}
-            {tab === "rooms" ? (
-              <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
-            ) : null}
-            {tab === "rates" ? (
-              <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
-            ) : null}
-            {tab === "meal" ? (
-              <MealPlanSection
-                data={data}
-                canManage={canManage}
-                onAdd={() => setSheet("mealPlan")}
-                onEdit={(plan) => setEditingMealPlan(plan)}
-              />
-            ) : null}
-            {tab === "roles" ? (
-              <RoleSection
-                data={data}
-                canManage={canManage}
-                onCreate={() => setSheet("role")}
-                onEdit={(role) => setEditingRole(role)}
-              />
-            ) : null}
-            {tab === "team" ? <TeamSection data={data} /> : null}
-
-            <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
+            {tabContent}
           </div>
         </div>
       </div>
@@ -194,35 +206,7 @@ export function SettingsClient({
         </p>
       ) : null}
 
-      {tab === "property" ? <PropertySection data={data} canManage={canManage} /> : null}
-      {tab === "types" ? (
-        <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
-      ) : null}
-      {tab === "rooms" ? (
-        <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
-      ) : null}
-      {tab === "rates" ? (
-        <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
-      ) : null}
-      {tab === "meal" ? (
-        <MealPlanSection
-          data={data}
-          canManage={canManage}
-          onAdd={() => setSheet("mealPlan")}
-          onEdit={(plan) => setEditingMealPlan(plan)}
-        />
-      ) : null}
-      {tab === "roles" ? (
-        <RoleSection
-          data={data}
-          canManage={canManage}
-          onCreate={() => setSheet("role")}
-          onEdit={(role) => setEditingRole(role)}
-        />
-      ) : null}
-      {tab === "team" ? <TeamSection data={data} /> : null}
-
-      <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
+      {tabContent}
 
       <form action={signOut}>
         <button type="submit" className={`${secondaryButton} w-full text-xs text-error`}>
@@ -530,24 +514,76 @@ function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled
   );
 }
 
-function PropertySection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
+function PropertyProfileSection({
+  data,
+  canManage,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+}) {
   return (
     <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
-      <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Tax configuration</h2>
+      <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Profil properti</h2>
       <p className="mt-1 text-[11px] text-on-surface-variant">
-        Snapshotted into every new booking: PB1 {data.property.pb1_rate}% · service charge{" "}
+        Nama, kontak, dan alamat yang tampil di folio, invoice, serta struk WhatsApp.
+      </p>
+      <ActionForm action={updatePropertyProfile} submitLabel="Simpan profil" className="mt-3 space-y-3">
+        <fieldset disabled={!canManage} className="space-y-3 disabled:opacity-70">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Nama properti">
+              <input className={inputClass} name="propertyName" defaultValue={data.property.name} required />
+            </Field>
+            <Field label="Nama badan hukum">
+              <input className={inputClass} name="legalName" defaultValue={data.property.legal_name ?? ""} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Telepon">
+              <input className={inputClass} name="phone" defaultValue={data.property.phone ?? ""} />
+            </Field>
+            <Field label="Email">
+              <input className={inputClass} name="email" type="email" defaultValue={data.property.email ?? ""} />
+            </Field>
+          </div>
+          <Field label="Alamat">
+            <input className={inputClass} name="address" defaultValue={data.property.address ?? ""} />
+          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-xl bg-surface-container-low px-3 py-2">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Timezone</span>
+              <p className="mt-0.5 text-label-md text-on-surface">{data.property.timezone}</p>
+            </div>
+            <div className="rounded-xl bg-surface-container-low px-3 py-2">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
+                Business date (read-only)
+              </span>
+              <p className="mt-0.5 text-label-md text-on-surface">
+                {formatDate(data.property.current_business_date)}
+              </p>
+            </div>
+          </div>
+        </fieldset>
+      </ActionForm>
+      <p className="mt-2 text-[10px] text-on-surface-variant">
+        Business date hanya berubah lewat Night Audit di Finance. Timezone dikunci agar semua posting dan
+        laporan memakai jam properti yang sama.
+      </p>
+    </section>
+  );
+}
+
+function TaxSection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
+  return (
+    <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
+      <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Pajak (PB1) &amp; Service</h2>
+      <p className="mt-1 text-[11px] text-on-surface-variant">
+        Disalin ke setiap booking baru: PB1 {data.property.pb1_rate}% · service charge{" "}
         {data.property.service_charge_enabled ? `${data.property.service_charge_rate}%` : "off"} ·{" "}
         {data.property.tax_mode.toLowerCase()}.
       </p>
-      <ActionForm action={updateTaxConfig} submitLabel="Save configuration" className="mt-3 space-y-3">
+      <ActionForm action={updateTaxConfig} submitLabel="Simpan konfigurasi pajak" className="mt-3 space-y-3">
         <fieldset disabled={!canManage} className="space-y-3 disabled:opacity-70">
-          <Field label="Property name">
-            <input className={inputClass} name="propertyName" defaultValue={data.property.name} required />
-          </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Phone">
-              <input className={inputClass} name="phone" defaultValue={data.property.phone ?? ""} />
-            </Field>
             <Field label="PB1 %">
               <input
                 className={inputClass}
@@ -556,11 +592,6 @@ function PropertySection({ data, canManage }: { data: SettingsData; canManage: b
                 defaultValue={String(data.property.pb1_rate)}
               />
             </Field>
-          </div>
-          <Field label="Address">
-            <input className={inputClass} name="address" defaultValue={data.property.address ?? ""} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
             <Field label="Service charge %">
               <input
                 className={inputClass}
@@ -569,13 +600,13 @@ function PropertySection({ data, canManage }: { data: SettingsData; canManage: b
                 defaultValue={String(data.property.service_charge_rate)}
               />
             </Field>
-            <Field label="Tax mode" hint="Exclusive adds tax on top; inclusive embeds it.">
-              <select className={inputClass} name="taxMode" defaultValue={data.property.tax_mode}>
-                <option value="EXCLUSIVE">Exclusive</option>
-                <option value="INCLUSIVE">Inclusive</option>
-              </select>
-            </Field>
           </div>
+          <Field label="Mode pajak" hint="Exclusive menambahkan pajak di atas tarif; inclusive sudah termasuk.">
+            <select className={inputClass} name="taxMode" defaultValue={data.property.tax_mode}>
+              <option value="EXCLUSIVE">Exclusive</option>
+              <option value="INCLUSIVE">Inclusive</option>
+            </select>
+          </Field>
           <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
             <input
               type="checkbox"
@@ -583,10 +614,97 @@ function PropertySection({ data, canManage }: { data: SettingsData; canManage: b
               defaultChecked={data.property.service_charge_enabled}
               className="h-4 w-4 rounded border-outline-variant text-primary"
             />
-            Apply service charge on room and add-on charges
+            Terapkan service charge pada kamar dan add-on
           </label>
         </fieldset>
       </ActionForm>
+    </section>
+  );
+}
+
+function SegmentSection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
+  const [active, setActive] = useState<GuestSegment[]>(() => activeSegmentsOf(data.property));
+  const [defaultSegment, setDefaultSegment] = useState<GuestSegment>(() =>
+    defaultSegmentOf(data.property),
+  );
+
+  const orderedActive = ALL_SEGMENTS.filter((segment) => active.includes(segment));
+
+  const toggle = (segment: GuestSegment) => {
+    setActive((current) => {
+      const next = current.includes(segment)
+        ? current.filter((item) => item !== segment)
+        : [...current, segment];
+      const ordered = ALL_SEGMENTS.filter((item) => next.includes(item));
+      if (ordered.length === 0) return current;
+      if (!ordered.includes(defaultSegment)) setDefaultSegment(ordered[0]);
+      return ordered;
+    });
+  };
+
+  return (
+    <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Segmen pasar</h2>
+          <p className="mt-1 text-[11px] text-on-surface-variant">
+            Aktifkan segmen yang dipakai properti. Modal reservasi hanya menampilkan segmen aktif dan
+            memilih segmen default secara otomatis.
+          </p>
+        </div>
+        <Badge tone="indigo">{orderedActive.length}/7 aktif</Badge>
+      </div>
+
+      <ActionForm action={updateSegments} submitLabel="Simpan segmen" className="mt-3 space-y-3">
+        <fieldset disabled={!canManage} className="space-y-2 disabled:opacity-70">
+          {SEGMENT_OPTIONS.map((option) => {
+            const checked = active.includes(option.key);
+            return (
+              <label
+                key={option.key}
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+                  checked
+                    ? "border-primary/40 bg-primary-soft/60"
+                    : "border-surface-container bg-surface-container-lowest"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  name="activeSegments"
+                  value={option.key}
+                  checked={checked}
+                  onChange={() => toggle(option.key)}
+                  className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-outline-variant text-primary"
+                />
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                    {option.label}
+                    {defaultSegment === option.key && checked ? <Badge tone="indigo">Default</Badge> : null}
+                  </span>
+                  <span className="block text-[10px] text-on-surface-variant">{option.hint}</span>
+                </span>
+              </label>
+            );
+          })}
+          <Field label="Segmen default" hint="Dipakai sebagai pilihan awal di modal reservasi.">
+            <select
+              className={inputClass}
+              name="defaultSegment"
+              value={defaultSegment}
+              onChange={(event) => setDefaultSegment(event.target.value as GuestSegment)}
+            >
+              {orderedActive.map((segment) => (
+                <option key={segment} value={segment}>
+                  {SEGMENT_OPTIONS.find((option) => option.key === segment)?.label ?? segment}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </fieldset>
+      </ActionForm>
+      <p className="mt-2 text-[10px] text-on-surface-variant">
+        Minimal satu segmen harus aktif. Segmen default otomatis ikut aktif.
+      </p>
     </section>
   );
 }

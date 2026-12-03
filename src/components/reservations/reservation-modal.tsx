@@ -24,6 +24,7 @@ import { createBooking, searchGuests } from "@/app/actions/bookings";
 import type { ActionState } from "@/app/actions/_context";
 import { computeCharges } from "@/lib/charges";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
+import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
 import type {
   DashboardData,
   GuestMatch,
@@ -35,13 +36,6 @@ import type {
 } from "@/lib/types";
 
 const TITLES: GuestTitle[] = ["Mr.", "Mrs.", "Ms."];
-
-const SEGMENTS: { key: GuestSegment; label: string }[] = [
-  { key: "WALK_IN", label: "Walk-In" },
-  { key: "CORPORATE", label: "Corporate" },
-  { key: "OTA", label: "OTA / TA" },
-  { key: "VIP", label: "VIP" },
-];
 
 const GUARANTEES: { key: GuaranteeType; label: string }[] = [
   { key: "GUARANTEED", label: "Guaranteed" },
@@ -70,12 +64,30 @@ export function ReservationModal({
   data,
   open,
   onClose,
+  prefill,
 }: {
   data: DashboardData;
   open: boolean;
   onClose: () => void;
+  prefill?: { checkIn?: string; checkOut?: string; roomTypeId?: string } | null;
 }) {
   const [state, formAction] = useActionState(createBooking, initialState);
+
+  const activeSegments = useMemo(() => activeSegmentsOf(data.property), [data.property]);
+  const segmentChoices = useMemo(
+    () =>
+      activeSegments.map((key) => ({
+        key,
+        label: segmentOption(key).short,
+      })),
+    [activeSegments],
+  );
+  const preferredRoomTypeId =
+    (prefill?.roomTypeId && data.roomTypes.some((type) => type.id === prefill.roomTypeId)
+      ? prefill.roomTypeId
+      : undefined) ?? data.roomTypes[0]?.id ?? "";
+  const preferredCheckIn = prefill?.checkIn ?? data.today;
+  const preferredCheckOut = prefill?.checkOut ?? addDays(preferredCheckIn, 1);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [matches, setMatches] = useState<GuestMatch[]>([]);
@@ -88,12 +100,12 @@ export function ReservationModal({
   const [phone, setPhone] = useState("");
   const [idNumber, setIdNumber] = useState("");
   const [nationality, setNationality] = useState("INA");
-  const [segment, setSegment] = useState<GuestSegment>("WALK_IN");
+  const [segment, setSegment] = useState<GuestSegment>(() => defaultSegmentOf(data.property));
   const [otaName, setOtaName] = useState("");
 
-  const [checkIn, setCheckIn] = useState(data.today);
-  const [checkOut, setCheckOut] = useState(addDays(data.today, 1));
-  const [roomTypeId, setRoomTypeId] = useState(data.roomTypes[0]?.id ?? "");
+  const [checkIn, setCheckIn] = useState(preferredCheckIn);
+  const [checkOut, setCheckOut] = useState(preferredCheckOut);
+  const [roomTypeId, setRoomTypeId] = useState(preferredRoomTypeId);
   const [selection, setSelection] = useState<{ scope: string; roomId: string }>({
     scope: "",
     roomId: "",
@@ -122,6 +134,20 @@ export function ReservationModal({
       document.body.style.overflow = previous;
     };
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const nextSegment = defaultSegmentOf(data.property);
+    setSegment((current) => (activeSegments.includes(current) ? current : nextSegment));
+    setCheckIn(preferredCheckIn);
+    setCheckOut(preferredCheckOut);
+    setRoomTypeId(preferredRoomTypeId);
+    setSelection({
+      scope: `${preferredRoomTypeId}|${preferredCheckIn}|${preferredCheckOut}`,
+      roomId: "",
+    });
+    setRateOverride(null);
+  }, [open, activeSegments, data.property, preferredCheckIn, preferredCheckOut, preferredRoomTypeId]);
 
   useEffect(() => {
     if (selectedGuest || searchTerm.trim().length < 2) {
@@ -433,23 +459,24 @@ export function ReservationModal({
                   />
                 </Field>
                 <div className="lg:col-span-2">
-                  <span className={labelClass}>Segmen</span>
+                  <span className={labelClass}>Segmen Pasar</span>
                   <Segmented
-                    options={SEGMENTS}
+                    options={segmentChoices}
                     value={segment}
                     onChange={setSegment}
-                    columns={4}
+                    columns={3}
                   />
+                  <p className="mt-1 text-label-sm text-outline">{segmentOption(segment).hint}</p>
                 </div>
                 {segment === "OTA" ? (
                   <div className="lg:col-span-2">
-                    <Field label="Nama OTA / TA">
+                    <Field label="Nama OTA">
                       <input
                         className={inputClass}
                         name="otaName"
                         value={otaName}
                         onChange={(event) => setOtaName(event.target.value)}
-                        placeholder="Traveloka / Booking.com"
+                        placeholder="Traveloka / Agoda / Tiket.com / Booking.com"
                         required
                       />
                     </Field>
@@ -773,12 +800,16 @@ function Segmented<T extends string>({
   options: { key: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
-  columns: 3 | 4;
+  columns: 2 | 3 | 4;
 }) {
   return (
     <div
       className={`grid gap-1 rounded-xl bg-surface-container-low p-1 ${
-        columns === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+        columns === 4
+          ? "grid-cols-2 sm:grid-cols-4"
+          : columns === 3
+            ? "grid-cols-2 sm:grid-cols-3"
+            : "grid-cols-2"
       }`}
     >
       {options.map((option) => {

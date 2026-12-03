@@ -8,6 +8,7 @@ import { createDemoDataset } from "@/lib/demo-data";
 import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
+import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   BookingSource,
@@ -61,7 +62,15 @@ const METHODS: PaymentMethod[] = [
 
 const DEPOSIT_METHODS: PaymentMethod[] = ["CASH", "QRIS", "TRANSFER", "EDC"];
 const TITLES: GuestTitle[] = ["Mr.", "Mrs.", "Ms."];
-const SEGMENTS: GuestSegment[] = ["WALK_IN", "CORPORATE", "OTA", "VIP"];
+const SEGMENTS: GuestSegment[] = [
+  "WALK_IN",
+  "INDIVIDUAL",
+  "CORPORATE",
+  "GOVERNMENT",
+  "OTA",
+  "TRAVEL_AGENT",
+  "VIP",
+];
 const GUARANTEE_TYPES: GuaranteeType[] = ["GUARANTEED", "SIX_PM_RELEASE", "TENTATIVE"];
 const SIX_PM_CUTOFF_MINUTES = 18 * 60;
 
@@ -111,7 +120,11 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   const sourceInput = readText(formData, "source") as BookingSource;
   const source = SOURCES.includes(sourceInput) ? sourceInput : "WALK_IN";
   const segmentInput = readText(formData, "segment") as GuestSegment;
-  const segment = SEGMENTS.includes(segmentInput) ? segmentInput : "WALK_IN";
+  const activeSegments = activeSegmentsOf(viewer.property);
+  const segment =
+    SEGMENTS.includes(segmentInput) && activeSegments.includes(segmentInput)
+      ? segmentInput
+      : defaultSegmentOf(viewer.property);
   const guaranteeInput = readText(formData, "guaranteeType") as GuaranteeType;
   const guaranteeType = GUARANTEE_TYPES.includes(guaranteeInput) ? guaranteeInput : "GUARANTEED";
   const depositMethodInput = readText(formData, "depositMethod") as PaymentMethod;

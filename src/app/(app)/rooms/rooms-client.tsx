@@ -1,13 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
   BedDouble,
   CalendarClock,
+  CalendarDays,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleSlash,
+  Grid3x3,
   History,
   Layers,
   Plus,
@@ -25,8 +29,10 @@ import { RoomStatusBadge, roomStatusMeta } from "@/components/ui/badge";
 import { EmptyState, Field } from "@/components/ui/primitives";
 import { inputClass, primaryButton, secondaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
-import { formatDateTime, formatIDR, initials } from "@/lib/format";
-import type { Property, RoomStatus, RoomWithType, RoomsData } from "@/lib/types";
+import { addDays, formatDate, formatDateTime, formatIDR, initials } from "@/lib/format";
+import { buildForecastMatrix } from "@/lib/forecast";
+import { ReservationModal } from "@/components/reservations/reservation-modal";
+import type { DashboardData, Property, RoomStatus, RoomWithType, RoomsData } from "@/lib/types";
 import {
   finishCleaning,
   reportOutOfOrder,
@@ -56,11 +62,32 @@ export function RoomsClient({
   data,
   permissions,
   property,
+  bookingData,
 }: {
   data: RoomsData;
   permissions: string[];
   property: Property;
+  bookingData: DashboardData;
 }) {
+  const [tab, setTab] = useState<"grid" | "forecast">("grid");
+  const [forecastStart, setForecastStart] = useState(data.today);
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const [prefill, setPrefill] = useState<{
+    checkIn?: string;
+    checkOut?: string;
+    roomTypeId?: string;
+  } | null>(null);
+  const canBook = can(permissions, "fo.actions");
+  const forecast = useMemo(
+    () => buildForecastMatrix(data.rooms, data.roomTypes, data.forecastBlocks, forecastStart),
+    [data.rooms, data.roomTypes, data.forecastBlocks, forecastStart],
+  );
+
+  const openQuickBooking = (date: string, roomTypeId: string) => {
+    if (!canBook) return;
+    setPrefill({ checkIn: date, checkOut: addDays(date, 1), roomTypeId });
+    setBookingOpen(true);
+  };
   const [floor, setFloor] = useState<number | "all">("all");
   const [typeId, setTypeId] = useState<string>("all");
   const [status, setStatus] = useState<RoomStatus | "all">("all");
@@ -98,6 +125,10 @@ export function RoomsClient({
 
   return (
     <div className="pb-space-md">
+      <RoomTabs tab={tab} onChange={setTab} />
+
+      {tab === "grid" ? (
+        <>
       {/* ===================== DESKTOP (>= lg) ===================== */}
       <div className="hidden lg:flex lg:flex-col lg:gap-space-md">
         <div className="flex flex-wrap items-end justify-between gap-space-md pt-space-md">
@@ -523,6 +554,282 @@ export function RoomsClient({
         ) : null}
       </BottomSheet>
       </div>
+        </>
+      ) : (
+        <ForecastView
+          forecast={forecast}
+          businessDate={data.today}
+          startDate={forecastStart}
+          onStartChange={setForecastStart}
+          canBook={canBook}
+          onQuickBooking={openQuickBooking}
+        />
+      )}
+
+      <ReservationModal
+        data={bookingData}
+        open={bookingOpen}
+        onClose={() => setBookingOpen(false)}
+        prefill={prefill}
+      />
+    </div>
+  );
+}
+
+function RoomTabs({
+  tab,
+  onChange,
+}: {
+  tab: "grid" | "forecast";
+  onChange: (tab: "grid" | "forecast") => void;
+}) {
+  const options = [
+    { key: "grid" as const, label: "Denah Kamar", icon: Grid3x3 },
+    { key: "forecast" as const, label: "Forecast (7 Hari)", icon: CalendarDays },
+  ];
+  return (
+    <div className="flex items-center gap-1 rounded-xl bg-surface-container-lowest p-1.5 shadow-sm">
+      {options.map((option) => {
+        const active = option.key === tab;
+        return (
+          <button
+            key={option.key}
+            type="button"
+            onClick={() => onChange(option.key)}
+            aria-pressed={active}
+            className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-label-md transition ${
+              active
+                ? "bg-primary-container text-on-primary shadow-sm"
+                : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+            }`}
+          >
+            <option.icon className="h-4 w-4" strokeWidth={1.9} />
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function availabilityTone(available: number): { text: string; bg: string } {
+  if (available <= 0) return { text: "text-error", bg: "bg-error-container/50" };
+  if (available <= 2) return { text: "text-[#b45309]", bg: "bg-[#fef3c7]" };
+  return { text: "text-tertiary", bg: "bg-tertiary-fixed/50" };
+}
+
+function ForecastView({
+  forecast,
+  businessDate,
+  startDate,
+  onStartChange,
+  canBook,
+  onQuickBooking,
+}: {
+  forecast: ReturnType<typeof buildForecastMatrix>;
+  businessDate: string;
+  startDate: string;
+  onStartChange: (date: string) => void;
+  canBook: boolean;
+  onQuickBooking: (date: string, roomTypeId: string) => void;
+}) {
+  const lastDate = forecast.days[forecast.days.length - 1]?.date ?? startDate;
+
+  return (
+    <div className="space-y-3 pt-space-md">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-headline-sm text-on-surface lg:text-headline-md">Forecast Ketersediaan 7 Hari</h2>
+          <p className="text-body-sm text-on-surface-variant">
+            {formatDate(startDate)} – {formatDate(lastDate)} • mulai dari business date{" "}
+            {formatDate(businessDate)}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const previous = addDays(startDate, -7);
+              onStartChange(previous < businessDate ? businessDate : previous);
+            }}
+            className="flex h-9 items-center gap-1 rounded-lg bg-surface-container-lowest px-2.5 text-label-sm text-on-surface shadow-sm"
+          >
+            <ChevronLeft className="h-4 w-4" /> 7 Hari
+          </button>
+          <button
+            type="button"
+            onClick={() => onStartChange(businessDate)}
+            className={`flex h-9 items-center gap-1 rounded-lg px-2.5 text-label-sm shadow-sm ${
+              startDate === businessDate
+                ? "bg-primary-container text-on-primary"
+                : "bg-surface-container-lowest text-on-surface"
+            }`}
+          >
+            Hari Ini
+          </button>
+          <button
+            type="button"
+            onClick={() => onStartChange(addDays(startDate, 7))}
+            className="flex h-9 items-center gap-1 rounded-lg bg-surface-container-lowest px-2.5 text-label-sm text-on-surface shadow-sm"
+          >
+            7 Hari <ChevronRight className="h-4 w-4" />
+          </button>
+          <label className="flex h-9 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-2.5 text-label-sm text-on-surface shadow-sm">
+            <CalendarDays className="h-4 w-4 text-primary" />
+            <input
+              type="date"
+              value={startDate}
+              min={businessDate}
+              max={addDays(businessDate, 365)}
+              onChange={(event) => {
+                if (event.target.value) onStartChange(event.target.value);
+              }}
+              aria-label="Pilih tanggal mulai forecast"
+              className="bg-transparent text-label-sm text-on-surface outline-none"
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-label-sm text-on-surface-variant">
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-sm bg-tertiary-fixed" /> Tersedia ≥ 3
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-sm bg-[#fef3c7]" /> Tersedia 1–2
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-sm bg-error-container" /> Penuh (0)
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-sm bg-primary-fixed" /> Jumat &amp; Sabtu
+        </span>
+      </div>
+
+      <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+        <div className="no-scrollbar overflow-x-auto">
+          <table className="w-full min-w-[680px] table-fixed border-separate border-spacing-0 text-body-sm">
+            <thead>
+              <tr>
+                <th className="sticky left-0 z-20 w-[112px] border-b border-surface-container bg-surface-container-low px-2 py-2 text-left text-label-sm uppercase tracking-wide text-on-surface-variant lg:w-[168px]">
+                  Kategori
+                </th>
+                {forecast.days.map((day) => (
+                  <th
+                    key={day.date}
+                    className={`border-b border-l border-surface-container px-1 py-1.5 text-center ${
+                      day.isWeekend ? "bg-primary-soft/60" : "bg-surface-container-low"
+                    }`}
+                  >
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span
+                        className={`text-label-sm ${
+                          day.isWeekend ? "text-primary" : "text-on-surface-variant"
+                        }`}
+                      >
+                        {day.weekdayShort}
+                      </span>
+                      <span className="text-label-md font-bold text-on-surface">{day.dayOfMonth}</span>
+                      {day.isWeekend ? (
+                        <span className="rounded-full bg-primary-fixed px-1.5 text-[9px] font-bold uppercase text-on-primary-fixed">
+                          Weekend
+                        </span>
+                      ) : (
+                        <span className="h-[13px]" />
+                      )}
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {forecast.rows.map((row) => (
+                <tr key={row.roomTypeId}>
+                  <th className="sticky left-0 z-10 border-b border-surface-container bg-surface-container-lowest px-2 py-2 text-left">
+                    <span className="block truncate text-label-md font-bold text-on-surface">{row.name}</span>
+                    <span className="block truncate text-[10px] text-on-surface-variant">
+                      {row.code} • {row.totalRooms} kamar
+                    </span>
+                  </th>
+                  {row.cells.map((cell, index) => {
+                    const day = forecast.days[index];
+                    const tone = availabilityTone(cell.available);
+                    const clickable = canBook && cell.available > 0;
+                    return (
+                      <td
+                        key={cell.date}
+                        className={`border-b border-l border-surface-container p-1 ${
+                          day.isWeekend ? "bg-primary-soft/20" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={!clickable}
+                          onClick={() => onQuickBooking(cell.date, row.roomTypeId)}
+                          title={
+                            clickable
+                              ? `Booking cepat ${row.name} pada ${formatDate(cell.date)}`
+                              : cell.available <= 0
+                                ? `${row.name} penuh pada ${formatDate(cell.date)}`
+                                : "Anda tidak memiliki izin booking"
+                          }
+                          className={`flex w-full flex-col items-center justify-center rounded-lg px-1 py-1.5 transition ${tone.bg} ${
+                            clickable
+                              ? "cursor-pointer hover:ring-2 hover:ring-primary active:scale-95"
+                              : "cursor-default opacity-90"
+                          }`}
+                        >
+                          <span className={`tnum text-headline-sm font-bold leading-none ${tone.text}`}>
+                            {cell.available}
+                          </span>
+                          <span className="mt-0.5 text-[10px] font-semibold text-on-surface-variant">
+                            {cell.booked}/{cell.sellable}
+                          </span>
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th className="sticky left-0 z-10 bg-surface-container-low px-2 py-2 text-left">
+                  <span className="block text-label-md font-bold text-on-surface">Total Hotel</span>
+                  <span className="block text-[10px] text-on-surface-variant">
+                    {forecast.rows.reduce((sum, row) => sum + row.sellable, 0)} kamar dijual
+                  </span>
+                </th>
+                {forecast.totals.map((total, index) => {
+                  const day = forecast.days[index];
+                  const tone = availabilityTone(total.available);
+                  return (
+                    <td
+                      key={total.date}
+                      className={`border-l border-surface-container px-1 py-2 text-center ${
+                        day.isWeekend ? "bg-primary-soft/30" : "bg-surface-container-low"
+                      }`}
+                    >
+                      <span className={`tnum block text-label-lg font-bold ${tone.text}`}>
+                        {total.available}
+                      </span>
+                      <span className="block text-[10px] font-semibold text-on-surface-variant">
+                        {total.occupancy.toFixed(1)}%
+                      </span>
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      <p className="text-label-sm text-on-surface-variant">
+        Rumus anti-overbooking: <strong>tersedia = kamar tipe − OOO − booking CONFIRMED/IN_HOUSE</strong>{" "}
+        yang overlap pada tanggal tersebut, termasuk reservasi Unassigned (room_id kosong). Klik sel hijau
+        atau amber untuk booking cepat.
+      </p>
     </div>
   );
 }

@@ -152,7 +152,7 @@ available(room) =
 - **Belum Ada Kamar** = `room_id IS NULL` on a `CONFIRMED` booking; **KTP belum diisi** =
   `IN_HOUSE` with an empty `guest.id_number`.
 
-### v1.3 — Night Audit Engine & Business Date (Current Release)
+### v1.3 — Night Audit Engine & Business Date (Previous Release)
 
 Release v1.3 replaces wall-clock accounting with an explicit **hotel business date** and moves room
 revenue from booking-time pre-posting to **night-by-night posting during Night Audit**.
@@ -200,6 +200,98 @@ run_night_audit()  [requires night_audit permission]
 
 After step 7 the posting trigger rejects every insert/update/delete whose `business_date` is the
 closed day, so late edits cannot reopen a closed ledger.
+
+### v1.4 — Expanded Market Segments, 6-Tab Settings, Segment Analytics & 7-Day Forecast (Current Release)
+
+Release v1.4 expands the market-segment model to seven segments, reorganises Settings into six
+operational tabs, adds a per-segment revenue summary to Reports, and adds a 7-day room-type forecast
+with Friday/Saturday weekend highlighting and 1-click quick booking.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 28 | **Seven market segments** | `reservations.segment` accepts `WALK_IN`, `INDIVIDUAL`, `CORPORATE`, `GOVERNMENT`, `OTA`, `TRAVEL_AGENT`, and `VIP`. The segment control uses clear Indonesian labels: **Walk-In (Tamu Langsung)**, **Individual (FIT Direct WA/Telp)**, **Corporate (Perusahaan Swasta)**, **Government (Pemerintah/BUMN)**, **OTA (Online Travel Agent)**, **Travel Agent (Biro Wisata)**, **VIP / Complimentary**. |
+| 29 | **Property segment configuration** | `properties.active_segments` (JSONB array) and `properties.default_segment` decide which segments appear in the Reservation Modal. The modal shows only active segments and pre-selects the property default. `OTA` additionally reveals and requires **Nama OTA** (Traveloka, Agoda, Tiket.com, Booking.com, …). |
+| 30 | **6-tab Settings** | `/settings` is reorganised into **Profil & Channel Manager**, **Segmen Pasar**, **Set Meal Plan**, **Pajak (PB1) & Service**, **Peran & Hak Akses**, and **Kamar & Kategori**. Mobile `< 1024px` uses horizontally scrollable pill tabs; desktop `>= 1024px` uses a sticky sidebar. |
+| 31 | **Market segment revenue analytics** | `/reports` adds a **Ringkasan per Segmen Pasar** section with reservation count, room nights, total revenue (Nett), and share (%) for the selected date range. CSV exports include `segment` and `ota_name` columns plus the segment summary block. |
+| 32 | **7-day room forecast** | `/rooms` gains a **Forecast (7 Hari)** tab beside **Denah Kamar**. It shows seven consecutive days from `current_business_date`, with `< 7 Hari`, **Hari Ini**, `7 Hari >`, and a date picker. **Friday (Jumat)** and **Saturday (Sabtu)** columns are highlighted with a subtle accent and a **Weekend** badge. |
+| 33 | **Anti-overbooking availability** | The forecast counts availability by `room_type_id`, including **Unassigned** reservations (`room_id IS NULL`). Each cell shows the bold available count colour-coded green (≥ 3), amber (1–2), red (0 / Penuh) plus a `booked/sellable` subtitle. The **Total Hotel** row shows total available rooms and occupancy % per day. Clicking an available cell opens the Reservation Modal pre-filled with that date, the next day, and the clicked room type. |
+
+Schema additions shipped with v1.4 (`supabase/migrations/0007_segments_and_forecast.sql`):
+
+- `reservations_segment_check` allows all seven segment values (`segment` stays `TEXT` + `CHECK`;
+  no `ALTER TYPE`).
+- `properties.active_segments` (JSONB array, default all seven) and `properties.default_segment`
+  (`TEXT`, default `'WALK_IN'`, guarded by `properties_default_segment_check`).
+- `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)` for the
+  7-day forecast query.
+
+#### Seven market segments
+
+| Key | Label |
+| --- | --- |
+| `WALK_IN` | Walk-In (Tamu Langsung) |
+| `INDIVIDUAL` | Individual (FIT Direct WA/Telp) |
+| `CORPORATE` | Corporate (Perusahaan Swasta) |
+| `GOVERNMENT` | Government (Pemerintah/BUMN) |
+| `OTA` | OTA (Online Travel Agent) |
+| `TRAVEL_AGENT` | Travel Agent (Biro Wisata) |
+| `VIP` | VIP / Complimentary |
+
+Reservation Modal rules:
+
+- The segment picker renders only `property.active_segments`, in canonical order.
+- The initial selection is `property.default_segment` (falling back to the first active segment).
+- `segment = 'OTA'` requires `ota_name`; every other segment hides it. `source` remains `'OTA'` for
+  OTA and `'WALK_IN'` otherwise.
+- Existing front-office speed rules are unchanged: `id_number` (KTP) stays **optional** on both
+  **Simpan Reservasi** and **Simpan & Check-In ⚡**, and `room_id` stays **optional (Unassigned)**
+  for advance bookings.
+
+#### Settings — six tabs
+
+| Tab | Contents |
+| --- | --- |
+| **Profil & Channel Manager** | Property name, legal name, phone, email, address; timezone (read-only); read-only `current_business_date`; channel-manager `cm_api_key` with copy/regenerate. |
+| **Segmen Pasar** | Toggle active/inactive for each of the seven segments and choose the property `default_segment`. At least one segment must stay active; the default is always active. |
+| **Set Meal Plan** | Existing VHP Inclusive Split `RO` / `RB` management (create, edit, activate/deactivate, set default). |
+| **Pajak (PB1) & Service** | PB1 %, Service Charge %, service-charge toggle, and Inclusive/Exclusive tax mode. |
+| **Peran & Hak Akses** | Custom Role Permissions Builder (including `night_audit`) plus the staff/role roster. |
+| **Kamar & Kategori** | Room types, physical rooms, and rate plans. |
+
+#### 7-day forecast — exact availability formula
+
+```
+sellable(room_type) = total_rooms_in_type - ooo_rooms_in_type
+booked(room_type, date) = COUNT reservations
+    WHERE room_type_id = room_type
+      AND status IN ('CONFIRMED', 'IN_HOUSE')
+      AND check_in <= date AND check_out > date
+available(room_type, date) = max(0, sellable - booked)
+
+occupancy(room_type, date) = sellable > 0 ? booked / sellable × 100 : 0
+```
+
+- The count is by `room_type_id`, so an **Unassigned** reservation still consumes availability.
+- `OUT_OF_ORDER` rooms are removed from `sellable`, never from `booked`.
+- The forecast window starts at `current_business_date` and always shows seven consecutive dates.
+- **Weekend highlight** = Friday (`weekday = 5`) and Saturday (`weekday = 6`).
+- Clicking a cell with `available > 0` opens the Reservation Modal with
+  `check_in = clickedDate`, `check_out = clickedDate + 1 day`, and `room_type_id = clickedRoomType`.
+
+#### Market segment analytics — calculation
+
+For reservations overlapping the selected range:
+
+```
+room_nights = nights inside [from, to]
+revenue_nett = total_amount × (room_nights / reservation.nights)
+share(%)     = segment_revenue / total_segment_revenue × 100
+```
+
+- Grouped by `reservations.segment`; the table is sorted by revenue descending.
+- Revenue is Nett (the VHP package total, breakfast allocation already carved out internally).
+- CSV adds `segment` and `ota_name` to reservation tables and appends a **Market Segment Summary**
+  block (`Segment`, `Reservations`, `Room nights`, `Revenue (Nett)`, `Share (%)`).
 
 ---
 
@@ -482,6 +574,39 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Filters** — Today's per-tab default dates and the Walk-In / reservation modal `check_in` default
   to `current_business_date`, not the wall-clock date.
 
+### 4.7 Expanded Segments, 6-Tab Settings, Segment Analytics & 7-Day Forecast (v1.4)
+
+- **Seven segments** — `WALK_IN`, `INDIVIDUAL`, `CORPORATE`, `GOVERNMENT`, `OTA`, `TRAVEL_AGENT`,
+  `VIP`, each with the label defined in the v1.4 roadmap table. The database keeps
+  `reservations.segment` as `TEXT` guarded by `reservations_segment_check`; no enum migration.
+- **Reservation Modal** — renders only `property.active_segments` and pre-selects
+  `property.default_segment`. `OTA` shows a required **Nama OTA** field; other segments hide it.
+  KTP (`id_number`) stays optional on both footer actions, and `room_id` stays optional
+  (**Belum Ditentukan / Unassigned**) for advance bookings.
+- **Settings — six tabs** — exactly six tabs in this order: **Profil & Channel Manager**,
+  **Segmen Pasar**, **Set Meal Plan**, **Pajak (PB1) & Service**, **Peran & Hak Akses**,
+  **Kamar & Kategori**. Mobile `< 1024px` renders horizontally scrollable pill tabs; desktop
+  `>= 1024px` renders a sticky sidebar. Profil shows timezone and a read-only
+  `current_business_date`; Segmen Pasar enforces at least one active segment and keeps the default
+  active; Peran & Hak Akses keeps the permission checklist including `night_audit`.
+- **Market segment analytics** — `/reports` renders **Ringkasan per Segmen Pasar** for the selected
+  range with reservation count, room nights, revenue (Nett), and share (%). It is sorted by revenue
+  descending and sums to 100% across segments.
+- **CSV export** — reservation tables include `segment` and `ota_name`, and the export appends the
+  Market Segment Summary block.
+- **Forecast navigation** — `/rooms` → **Forecast (7 Hari)** always shows seven consecutive days
+  starting from `current_business_date`, with `< 7 Hari`, **Hari Ini**, `7 Hari >`, and a date
+  picker limited to today or later.
+- **Weekend highlight** — Friday and Saturday columns use an accent background and a **Weekend**
+  badge; Friday/Saturday are derived from the date in UTC, independent of the browser locale.
+- **Availability grid** — sticky left room-type column on mobile horizontal scroll, full-width fit on
+  desktop; each cell shows the bold available count (green `>= 3`, amber `1–2`, red `0 / Penuh`) and
+  a `booked/sellable` subtitle; the **Total Hotel** row shows total available rooms and occupancy %
+  per day.
+- **Quick booking** — clicking a cell with `available > 0` opens the Reservation Modal pre-filled with
+  `check_in = clickedDate`, `check_out = clickedDate + 1 day`, and `room_type_id = clickedRoomType`.
+  Cells with zero availability are not clickable.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -494,9 +619,10 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
   actor, reason, and timestamps.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1, v1.1.x, v1.2, and v1.3 fields (titles, nationalities, guarantee types, segments, an
-  unassigned advance booking, an overdue 6 PM release, business-date stamps, and a completed Night
-  Audit history entry), so every screen can be reviewed without a backend.
+  the v1.1, v1.1.x, v1.2, v1.3, and v1.4 fields (titles, nationalities, guarantee types, all seven
+  segments, property active/default segments, an unassigned advance booking, an overdue 6 PM release,
+  business-date stamps, forecast blocks, and a completed Night Audit history entry), so every screen
+  can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -504,14 +630,14 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 / v1.2 / v1.3 columns & behaviour |
+| Table | v1.1 → v1.4 columns & behaviour |
 | --- | --- |
-| `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. |
+| `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
 | `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. |
 | `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). |
 | `night_audits` | v1.3 snapshot: `property_id`, `business_date`, `rooms_posted`, `no_shows_marked`, `total_available_rooms`, `occupied_rooms`, `occupancy_rate`, `room_revenue_nett`, `breakfast_revenue_nett`, `arr`, `revpar`, `cashier_summary` (JSONB), `created_by`, `created_at`; `UNIQUE (property_id, business_date)`; RLS select/insert guarded by `night_audit`. |
-| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. |
+| `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. v1.4 widens `reservations_segment_check` to the seven segments and adds `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)`. |
 | `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
 | `shifts` | Source of the verified-shift lock for payments. |
@@ -519,7 +645,7 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ---
 
-## 7. Out of Scope for v1.3
+## 7. Out of Scope for v1.4
 
 - Group bookings and master bills.
 - POS / NSG billing.
@@ -527,3 +653,6 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - Scheduled / automatic Night Audit. v1.3 is a deliberate manual close-day action so staff can fix
   the Pre-Audit Checklist first.
 - Multi-currency settlement (IDR only).
+- Automatic yield management or rate recommendations derived from the segment analytics.
+- Drag-and-drop room assignment or group blocks inside the 7-day forecast.
+- Cross-property segment consolidation.

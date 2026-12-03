@@ -39,10 +39,11 @@ import { Badge, SourceBadge, roomStatusMeta } from "@/components/ui/badge";
 import { Chip, EmptyState, ProgressBar } from "@/components/ui/primitives";
 import { iconButtonClass, primaryButton, secondaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
+import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
 import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
 import type { DashboardData, ReservationCard } from "@/lib/types";
-import { ReservationModal } from "./reservation-modal";
+import { ReservationModal } from "@/components/reservations/reservation-modal";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
 export type DashboardTabKey = Filter;
@@ -816,8 +817,11 @@ function StayCard({
             </Badge>
           ) : null}
           {card.guaranteeType === "TENTATIVE" ? <Badge tone="slate">Tentative</Badge> : null}
-          {card.segment === "VIP" ? <Badge tone="violet">VIP</Badge> : null}
-          {card.segment === "CORPORATE" ? <Badge tone="indigo">Corporate</Badge> : null}
+          {card.segment !== "WALK_IN" && card.segment !== "OTA" ? (
+            <Badge tone={card.segment === "VIP" ? "violet" : "indigo"}>
+              {segmentLabel(card.segment)}
+            </Badge>
+          ) : null}
           {missingKtp ? (
             <Badge tone="slate">
               <UserCheck className="h-3 w-3" /> KTP belum diisi
