@@ -10,6 +10,13 @@ export type PaymentMethod =
   | "DEPOSIT"
   | "DEPOSIT_REFUND";
 export type ShiftStatus = "OPEN" | "PENDING_VERIFICATION" | "VERIFIED";
+export type ShiftType = "MORNING" | "AFTERNOON" | "NIGHT" | "LONG_SHIFT";
+
+export interface ShiftDenominations {
+  counts?: Record<string, number>;
+  coins?: number;
+  total?: number;
+}
 export type ReceivableStatus = "UNSETTLED" | "SETTLED";
 export type ChargeCategory =
   | "ROOM"
@@ -224,6 +231,14 @@ export interface Shift {
   verified_by: string | null;
   verified_at: string | null;
   audit_notes: string | null;
+  shift_type: ShiftType;
+  business_date: string | null;
+  cash_float: number;
+  cash_drop: number;
+  expected_qris: number;
+  expected_transfer: number;
+  expected_edc: number;
+  denominations: ShiftDenominations;
 }
 
 export interface OtaReceivable {
@@ -477,6 +492,9 @@ export interface FinanceData {
   hangingBills: HangingBill[];
   permissions: string[];
   propertyName: string;
+  propertyTimezone: string;
+  currentStaffName: string;
+  autoShiftType: ShiftType;
   currentBusinessDate: string;
   wallClockDate: string;
   canNightAudit: boolean;

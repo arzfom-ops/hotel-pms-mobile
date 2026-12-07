@@ -1,3 +1,5 @@
+import type { ShiftType } from "./types";
+
 export function formatIDR(value: number): string {
   return new Intl.NumberFormat("id-ID", {
     style: "currency",
@@ -33,6 +35,35 @@ export function minutesInTz(timezone = "Asia/Jakarta"): number {
   const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
   const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
   return hour * 60 + minute;
+}
+
+export function hourInTz(timezone = "Asia/Jakarta"): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: timezone,
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  return Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+}
+
+export function detectShiftType(timezone = "Asia/Jakarta"): ShiftType {
+  const hour = hourInTz(timezone);
+  if (hour >= 6 && hour < 15) return "MORNING";
+  if (hour >= 15 && hour < 23) return "AFTERNOON";
+  return "NIGHT";
+}
+
+export function shiftTypeLabel(type: ShiftType): string {
+  switch (type) {
+    case "MORNING":
+      return "Shift Pagi";
+    case "AFTERNOON":
+      return "Shift Siang/Sore";
+    case "NIGHT":
+      return "Shift Malam / Night Audit";
+    case "LONG_SHIFT":
+      return "Long Shift";
+  }
 }
 
 export function formatDate(iso: string, timezone = "Asia/Jakarta"): string {

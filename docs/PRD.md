@@ -21,7 +21,7 @@ management for 10–80 room budget hotels, with a desktop-adaptive layout at `>=
 | Reports | 5 core reports (Occupancy, Revenue, Receivables, Tax, Housekeeping) + CSV export. |
 | Channel Manager | `/api/v1/cm/ari` (ARI read) and `/api/v1/cm/webhook` (booking ingest) authenticated by `properties.cm_api_key`. |
 
-### v1.1 — Current Release
+### v1.1 — Baseline Release
 
 | # | Feature | Summary |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ run_night_audit()  [requires night_audit permission]
 After step 7 the posting trigger rejects every insert/update/delete whose `business_date` is the
 closed day, so late edits cannot reopen a closed ledger.
 
-### v1.4 — Expanded Market Segments, 6-Tab Settings, Segment Analytics & 7-Day Forecast (Current Release)
+### v1.4 — Expanded Market Segments, 6-Tab Settings, Segment Analytics & 7-Day Forecast (Previous Release)
 
 Release v1.4 expands the market-segment model to seven segments, reorganises Settings into six
 operational tabs, adds a per-segment revenue summary to Reports, and adds a 7-day room-type forecast
@@ -293,6 +293,71 @@ share(%)     = segment_revenue / total_segment_revenue × 100
 - CSV adds `segment` and `ota_name` to reservation tables and appends a **Market Segment Summary**
   block (`Segment`, `Reservations`, `Room nights`, `Revenue (Nett)`, `Share (%)`).
 
+### v1.5 — Upgraded Shift Handover (Current Release)
+
+Release v1.5 separates the cashier's **petty cash float** from the **Finance cash drop**, adds a
+blind-count denomination calculator (including Rp 500 notes and coins), auto-detects the shift type
+from the property timezone, and produces a WhatsApp-ready handover summary.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 34 | **Petty Cash Float vs Finance Cash Drop** | `shifts.cash_float` is the physical change money left in the drawer and is **not** deposited to Finance. `shifts.cash_drop` is the sealed envelope handed to Finance: `max(0, actual_cash - cash_float)`. The two amounts are shown separately on the close-shift modal, the shift card, and the WhatsApp summary. |
+| 35 | **Blind Count Denomination Calculator** | The **Tutup Shift** modal counts `100000`, `50000`, `20000`, `10000`, `5000`, `2000`, `1000`, and `500` notes plus one **Uang Koin / Receh Lainnya** input. Each row shows `nominal × qty = subtotal`; the live box calculates **Total Fisik Uang di Laci**, subtracts **Modal Kasir (Petty Cash)**, and shows **AMPLOP SETORAN KE FINANCE**. The system cash sales and expected cash stay hidden until the cashier submits. |
+| 36 | **Auto-Detect Shift Type** | **Buka Shift Kasir** pre-selects `MORNING` (`06:00–14:59`), `AFTERNOON` (`15:00–22:59`), or `NIGHT` (`23:00–05:59`) from the property timezone. Cashiers can override with `LONG_SHIFT`. The modal shows the active staff name and the read-only `current_business_date` (Tanggal Buku). |
+| 37 | **WhatsApp Shift Handover Summary** | Closed shifts expose **Salin Ringkasan WA**. The clipboard text contains the property name, Tanggal Buku, shift, cashier, Modal Laci (Petty Cash), Total Fisik di Laci, AMPLOP SETORAN FINANCE, Penjualan Tunai Sistem, variance status (`Rp 0 (PAS / BALANCED)` or `+/- Rp X`), QRIS / Transfer / EDC, **TOTAL REVENUE SHIFT**, and the Finance verification status. |
+
+Schema additions shipped with v1.5 (`supabase/migrations/0008_shift_handover_v2.sql`):
+
+- `shifts.shift_type` (`TEXT NOT NULL DEFAULT 'MORNING'`, `CHECK` in
+  `MORNING`, `AFTERNOON`, `NIGHT`, `LONG_SHIFT`).
+- `shifts.business_date` (`DATE`), backfilled from `opened_at` in the property timezone.
+- `shifts.cash_float` and `shifts.cash_drop` (`NUMERIC(12,2) NOT NULL DEFAULT 0`, `CHECK >= 0`).
+- `shifts.expected_qris`, `shifts.expected_transfer`, `shifts.expected_edc`
+  (`NUMERIC(12,2) NOT NULL DEFAULT 0`).
+- `shifts.denominations` (`JSONB NOT NULL DEFAULT '{}'`) holding the counted notes, coins, and total.
+- `shifts_property_business_date_idx (property_id, business_date DESC)`.
+
+#### Petty cash float vs cash drop — exact calculation
+
+```
+cash_float      = Modal Kasir / Petty Cash Float entered when opening the shift
+actual_cash     = Σ(nominal × qty) for 100000…500 + Uang Koin / Receh Lainnya
+cash_drop       = max(0, actual_cash - cash_float)
+cash_sales      = Σ payments.amount WHERE shift_id = shift AND method = 'CASH'
+expected_cash   = cash_float + cash_sales
+variance        = actual_cash - expected_cash
+expected_qris   = Σ payments.amount WHERE shift_id = shift AND method = 'QRIS'
+expected_transfer = Σ payments.amount WHERE shift_id = shift AND method = 'TRANSFER'
+expected_edc    = Σ payments.amount WHERE shift_id = shift AND method = 'EDC'
+total_revenue   = cash_sales + expected_qris + expected_transfer + expected_edc
+```
+
+- **Blind Count is preserved**: the close-shift modal never renders `expected_cash` or `cash_sales`
+  before the cashier submits. The cashier only sees the physical count, petty cash, and cash drop.
+- If `actual_cash < cash_float`, the modal shows a red warning, the cash drop is `Rp 0`, and the
+  shortfall is recorded in `variance`.
+- On submit the shift becomes `PENDING_VERIFICATION` with `actual_cash`, `cash_drop`,
+  `expected_cash`, `variance`, the three non-cash totals, and the `denominations` JSONB snapshot.
+- Finance / Owner **Verifikasi & Catat Audit** still moves `PENDING_VERIFICATION` → `VERIFIED`, so
+  verified shifts remain protected by the Posting Date Lock.
+
+#### Auto-detect shift type — mapping
+
+| Property-local time | `shift_type` | Label |
+| --- | --- | --- |
+| `06:00–14:59` | `MORNING` | Shift Pagi |
+| `15:00–22:59` | `AFTERNOON` | Shift Siang/Sore |
+| `23:00–05:59` | `NIGHT` | Shift Malam / Night Audit |
+| Manual override | `LONG_SHIFT` | Long Shift |
+
+#### WhatsApp handover summary — required fields
+
+The copied text always contains: Property name, `Tanggal Buku`, `Shift`, `Kasir`,
+`Modal Laci (Petty Cash)`, `Total Fisik di Laci`, `AMPLOP SETORAN FINANCE`,
+`Penjualan Tunai Sistem`, `Status Selisih (Variance)` (`Rp 0 (PAS / BALANCED)` or `+/- Rp X`),
+`QRIS`, `Transfer`, `EDC`, `TOTAL REVENUE SHIFT`, and the shift status
+(`PENDING VERIFICATION` or `VERIFIED`).
+
 ---
 
 ## 2. Roles & Permissions
@@ -370,12 +435,20 @@ current_business_date ──▶ Night Audit ──▶ room night charges ──�
 ### 3.4 Shift handover → posting date lock
 
 1. Cash payments link to the active shift (`shifts.status = 'OPEN'`).
-2. Closing the shift records `expected_cash`, `actual_cash`, `variance` → `PENDING_VERIFICATION`.
-3. Finance verifies → `VERIFIED`.
-4. `posting_is_locked()` marks a posting locked when its business date (property timezone) is
+2. Opening the shift saves `shift_type` (auto-detected, editable to `LONG_SHIFT`),
+   `business_date = properties.current_business_date`, and `cash_float` (petty cash float left in
+   the drawer).
+3. Closing the shift runs a blind physical count of the denominations plus coins. The cashier sees
+   `actual_cash`, `cash_float`, and `cash_drop`, but never the system `cash_sales` or `expected_cash`
+   before submitting.
+4. On submit the shift records `actual_cash`, `cash_drop = max(0, actual_cash - cash_float)`,
+   `expected_cash = cash_float + cash_sales`, `variance`, `expected_qris`, `expected_transfer`,
+   `expected_edc`, and the `denominations` JSONB snapshot → `PENDING_VERIFICATION`.
+5. Finance verifies → `VERIFIED`.
+6. `posting_is_locked()` marks a posting locked when its business date (property timezone) is
    earlier than today, or when a payment belongs to a `VERIFIED` shift.
-5. `enforce_posting_date_lock()` raises `POSTING_DATE_LOCKED` for update / delete of locked rows.
-6. The UI shows a lock icon and hides move / edit actions for locked charges and payments, and
+7. `enforce_posting_date_lock()` raises `POSTING_DATE_LOCKED` for update / delete of locked rows.
+8. The UI shows a lock icon and hides move / edit actions for locked charges and payments, and
    surfaces `POSTING_DATE_LOCKED` gracefully if a request still hits the trigger.
 
 ### 3.5 Meal plan → booking → VHP split → reports
@@ -607,6 +680,32 @@ stay only changes future nights; posted nights are never voided or duplicated.
   `check_in = clickedDate`, `check_out = clickedDate + 1 day`, and `room_type_id = clickedRoomType`.
   Cells with zero availability are not clickable.
 
+### 4.8 Upgraded Shift Handover (v1.5)
+
+- **Buka Shift Kasir modal** — shows the active staff name and read-only `current_business_date`.
+  Shift type is auto-selected from the property-local hour: `06:00–14:59` → `MORNING`,
+  `15:00–22:59` → `AFTERNOON`, `23:00–05:59` → `NIGHT`. `LONG_SHIFT` is a manual override. The
+  **Modal Kasir / Petty Cash Float (Rp)** input is saved as `cash_float` with the helper text
+  *“Uang fisik kembalian di laci (TIDAK disetorkan ke Finance)”*.
+- **Tutup Shift modal** — shift info header shows `Kasir`, `Shift Type`, and
+  `Modal Kasir / Petty Cash`. Denomination rows exist for `100000`, `50000`, `20000`, `10000`,
+  `5000`, `2000`, `1000`, and `500`, each showing `nominal × qty = subtotal`, plus one
+  **Uang Koin / Receh Lainnya (Rp)** input.
+- **Live calculation box** — `Total Fisik Uang di Laci` (`actual_cash`) is the sum of all
+  denominations and coins. It subtracts `Modal Kasir (Petty Cash)` and displays
+  `AMPLOP SETORAN KE FINANCE` (`cash_drop`). When `actual_cash < cash_float`, a red banner states
+  that the cash drop is set to Rp 0 and the difference will be recorded.
+- **Blind count** — the modal never renders `expected_cash` or `cash_sales` before submit. System
+  totals are computed server-side from `public.payments` for the shift (`CASH`, `QRIS`, `TRANSFER`,
+  `EDC`).
+- **Shift card** — closed shifts show `Modal Laci`, `Fisik Laci`, `Setoran Finance`, and `Selisih
+  Kas`, plus **Salin Ringkasan WA**.
+- **WhatsApp summary** — copies property name, `Tanggal Buku`, `Shift`, `Kasir`, `Modal Laci (Petty
+  Cash)`, `Total Fisik di Laci`, `AMPLOP SETORAN FINANCE`, `Penjualan Tunai Sistem`,
+  `Status Selisih (Variance)`, `QRIS`, `Transfer`, `EDC`, `TOTAL REVENUE SHIFT`, and shift status.
+- **Finance verification** — `PENDING_VERIFICATION` → `VERIFIED` remains the only path to a verified
+  shift; verified shifts keep the Posting Date Lock.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -619,9 +718,10 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
   actor, reason, and timestamps.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1, v1.1.x, v1.2, v1.3, and v1.4 fields (titles, nationalities, guarantee types, all seven
-  segments, property active/default segments, an unassigned advance booking, an overdue 6 PM release,
-  business-date stamps, forecast blocks, and a completed Night Audit history entry), so every screen
+  the v1.1, v1.1.x, v1.2, v1.3, v1.4, and v1.5 fields (titles, nationalities, guarantee types, all
+  seven segments, property active/default segments, an unassigned advance booking, an overdue 6 PM
+  release, business-date stamps, forecast blocks, a completed Night Audit history entry, shift types,
+  petty cash floats, cash drops, non-cash shift totals, and denomination snapshots), so every screen
   can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
@@ -630,7 +730,7 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 → v1.4 columns & behaviour |
+| Table | v1.1 → v1.5 columns & behaviour |
 | --- | --- |
 | `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
@@ -640,13 +740,17 @@ stay only changes future nights; posted nights are never voided or duplicated.
 | `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. v1.4 widens `reservations_segment_check` to the seven segments and adds `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)`. |
 | `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
-| `shifts` | Source of the verified-shift lock for payments. |
+| `shifts` | Source of the verified-shift lock for payments. v1.5 adds `shift_type` (`TEXT`, default `'MORNING'`, `shifts_shift_type_check`), `business_date` (`DATE`, backfilled from `opened_at` in the property timezone), `cash_float` and `cash_drop` (`NUMERIC(12,2)`, `>= 0`), `expected_qris` / `expected_transfer` / `expected_edc` (`NUMERIC(12,2)`), and `denominations` (`JSONB`, default `'{}'`), plus `shifts_property_business_date_idx (property_id, business_date DESC)`. |
 | `ota_receivables` | Unchanged; settled from Finance. |
 
 ---
 
-## 7. Out of Scope for v1.4
+## 7. Out of Scope for v1.5
 
+- Automatic WhatsApp delivery through the WhatsApp Business API. v1.5 copies a formatted summary to
+  the clipboard; the cashier still pastes and sends it.
+- Coin-roll or bank-deposit reconciliation beyond the single **Uang Koin / Receh Lainnya** input.
+- Multi-currency cash counting (IDR only).
 - Group bookings and master bills.
 - POS / NSG billing.
 - Automatic 6 PM release (the release stays a manual, audited receptionist action).
