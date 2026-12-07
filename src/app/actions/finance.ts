@@ -1,9 +1,17 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { addDays, formatDate, formatIDR, todayInTz } from "@/lib/format";
+import { addDays, detectShiftType, formatDate, formatIDR, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
+import type { ShiftType } from "@/lib/types";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
+
+const SHIFT_TYPES: ShiftType[] = ["MORNING", "AFTERNOON", "NIGHT", "LONG_SHIFT"];
+const DENOMINATION_VALUES = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500];
+
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
+}
 
 function revalidateFinance() {
   revalidatePath("/finance");
@@ -84,7 +92,13 @@ export async function openShift(_prev: ActionState, formData: FormData): Promise
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
-  const openingCash = Math.max(0, readNumber(formData, "openingCash", 0));
+  const cashFloat = Math.max(0, readNumber(formData, "cashFloat", 0));
+  const shiftTypeInput = readText(formData, "shiftType") as ShiftType;
+  const shiftType = SHIFT_TYPES.includes(shiftTypeInput)
+    ? shiftTypeInput
+    : detectShiftType(viewer.property.timezone);
+  const businessDate =
+    viewer.property.current_business_date || todayInTz(viewer.property.timezone);
 
   const { data: existing } = await supabase
     .from("shifts")
@@ -98,13 +112,18 @@ export async function openShift(_prev: ActionState, formData: FormData): Promise
     property_id: viewer.property.id,
     opened_by: viewer.staff.id,
     opened_at: new Date().toISOString(),
-    opening_cash: openingCash,
+    opening_cash: cashFloat,
+    cash_float: cashFloat,
+    cash_drop: 0,
+    shift_type: shiftType,
+    business_date: businessDate,
+    denominations: {},
     status: "OPEN",
   });
   if (error) return { ok: false, message: error.message };
 
   revalidateFinance();
-  return { ok: true, message: `Shift opened with ${formatIDR(openingCash)} opening cash.` };
+  return { ok: true, message: `Shift opened with ${formatIDR(cashFloat)} petty cash float.` };
 }
 
 export async function closeShift(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -113,11 +132,9 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
   const { supabase, viewer } = ctx;
 
   const shiftId = readText(formData, "shiftId");
-  const actualCash = readNumber(formData, "actualCash", 0);
   const closingNotes = readText(formData, "closingNotes");
 
   if (!shiftId) return { ok: false, message: "Shift not found." };
-  if (actualCash < 0) return { ok: false, message: "Actual cash cannot be negative." };
 
   const { data: shift } = await supabase
     .from("shifts")
@@ -128,16 +145,37 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
   if (!shift) return { ok: false, message: "Shift not found." };
   if (shift.status !== "OPEN") return { ok: false, message: "This shift is already closed." };
 
-  const { data: cashPayments } = await supabase
-    .from("payments")
-    .select("amount")
-    .eq("shift_id", shiftId)
-    .eq("method", "CASH");
+  const counts: Record<string, number> = {};
+  let countedTotal = 0;
+  let hasDenominationInput = formData.has("coins");
+  for (const value of DENOMINATION_VALUES) {
+    const field = `denom_${value}`;
+    if (formData.has(field)) hasDenominationInput = true;
+    const quantity = Math.max(0, Math.floor(readNumber(formData, field, 0)));
+    counts[String(value)] = quantity;
+    countedTotal += value * quantity;
+  }
+  const coins = Math.max(0, readNumber(formData, "coins", 0));
+  const countedCash = roundMoney(countedTotal + coins);
+  const actualCash = hasDenominationInput
+    ? countedCash
+    : Math.max(0, readNumber(formData, "actualCash", 0));
 
-  const expectedCash =
-    Number(shift.opening_cash) +
-    (cashPayments ?? []).reduce((total, payment) => total + Number(payment.amount), 0);
-  const variance = Math.round((actualCash - expectedCash) * 100) / 100;
+  const { data: paymentRows } = await supabase
+    .from("payments")
+    .select("method, amount")
+    .eq("shift_id", shiftId);
+
+  const totals = { CASH: 0, QRIS: 0, TRANSFER: 0, EDC: 0 };
+  for (const payment of paymentRows ?? []) {
+    const method = payment.method as keyof typeof totals;
+    if (method in totals) totals[method] += Number(payment.amount);
+  }
+
+  const cashFloat = Number(shift.cash_float ?? 0) || Number(shift.opening_cash ?? 0);
+  const expectedCash = roundMoney(cashFloat + totals.CASH);
+  const cashDrop = Math.max(0, roundMoney(actualCash - cashFloat));
+  const variance = roundMoney(actualCash - expectedCash);
 
   const { error } = await supabase
     .from("shifts")
@@ -145,7 +183,12 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
       closed_at: new Date().toISOString(),
       expected_cash: expectedCash,
       actual_cash: actualCash,
+      cash_drop: cashDrop,
+      expected_qris: roundMoney(totals.QRIS),
+      expected_transfer: roundMoney(totals.TRANSFER),
+      expected_edc: roundMoney(totals.EDC),
       variance,
+      denominations: { counts, coins, total: actualCash },
       status: "PENDING_VERIFICATION",
       closing_notes: closingNotes || null,
     })
@@ -156,7 +199,7 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
   revalidateFinance();
   return {
     ok: true,
-    message: "Shift closed and sent to Finance for verification. Cash count stays blind to the next shift.",
+    message: `Shift closed. Cash drop ${formatIDR(cashDrop)} sent to Finance for verification.`,
   };
 }
 

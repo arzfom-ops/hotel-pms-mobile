@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Banknote,
   CalendarDays,
-  Calculator,
   CheckCircle2,
   Clock3,
   Landmark,
@@ -17,37 +16,20 @@ import {
   ShieldAlert,
   ShieldCheck,
   Wallet,
-  X,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, Field, SectionTitle } from "@/components/ui/primitives";
-import { inputClass } from "@/components/styles";
+import { inputClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
-import { formatDate, formatDateTime, formatIDR, formatTime, shiftLabel } from "@/lib/format";
+import { formatDate, formatDateTime, formatIDR, formatTime, shiftTypeLabel } from "@/lib/format";
 import type { FinanceData, Shift } from "@/lib/types";
-import { closeShift, openShift, recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
+import { recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
 import { NightAuditPanel } from "./night-audit-panel";
+import { CloseShiftSheet, OpenShiftSheet, ShiftSummaryButton } from "./shift-handover";
 
 type Tab = "shift" | "ota" | "hanging" | "night";
-
-const DENOMINATIONS = [100000, 50000, 20000, 10000];
-
-function formatThousands(raw: string) {
-  const digits = raw.replace(/\D/g, "");
-  return digits ? Number(digits).toLocaleString("id-ID") : "";
-}
-
-function denominationBreakdown(amount: number) {
-  let rest = amount;
-  const notes = DENOMINATIONS.map((value) => {
-    const count = Math.floor(rest / value);
-    rest -= count * value;
-    return { value, count };
-  });
-  return { notes, coins: rest };
-}
 
 export function FinanceClient({ data }: { data: FinanceData }) {
   const [tab, setTab] = useState<Tab>("shift");
@@ -56,8 +38,8 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const [hangingTarget, setHangingTarget] = useState<FinanceData["hangingBills"][number] | null>(null);
   const [hangingMethod, setHangingMethod] = useState("CASH");
   const [verifyTarget, setVerifyTarget] = useState<Shift | null>(null);
-  const [actualCash, setActualCash] = useState("");
-  const [showDenoms, setShowDenoms] = useState(true);
+  const [openShiftOpen, setOpenShiftOpen] = useState(false);
+  const [closeShiftOpen, setCloseShiftOpen] = useState(false);
 
   const canVerify = can(data.permissions, "finance.verify");
   const closedShifts = data.shifts.filter((shift) => shift.id !== data.activeShift?.id);
@@ -70,16 +52,9 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const hangingBills = data.hangingBills;
   const hangingTotal = hangingBills.reduce((total, item) => total + item.balanceDue, 0);
   const verifiedTotal = verifiedShifts.reduce((total, shift) => total + (shift.actual_cash ?? 0), 0);
-  const denomination = denominationBreakdown(Number(actualCash.replace(/\D/g, "")) || 0);
   const activeStaffName = data.activeShift?.opened_by
-    ? data.staffNames[data.activeShift.opened_by] ?? "Kasir"
-    : "Kasir";
-
-  const [denomCounts, setDenomCounts] = useState<Record<number, string>>({});
-  const [coins, setCoins] = useState("");
-  const denomTotal =
-    DENOMINATIONS.reduce((sum, value) => sum + value * (Number(denomCounts[value]) || 0), 0) +
-    (Number(coins.replace(/\D/g, "")) || 0);
+    ? data.staffNames[data.activeShift.opened_by] ?? data.currentStaffName
+    : data.currentStaffName;
 
   return (
     <div className="pb-space-md">
@@ -176,7 +151,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-headline-sm text-on-surface">
-                            Shift Aktif — Shift {shiftLabel(data.activeShift.opened_at)}
+                            Shift Aktif — {shiftTypeLabel(data.activeShift.shift_type)}
                           </span>
                           <span className="flex items-center gap-1 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm uppercase text-on-tertiary-fixed">
                             <span className="h-1.5 w-1.5 animate-ping rounded-full bg-tertiary" /> Live
@@ -184,12 +159,13 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                         </div>
                         <p className="mt-0.5 text-body-sm text-on-surface-variant">
                           Kasir: <strong className="text-on-surface">{activeStaffName}</strong> •{" "}
-                          {formatTime(data.activeShift.opened_at)} WIB • Terminal Laci #1
+                          {formatTime(data.activeShift.opened_at)} WIB • Buku{" "}
+                          {formatDate(data.activeShift.business_date ?? data.currentBusinessDate)}
                         </p>
                       </div>
                     </div>
                     <span className="rounded-lg bg-surface-container px-2.5 py-1 font-mono text-label-sm text-on-surface-variant">
-                      Float {formatIDR(data.activeShift.opening_cash)}
+                      Float {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)}
                     </span>
                   </div>
 
@@ -204,94 +180,28 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                     </div>
                   </div>
 
-                  <ActionForm
-                    action={closeShift}
-                    submitLabel="Tutup Shift & Serahkan Kas"
-                    submitIcon={<LockKeyhole className="h-5 w-5" />}
-                    pendingLabel="Mengirim…"
-                    className="flex flex-col gap-space-md"
-                  >
-                    <input type="hidden" name="shiftId" value={data.activeShift.id} />
-                    <input type="hidden" name="actualCash" value={denomTotal} />
-
-                    <div className="flex flex-col gap-space-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 text-label-lg text-on-surface">
-                          <Calculator className="h-[18px] w-[18px] text-secondary" strokeWidth={1.9} />
-                          Kalkulator Pecahan Uang Fisik Laci
-                        </span>
-                        <span className="text-label-sm text-on-surface-variant">IDR (Rupiah)</span>
-                      </div>
-                      <div className="flex flex-col gap-2 rounded-xl bg-surface-container-low p-space-sm">
-                        {DENOMINATIONS.map((value) => (
-                          <div
-                            key={value}
-                            className="flex items-center justify-between rounded-lg bg-surface-container-lowest p-space-sm shadow-sm"
-                          >
-                            <span className="rounded bg-surface-container px-2 py-1 font-mono text-label-md font-bold text-on-surface">
-                              {formatIDR(value)}
-                            </span>
-                            <div className="flex items-center gap-space-sm">
-                              <span className="text-body-sm text-outline">×</span>
-                              <input
-                                type="number"
-                                min={0}
-                                aria-label={`Jumlah lembar ${value}`}
-                                value={denomCounts[value] ?? ""}
-                                onChange={(event) =>
-                                  setDenomCounts((prev) => ({ ...prev, [value]: event.target.value }))
-                                }
-                                placeholder="0"
-                                className="tnum h-10 w-20 rounded-lg bg-surface-container px-space-sm text-center text-headline-sm text-on-surface shadow-sm outline-none focus:bg-surface-container-lowest"
-                              />
-                              <span className="text-label-sm text-on-surface-variant">Lbr</span>
-                            </div>
-                            <span className="tnum min-w-[110px] text-right text-label-lg font-semibold text-on-surface">
-                              {formatIDR(value * (Number(denomCounts[value]) || 0))}
-                            </span>
-                          </div>
-                        ))}
-                        <div className="flex items-center justify-between rounded-lg bg-surface-container-lowest p-space-sm shadow-sm">
-                          <span className="rounded bg-surface-container px-2 py-1 text-label-md font-bold text-on-surface">
-                            Pecahan Kecil
-                          </span>
-                          <span className="text-label-sm text-on-surface-variant">Koin Gabungan</span>
-                          <input
-                            inputMode="numeric"
-                            aria-label="Nilai koin gabungan"
-                            value={coins}
-                            onChange={(event) => setCoins(formatThousands(event.target.value))}
-                            placeholder="0"
-                            className="tnum h-10 w-28 rounded-lg bg-surface-container px-space-sm text-right text-headline-sm text-on-surface shadow-sm outline-none focus:bg-surface-container-lowest"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between rounded-xl bg-primary p-space-md text-on-primary shadow-md">
-                        <div>
-                          <span className="block text-label-sm uppercase tracking-wider text-primary-fixed">
-                            Total Kas Fisik di Laci
-                          </span>
-                          <span className="text-body-sm text-primary-fixed opacity-90">
-                            Terhitung otomatis dari pecahan
-                          </span>
-                        </div>
-                        <span className="tnum text-headline-lg font-bold tracking-tight text-on-primary">
-                          {formatIDR(denomTotal)}
-                        </span>
-                      </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-xl bg-surface-container-low p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Modal Kasir / Petty Cash
+                      </span>
+                      <span className="tnum mt-0.5 block text-label-lg font-semibold text-on-surface">
+                        {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)}
+                      </span>
                     </div>
+                    <div className="rounded-xl bg-surface-container-low p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Tanggal Buku
+                      </span>
+                      <span className="mt-0.5 block text-label-lg font-semibold text-on-surface">
+                        {formatDate(data.activeShift.business_date ?? data.currentBusinessDate)}
+                      </span>
+                    </div>
+                  </div>
 
-                    <Field label="Catatan serah terima kasir (wajib diisi)">
-                      <textarea
-                        className={inputClass}
-                        name="closingNotes"
-                        rows={3}
-                        required
-                        placeholder="Titipan uang jaminan, nota manual, pesan untuk kasir berikutnya…"
-                      />
-                    </Field>
-                  </ActionForm>
+                  <button type="button" onClick={() => setCloseShiftOpen(true)} className={primaryButton}>
+                    <LockKeyhole className="h-5 w-5" /> Tutup Shift &amp; Serah Terima Kas
+                  </button>
                 </section>
               ) : (
                 <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-lg shadow-md">
@@ -302,17 +212,18 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                     Buka shift untuk mulai mencatat pembayaran tunai. Uang tunai di luar shift tetap masuk
                     ke folio tetapi tidak dihitung saat serah terima.
                   </p>
-                  <ActionForm
-                    action={openShift}
-                    submitLabel="Buka Shift"
-                    submitIcon={<LockKeyhole className="h-5 w-5" />}
-                    pendingLabel="Membuka…"
-                    className="max-w-sm space-y-2.5"
-                  >
-                    <Field label="Modal awal (float)">
-                      <input className={inputClass} name="openingCash" inputMode="numeric" placeholder="0" />
-                    </Field>
-                  </ActionForm>
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low px-space-sm py-2.5">
+                    <span className="text-label-sm text-on-surface-variant">
+                      Kasir: <strong className="text-on-surface">{data.currentStaffName}</strong>
+                    </span>
+                    <span className="text-label-sm text-outline">•</span>
+                    <span className="text-label-sm text-on-surface-variant">
+                      Tanggal Buku: <strong className="text-on-surface">{formatDate(data.currentBusinessDate)}</strong>
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => setOpenShiftOpen(true)} className={`${primaryButton} max-w-sm`}>
+                    <LockKeyhole className="h-5 w-5" /> Buka Shift Kasir
+                  </button>
                 </section>
               )}
 
@@ -366,6 +277,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                       shift={shift}
                       canVerify={canVerify}
                       staffNames={data.staffNames}
+                      propertyName={data.propertyName}
                       onVerify={() => setVerifyTarget(shift)}
                     />
                   ))}
@@ -632,7 +544,9 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                       <span className="h-1.5 w-1.5 animate-ping rounded-full bg-tertiary" />
                       Shift Aktif
                     </span>
-                    <span className="text-label-md text-on-surface">Shift {shiftLabel(data.activeShift.opened_at)}</span>
+                    <span className="text-label-md text-on-surface">
+                      {shiftTypeLabel(data.activeShift.shift_type)}
+                    </span>
                   </div>
                   <p className="text-body-md text-on-surface-variant">
                     Kasir: <span className="font-medium text-on-surface">{activeStaffName}</span>
@@ -647,7 +561,8 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                 <Clock3 className="h-4 w-4 text-outline" strokeWidth={1.9} />
                 <span>
                   Buka {formatTime(data.activeShift.opened_at)} WIB • Float{" "}
-                  {formatIDR(data.activeShift.opening_cash)} • {data.activeShiftPaymentCount} transaksi
+                  {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)} •{" "}
+                  {data.activeShiftPaymentCount} transaksi
                 </span>
               </div>
 
@@ -664,76 +579,28 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                 </div>
               </div>
 
-              <ActionForm
-                action={closeShift}
-                submitLabel="Tutup Shift & Serahkan Kas"
-                submitIcon={<LockKeyhole className="h-5 w-5" />}
-                pendingLabel="Mengirim…"
-                className="space-y-3"
-              >
-                <input type="hidden" name="shiftId" value={data.activeShift.id} />
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-label-md text-on-surface">Uang Tunai Fisik di Laci</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowDenoms((value) => !value)}
-                      className="flex items-center gap-1 text-label-sm text-primary"
-                    >
-                      <Calculator className="h-4 w-4" strokeWidth={1.9} /> Rincian Denominasi
-                    </button>
-                  </div>
-                  <div className="flex items-center rounded-xl bg-surface-container-low px-3 py-2.5 shadow-inner transition focus-within:bg-surface-container-lowest focus-within:ring-2 focus-within:ring-primary">
-                    <span className="select-none pr-2 text-headline-sm text-on-surface-variant">Rp</span>
-                    <input
-                      name="actualCash"
-                      inputMode="numeric"
-                      placeholder="0"
-                      value={actualCash}
-                      onChange={(event) => setActualCash(formatThousands(event.target.value))}
-                      className="tnum w-full bg-transparent text-headline-sm font-bold text-on-surface outline-none placeholder:text-outline-variant"
-                      required
-                    />
-                    {actualCash ? (
-                      <button
-                        type="button"
-                        aria-label="Bersihkan input"
-                        onClick={() => setActualCash("")}
-                        className="p-1 text-on-surface-variant"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    ) : null}
-                  </div>
-                  <p className="text-body-sm text-outline">
-                    Hitung seluruh lembaran uang tunai serta koin fisik sebelum tutup buku.
-                  </p>
-                </div>
-
-                <div className={`flex flex-wrap gap-1.5 transition-opacity ${showDenoms ? "opacity-100" : "opacity-40"}`}>
-                  {denomination.notes.map((note) => (
-                    <span
-                      key={note.value}
-                      className="rounded-lg bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant"
-                    >
-                      {note.value / 1000}k <span className="font-bold text-on-surface">×{note.count}</span>
-                    </span>
-                  ))}
-                  <span className="rounded-lg bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant">
-                    Logam <span className="font-bold text-on-surface">{formatIDR(denomination.coins)}</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Modal Kasir
+                  </span>
+                  <span className="tnum mt-0.5 block text-label-md font-semibold text-on-surface">
+                    {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)}
                   </span>
                 </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Tanggal Buku
+                  </span>
+                  <span className="mt-0.5 block text-label-md font-semibold text-on-surface">
+                    {formatDate(data.activeShift.business_date ?? data.currentBusinessDate)}
+                  </span>
+                </div>
+              </div>
 
-                <Field label="Catatan serah terima kasir (opsional)">
-                  <textarea
-                    className={inputClass}
-                    name="closingNotes"
-                    rows={2}
-                    placeholder="Titipan uang jaminan, nota manual, pesan untuk kasir berikutnya…"
-                  />
-                </Field>
-              </ActionForm>
+              <button type="button" onClick={() => setCloseShiftOpen(true)} className={primaryButton}>
+                <LockKeyhole className="h-5 w-5" /> Tutup Shift &amp; Serah Terima Kas
+              </button>
             </section>
           ) : (
             <section className="space-y-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
@@ -744,17 +611,18 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                 Buka shift untuk mulai mencatat pembayaran tunai. Uang tunai di luar shift tetap masuk ke folio
                 tetapi tidak dihitung saat serah terima.
               </p>
-              <ActionForm
-                action={openShift}
-                submitLabel="Buka Shift"
-                submitIcon={<LockKeyhole className="h-5 w-5" />}
-                pendingLabel="Membuka…"
-                className="space-y-2.5"
-              >
-                <Field label="Modal awal (float)">
-                  <input className={inputClass} name="openingCash" inputMode="numeric" placeholder="0" />
-                </Field>
-              </ActionForm>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-container-low px-2.5 py-2">
+                <span className="text-label-sm text-on-surface-variant">
+                  Kasir: <strong className="text-on-surface">{data.currentStaffName}</strong>
+                </span>
+                <span className="text-label-sm text-outline">•</span>
+                <span className="text-label-sm text-on-surface-variant">
+                  Buku: <strong className="text-on-surface">{formatDate(data.currentBusinessDate)}</strong>
+                </span>
+              </div>
+              <button type="button" onClick={() => setOpenShiftOpen(true)} className={primaryButton}>
+                <LockKeyhole className="h-5 w-5" /> Buka Shift Kasir
+              </button>
             </section>
           )}
 
@@ -783,6 +651,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                     shift={shift}
                     canVerify={canVerify}
                     staffNames={data.staffNames}
+                    propertyName={data.propertyName}
                     onVerify={() => setVerifyTarget(shift)}
                   />
                 ))}
@@ -953,6 +822,24 @@ export function FinanceClient({ data }: { data: FinanceData }) {
       ) : null}
       </div>
 
+      <OpenShiftSheet
+        open={openShiftOpen}
+        onClose={() => setOpenShiftOpen(false)}
+        staffName={data.currentStaffName}
+        businessDate={data.currentBusinessDate}
+        timezone={data.propertyTimezone}
+        autoShiftType={data.autoShiftType}
+      />
+
+      {data.activeShift ? (
+        <CloseShiftSheet
+          open={closeShiftOpen}
+          onClose={() => setCloseShiftOpen(false)}
+          shift={data.activeShift}
+          staffName={activeStaffName}
+        />
+      ) : null}
+
       <BottomSheet
         open={settleTarget !== null}
         onClose={() => setSettleTarget(null)}
@@ -1054,7 +941,13 @@ export function FinanceClient({ data }: { data: FinanceData }) {
         open={verifyTarget !== null}
         onClose={() => setVerifyTarget(null)}
         title="Verifikasi Handover"
-        subtitle={verifyTarget ? `Shift ${shiftLabel(verifyTarget.opened_at)} • ${formatDate(verifyTarget.opened_at)}` : undefined}
+        subtitle={
+          verifyTarget
+            ? `${shiftTypeLabel(verifyTarget.shift_type)} • ${formatDate(
+                verifyTarget.business_date ?? verifyTarget.opened_at,
+              )}`
+            : undefined
+        }
       >
         {verifyTarget ? (
           <ActionForm
@@ -1065,9 +958,10 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             onSuccess={() => setVerifyTarget(null)}
           >
             <input type="hidden" name="shiftId" value={verifyTarget.id} />
-            <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface-container-low p-2.5">
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-surface-container-low p-2.5">
               <Metric label="Sistem" value={verifyTarget.expected_cash === null ? "—" : formatIDR(verifyTarget.expected_cash)} />
               <Metric label="Fisik" value={verifyTarget.actual_cash === null ? "—" : formatIDR(verifyTarget.actual_cash)} />
+              <Metric label="Setoran Finance" value={formatIDR(Number(verifyTarget.cash_drop ?? 0))} />
               <Metric
                 label="Selisih"
                 value={verifyTarget.variance === null ? "—" : formatIDR(verifyTarget.variance)}
@@ -1113,11 +1007,13 @@ function ShiftAuditCard({
   shift,
   canVerify,
   staffNames,
+  propertyName,
   onVerify,
 }: {
   shift: Shift;
   canVerify: boolean;
   staffNames: Record<string, string>;
+  propertyName: string;
   onVerify: () => void;
 }) {
   const pending = shift.status === "PENDING_VERIFICATION";
@@ -1125,15 +1021,18 @@ function ShiftAuditCard({
   const variance = shift.variance ?? 0;
   const staff = shift.opened_by ? staffNames[shift.opened_by] ?? "Kasir" : "Kasir";
   const verifier = shift.verified_by ? staffNames[shift.verified_by] ?? "Finance" : "Finance";
+  const cashFloat = Number(shift.cash_float) || Number(shift.opening_cash) || 0;
 
   return (
     <article className="space-y-2.5 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
       <div className="flex items-start justify-between gap-space-sm">
         <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-headline-sm text-on-surface">Shift {shiftLabel(shift.opened_at)}</span>
-            <span className="text-label-sm text-outline-variant">
-              • {formatDate(shift.closed_at ?? shift.opened_at)}
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="whitespace-nowrap text-headline-sm text-on-surface">
+              {shiftTypeLabel(shift.shift_type)}
+            </span>
+            <span className="whitespace-nowrap text-label-sm text-outline-variant">
+              • {formatDate(shift.business_date ?? shift.opened_at)}
             </span>
           </div>
           <p className="text-body-sm text-on-surface-variant">
@@ -1153,20 +1052,26 @@ function ShiftAuditCard({
       </div>
 
       <div
-        className={`grid grid-cols-3 gap-2 rounded-xl p-2.5 ${
+        className={`grid grid-cols-2 gap-2 rounded-xl p-2.5 sm:grid-cols-4 ${
           pending ? "bg-surface-container" : "bg-surface-container-low"
         }`}
       >
         <div className="min-w-0 space-y-1">
-          <span className="block text-label-sm text-on-surface-variant">Sistem Folio</span>
+          <span className="block text-label-sm text-on-surface-variant">Modal Laci</span>
           <span className="tnum block truncate text-label-md font-bold text-on-surface">
-            {shift.expected_cash === null ? "—" : formatIDR(shift.expected_cash)}
+            {formatIDR(cashFloat)}
           </span>
         </div>
         <div className="min-w-0 space-y-1">
           <span className="block text-label-sm text-on-surface-variant">Fisik Laci</span>
           <span className="tnum block truncate text-label-md font-bold text-on-surface">
             {shift.actual_cash === null ? "—" : formatIDR(shift.actual_cash)}
+          </span>
+        </div>
+        <div className="min-w-0 space-y-1">
+          <span className="block text-label-sm text-on-surface-variant">Setoran Finance</span>
+          <span className="tnum block truncate text-label-md font-bold text-primary">
+            {formatIDR(Number(shift.cash_drop ?? 0))}
           </span>
         </div>
         <div className="min-w-0 space-y-1">
@@ -1181,10 +1086,22 @@ function ShiftAuditCard({
             {shift.variance === null
               ? "—"
               : variance === 0
-                ? "Rp 0 (Sesuai)"
+                ? "Rp 0 (PAS)"
                 : `${variance < 0 ? "-" : "+"}${formatIDR(Math.abs(variance))}`}
           </span>
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-container-low px-2 py-1.5">
+        <span className="hidden min-w-0 truncate text-label-sm text-on-surface-variant sm:block">
+          Ringkasan serah terima siap dibagikan
+        </span>
+        <ShiftSummaryButton
+          shift={shift}
+          propertyName={propertyName}
+          staffName={staff}
+          className="ml-auto"
+        />
       </div>
 
       {shift.closing_notes ? (

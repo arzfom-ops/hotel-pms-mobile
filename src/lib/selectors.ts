@@ -1,4 +1,4 @@
-import { addDays, eachDate, formatIDR, formatNumber, nightsBetween, todayInTz } from "./format";
+import { addDays, detectShiftType, eachDate, formatIDR, formatNumber, nightsBetween, todayInTz } from "./format";
 import { sum, taxBreakdown } from "./charges";
 import { segmentLabel } from "./segments";
 import type {
@@ -499,6 +499,9 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     hangingBills,
     permissions,
     propertyName: dataset.property.name,
+    propertyTimezone: dataset.property.timezone,
+    currentStaffName: dataset.currentStaff.full_name,
+    autoShiftType: detectShiftType(dataset.property.timezone),
     currentBusinessDate: businessDate,
     wallClockDate: todayInTz(dataset.property.timezone),
     canNightAudit: permissions.includes("night_audit"),
