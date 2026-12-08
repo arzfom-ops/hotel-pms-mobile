@@ -6,10 +6,12 @@ import type {
   Dataset,
   FinanceData,
   FolioData,
+  FolioTimelineEntry,
   FolioWindow,
   FolioWindowSummary,
   Guest,
   GuestSegment,
+  MoveTargetRoom,
   NightAuditChecklist,
   Payment,
   PreAuditReservation,
@@ -353,6 +355,82 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
   const businessDate = dataset.property.current_business_date;
   const roomNightCharges = charges.filter((charge) => charge.is_room_night_charge);
 
+  const reservationBlocks = dataset.reservations
+    .filter(
+      (item) =>
+        item.room_id !== null &&
+        item.id !== reservation.id &&
+        (item.status === "CONFIRMED" || item.status === "IN_HOUSE"),
+    )
+    .map((item) => ({
+      reservationId: item.id,
+      roomId: item.room_id as string,
+      checkIn: item.check_in,
+      checkOut: item.check_out,
+    }));
+
+  const moveTargets: MoveTargetRoom[] = dataset.rooms
+    .filter((candidate) => candidate.status === "CLEAN" && candidate.id !== reservation.room_id)
+    .filter(
+      (candidate) =>
+        !dataset.reservations.some(
+          (item) =>
+            item.id !== reservation.id &&
+            item.room_id === candidate.id &&
+            (item.status === "CONFIRMED" || item.status === "IN_HOUSE") &&
+            item.check_in < reservation.check_out &&
+            item.check_out > businessDate,
+        ),
+    )
+    .map((candidate) => {
+      const type = dataset.roomTypes.find((item) => item.id === candidate.room_type_id);
+      return {
+        id: candidate.id,
+        roomNumber: candidate.room_number,
+        roomTypeId: candidate.room_type_id,
+        roomTypeName: type?.name ?? "—",
+        baseRate: type?.base_rate ?? 0,
+        floor: candidate.floor,
+      };
+    })
+    .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "id", { numeric: true }));
+
+  const staffName = (staffId: string | null) =>
+    dataset.staff.find((member) => member.id === staffId)?.full_name ?? "Sistem";
+
+  const timeline: FolioTimelineEntry[] = [
+    ...(dataset.roomMoves ?? [])
+      .filter((move) => move.reservation_id === reservation.id)
+      .map((move) => ({
+        id: `move-${move.id}`,
+        kind: "ROOM_MOVE" as const,
+        actionType: "ROOM_MOVE" as const,
+        changes: {},
+        reason: move.reason,
+        businessDate: move.business_date,
+        createdAt: move.created_at,
+        actorName: staffName(move.moved_by),
+        oldRoomNumber: roomOf(dataset, move.from_room_id)?.room_number ?? "—",
+        newRoomNumber: roomOf(dataset, move.to_room_id)?.room_number ?? "—",
+        oldRoomStatus: move.old_room_status,
+        rateAction: move.rate_action,
+        oldRate: move.old_rate,
+        newRate: move.new_rate,
+      })),
+    ...(dataset.changeLogs ?? [])
+      .filter((log) => log.reservation_id === reservation.id)
+      .map((log) => ({
+        id: `log-${log.id}`,
+        kind: "CHANGE" as const,
+        actionType: log.action_type,
+        changes: log.changes ?? {},
+        reason: log.reason,
+        businessDate: log.business_date,
+        createdAt: log.created_at,
+        actorName: staffName(log.changed_by),
+      })),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
   return {
     reservation,
     guest,
@@ -363,6 +441,12 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
     charges,
     payments,
     addonItems: dataset.addonItems.filter((item) => item.is_active),
+    rooms: dataset.rooms,
+    roomTypes: dataset.roomTypes,
+    mealPlans: dataset.mealPlans,
+    reservationBlocks,
+    moveTargets,
+    timeline,
     summary: {
       chargesTotal,
       roomCharges,

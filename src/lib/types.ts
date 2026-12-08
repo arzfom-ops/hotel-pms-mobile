@@ -345,6 +345,8 @@ export interface Dataset {
   housekeeping: HousekeepingLog[];
   ari: DailyAri[];
   nightAudits: NightAudit[];
+  roomMoves?: RoomMove[];
+  changeLogs?: ReservationChangeLog[];
 }
 
 export type SourceLabel = "Walk-in" | "Direct WA" | "OTA";
@@ -471,6 +473,71 @@ export interface FolioSummary {
   folioB: FolioWindowSummary;
 }
 
+export type RateAction = "KEEP_OLD" | "USE_NEW" | "CUSTOM";
+export type ReservationChangeAction =
+  | "EDIT_RESERVATION"
+  | "RATE_OVERRIDE"
+  | "ROOM_MOVE"
+  | "GUEST_UPDATE";
+
+export type ChangeDiff = Record<string, { old: unknown; new: unknown }>;
+
+export interface RoomMove {
+  id: string;
+  property_id: string;
+  reservation_id: string;
+  from_room_id: string | null;
+  to_room_id: string;
+  from_room_type_id: string | null;
+  to_room_type_id: string | null;
+  old_room_status: string;
+  rate_action: RateAction;
+  old_rate: number;
+  new_rate: number;
+  reason: string | null;
+  business_date: string;
+  moved_by: string | null;
+  created_at: string;
+}
+
+export interface ReservationChangeLog {
+  id: string;
+  property_id: string;
+  reservation_id: string;
+  action_type: ReservationChangeAction;
+  changes: ChangeDiff;
+  reason: string | null;
+  business_date: string;
+  changed_by: string | null;
+  created_at: string;
+}
+
+export interface MoveTargetRoom {
+  id: string;
+  roomNumber: string;
+  roomTypeId: string;
+  roomTypeName: string;
+  baseRate: number;
+  floor: number;
+}
+
+export interface FolioTimelineEntry {
+  id: string;
+  kind: "ROOM_MOVE" | "CHANGE";
+  actionType: ReservationChangeAction;
+  changes: ChangeDiff;
+  reason: string | null;
+  businessDate: string;
+  createdAt: string;
+  actorName: string;
+  oldRoomNumber?: string;
+  newRoomNumber?: string;
+  oldRoomStatus?: string;
+  rateAction?: RateAction;
+  oldRate?: number;
+  newRate?: number;
+}
+
 export interface FolioData {
   reservation: Reservation;
   guest: Guest;
@@ -480,6 +547,12 @@ export interface FolioData {
   charges: FolioCharge[];
   payments: Payment[];
   addonItems: AddonItem[];
+  rooms: Room[];
+  roomTypes: RoomType[];
+  mealPlans: MealPlan[];
+  reservationBlocks: ReservationBlock[];
+  moveTargets: MoveTargetRoom[];
+  timeline: FolioTimelineEntry[];
   summary: FolioSummary;
   postingDate: string;
   verifiedShiftIds: string[];
