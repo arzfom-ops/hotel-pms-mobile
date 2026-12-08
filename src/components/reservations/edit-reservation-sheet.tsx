@@ -1,0 +1,460 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, Lock, UserCog } from "lucide-react";
+import { ActionForm } from "@/components/ui/action-form";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { Field } from "@/components/ui/primitives";
+import { inputClass } from "@/components/styles";
+import { addDays, formatDate, formatIDR } from "@/lib/format";
+import { activeSegmentsOf, segmentLabel } from "@/lib/segments";
+import type { FolioData, GuestSegment, MealPlan, Room, RoomType } from "@/lib/types";
+import { updateReservation } from "@/app/actions/reservation-admin";
+
+export function EditReservationSheet({
+  open,
+  onClose,
+  reservation,
+  guest,
+  rooms,
+  roomTypes,
+  mealPlans,
+  property,
+  reservationBlocks,
+  onOpenMove,
+}: {
+  open: boolean;
+  onClose: () => void;
+  reservation: FolioData["reservation"];
+  guest: FolioData["guest"];
+  rooms: Room[];
+  roomTypes: RoomType[];
+  mealPlans: MealPlan[];
+  property: FolioData["property"];
+  reservationBlocks: FolioData["reservationBlocks"];
+  onOpenMove: () => void;
+}) {
+  const isConfirmed = reservation.status === "CONFIRMED";
+  const isInHouse = reservation.status === "IN_HOUSE";
+  const isClosed = !isConfirmed && !isInHouse;
+  const activeSegments = activeSegmentsOf(property);
+  const segments = activeSegments.includes(reservation.segment)
+    ? activeSegments
+    : [reservation.segment, ...activeSegments];
+
+  const [checkIn, setCheckIn] = useState(reservation.check_in);
+  const [checkOut, setCheckOut] = useState(reservation.check_out);
+  const [roomTypeId, setRoomTypeId] = useState(reservation.room_type_id);
+  const [roomId, setRoomId] = useState(reservation.room_id ?? "");
+  const [mealPlanCode, setMealPlanCode] = useState(reservation.meal_plan_code);
+  const [breakfastPax, setBreakfastPax] = useState(String(reservation.breakfast_pax));
+  const [roomRate, setRoomRate] = useState(String(reservation.room_rate));
+  const [segment, setSegment] = useState<GuestSegment>(reservation.segment);
+  const [otaName, setOtaName] = useState(reservation.ota_name ?? "");
+  const [guaranteeType, setGuaranteeType] = useState(reservation.guarantee_type);
+  const [adults, setAdults] = useState(String(reservation.adults));
+  const [children, setChildren] = useState(String(reservation.children));
+  const [notes, setNotes] = useState(reservation.notes ?? "");
+  const [reason, setReason] = useState("");
+  const [guestName, setGuestName] = useState(guest.full_name);
+  const [guestPhone, setGuestPhone] = useState(guest.phone ?? "");
+  const [guestIdNumber, setGuestIdNumber] = useState(guest.id_number ?? "");
+  const [guestNationality, setGuestNationality] = useState(guest.nationality);
+
+  useEffect(() => {
+    if (!open) return;
+    setCheckIn(reservation.check_in);
+    setCheckOut(reservation.check_out);
+    setRoomTypeId(reservation.room_type_id);
+    setRoomId(reservation.room_id ?? "");
+    setMealPlanCode(reservation.meal_plan_code);
+    setBreakfastPax(String(reservation.breakfast_pax));
+    setRoomRate(String(reservation.room_rate));
+    setSegment(reservation.segment);
+    setOtaName(reservation.ota_name ?? "");
+    setGuaranteeType(reservation.guarantee_type);
+    setAdults(String(reservation.adults));
+    setChildren(String(reservation.children));
+    setNotes(reservation.notes ?? "");
+    setReason("");
+    setGuestName(guest.full_name);
+    setGuestPhone(guest.phone ?? "");
+    setGuestIdNumber(guest.id_number ?? "");
+    setGuestNationality(guest.nationality);
+  }, [open, reservation, guest]);
+
+  const selectedMealPlan = mealPlans.find((plan) => plan.code === mealPlanCode) ?? null;
+  const includesBreakfast = Boolean(selectedMealPlan?.includes_breakfast);
+  const selectedRoomType = roomTypes.find((type) => type.id === roomTypeId) ?? null;
+  const currentRoomNumber = rooms.find((room) => room.id === roomId)?.room_number ?? null;
+  const rateChanged =
+    Math.round((Number(roomRate) || 0) * 100) !== Math.round(Number(reservation.room_rate) * 100);
+
+  const availableRooms = useMemo(() => {
+    if (!isConfirmed) return [];
+    return rooms
+      .filter(
+        (room) =>
+          room.room_type_id === roomTypeId &&
+          (room.status !== "OUT_OF_ORDER" || room.id === reservation.room_id),
+      )
+      .filter(
+        (room) =>
+          room.id === reservation.room_id ||
+          !reservationBlocks.some(
+            (block) =>
+              block.roomId === room.id && block.checkIn < checkOut && block.checkOut > checkIn,
+          ),
+      )
+      .sort((a, b) => a.room_number.localeCompare(b.room_number, "id", { numeric: true }));
+  }, [rooms, roomTypeId, reservation.room_id, reservationBlocks, checkIn, checkOut, isConfirmed]);
+
+  const changeRoomType = (value: string) => {
+    setRoomTypeId(value);
+    const current = rooms.find((room) => room.id === roomId);
+    if (current && current.room_type_id !== value) setRoomId("");
+  };
+
+  const changeMealPlan = (value: string) => {
+    setMealPlanCode(value);
+    const plan = mealPlans.find((item) => item.code === value);
+    if (!plan?.includes_breakfast) setBreakfastPax("0");
+    else if (Number(breakfastPax) === 0) setBreakfastPax(adults);
+  };
+
+  if (isClosed) {
+    return (
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        title="Edit Reservasi"
+        subtitle="Reservasi ditutup — hanya catatan yang dapat diubah."
+      >
+        <ActionForm action={updateReservation} submitLabel="Simpan Catatan" pendingLabel="Menyimpan…" onSuccess={onClose}>
+          <input type="hidden" name="reservationId" value={reservation.id} />
+          <input type="hidden" name="notes" value={notes} />
+          <p className="rounded-lg bg-surface-container-high px-3 py-2 text-body-sm text-on-surface-variant">
+            Status <strong>{reservation.status.replaceAll("_", " ")}</strong>: jadwal dan keuangan terkunci.
+            Hanya catatan operasional yang dapat diperbarui.
+          </p>
+          <Field label="Catatan Reservasi">
+            <textarea
+              className={inputClass}
+              rows={4}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Catatan operasional…"
+            />
+          </Field>
+          <Field label="Alasan Perubahan (opsional)">
+            <input
+              className={inputClass}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Opsional untuk catatan"
+            />
+          </Field>
+        </ActionForm>
+      </BottomSheet>
+    );
+  }
+
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Edit Reservasi"
+      subtitle={
+        isConfirmed
+          ? "Status Confirmed — jadwal, kamar, tarif, dan tamu dapat diubah."
+          : "Status In-House — check-in & kamar terkunci."
+      }
+    >
+      <ActionForm action={updateReservation} submitLabel="Simpan Perubahan" pendingLabel="Menyimpan…" onSuccess={onClose}>
+        <input type="hidden" name="reservationId" value={reservation.id} />
+
+        {isInHouse ? (
+          <div className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
+            <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-outline" />
+            <span>
+              Check-in <strong>{formatDate(reservation.check_in)}</strong> dan kamar{" "}
+              <strong>{reservation.room_id ? "terkunci" : "belum ditentukan"}</strong> tidak dapat diubah
+              di sini. Gunakan tombol Pindah Kamar untuk memindahkan tamu.
+            </span>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-3">
+          {isConfirmed ? (
+            <Field label="Check-in">
+              <input
+                type="date"
+                className={inputClass}
+                name="checkIn"
+                value={checkIn}
+                onChange={(event) => setCheckIn(event.target.value)}
+                required
+              />
+            </Field>
+          ) : (
+            <Field label="Check-in (terkunci)">
+              <input type="date" className={inputClass} value={checkIn} disabled />
+            </Field>
+          )}
+          <Field label="Check-out">
+            <input
+              type="date"
+              className={inputClass}
+              name="checkOut"
+              value={checkOut}
+              min={addDays(checkIn, 1)}
+              onChange={(event) => setCheckOut(event.target.value)}
+              required
+            />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          {isConfirmed ? (
+            <Field label="Kategori Kamar">
+              <select
+                className={inputClass}
+                name="roomTypeId"
+                value={roomTypeId}
+                onChange={(event) => changeRoomType(event.target.value)}
+              >
+                {roomTypes.map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {type.name} · {formatIDR(type.base_rate)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Kategori Kamar (terkunci)">
+              <input className={inputClass} value={selectedRoomType?.name ?? "—"} disabled />
+            </Field>
+          )}
+
+          {isConfirmed ? (
+            <Field label="Nomor Kamar">
+              <select
+                className={inputClass}
+                name="roomId"
+                value={roomId}
+                onChange={(event) => setRoomId(event.target.value)}
+              >
+                <option value="">Belum Ditentukan / Unassigned</option>
+                {availableRooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.room_number}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Nomor Kamar (terkunci)">
+              <input className={inputClass} value={currentRoomNumber ?? "Belum ditentukan"} disabled />
+            </Field>
+          )}
+        </div>
+
+        {isInHouse ? (
+          <button
+            type="button"
+            onClick={onOpenMove}
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-surface-container text-label-md text-on-surface transition hover:bg-surface-container-high"
+          >
+            <ArrowLeftRight className="h-[18px] w-[18px] text-secondary" strokeWidth={1.9} />
+            Pindah Kamar
+          </button>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Dewasa">
+            <input
+              type="number"
+              className={inputClass}
+              name="adults"
+              min={1}
+              step={1}
+              value={adults}
+              onChange={(event) => setAdults(event.target.value)}
+            />
+          </Field>
+          <Field label="Anak">
+            <input
+              type="number"
+              className={inputClass}
+              name="children"
+              min={0}
+              step={1}
+              value={children}
+              onChange={(event) => setChildren(event.target.value)}
+            />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Meal Plan">
+            <select
+              className={inputClass}
+              name="mealPlanCode"
+              value={mealPlanCode}
+              onChange={(event) => changeMealPlan(event.target.value)}
+            >
+              {mealPlans.map((plan) => (
+                <option key={plan.code} value={plan.code}>
+                  {plan.code} · {plan.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Breakfast Pax">
+            <input
+              type="number"
+              className={inputClass}
+              name="breakfastPax"
+              min={0}
+              step={1}
+              value={breakfastPax}
+              onChange={(event) => setBreakfastPax(event.target.value)}
+              disabled={!includesBreakfast}
+            />
+          </Field>
+        </div>
+
+        <Field label="Tarif per Malam (Rp)" hint={`Tarif saat ini ${formatIDR(reservation.room_rate)}.`}>
+          <input
+            className={inputClass}
+            inputMode="numeric"
+            name="roomRate"
+            value={roomRate}
+            onChange={(event) => setRoomRate(event.target.value.replace(/[^\d]/g, ""))}
+            required
+          />
+        </Field>
+
+        {rateChanged ? (
+          <p className="rounded-lg bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+            Tarif berubah — Alasan Perubahan Tarif wajib diisi dan akan dicatat sebagai RATE_OVERRIDE.
+          </p>
+        ) : null}
+
+        <Field label={`Alasan Perubahan Tarif${rateChanged ? " (wajib)" : " (opsional)"}`}>
+          <textarea
+            className={inputClass}
+            name="reason"
+            rows={2}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Contoh: kompensasi komplain, upgrade berbayar, koreksi tarif…"
+            required={rateChanged}
+          />
+        </Field>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Segmen">
+            <select
+              className={inputClass}
+              name="segment"
+              value={segment}
+              onChange={(event) => setSegment(event.target.value as GuestSegment)}
+            >
+              {segments.map((item) => (
+                <option key={item} value={item}>
+                  {segmentLabel(item)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {isConfirmed ? (
+            <Field label="Jaminan">
+              <select
+                className={inputClass}
+                name="guaranteeType"
+                value={guaranteeType}
+                onChange={(event) =>
+                  setGuaranteeType(event.target.value as FolioData["reservation"]["guarantee_type"])
+                }
+              >
+                <option value="GUARANTEED">Guaranteed</option>
+                <option value="SIX_PM_RELEASE">6 PM Release</option>
+                <option value="TENTATIVE">Tentative</option>
+              </select>
+            </Field>
+          ) : null}
+        </div>
+
+        {segment === "OTA" ? (
+          <Field label="Nama OTA">
+            <input
+              className={inputClass}
+              name="otaName"
+              value={otaName}
+              onChange={(event) => setOtaName(event.target.value)}
+              placeholder="Traveloka, Agoda, Booking.com…"
+            />
+          </Field>
+        ) : null}
+
+        <Field label="Catatan Reservasi">
+          <textarea
+            className={inputClass}
+            name="notes"
+            rows={2}
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="Permintaan khusus, catatan operasional…"
+          />
+        </Field>
+
+        <div className="rounded-xl bg-surface-container-low p-3">
+          <p className="mb-2 flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
+            <UserCog className="h-4 w-4 text-primary" strokeWidth={1.9} /> Profil Tamu
+          </p>
+          <div className="space-y-3">
+            <Field label="Nama Lengkap">
+              <input
+                className={inputClass}
+                name="guestName"
+                value={guestName}
+                onChange={(event) => setGuestName(event.target.value)}
+                required
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Telepon">
+                <input
+                  className={inputClass}
+                  name="guestPhone"
+                  value={guestPhone}
+                  onChange={(event) => setGuestPhone(event.target.value)}
+                  placeholder="+62…"
+                />
+              </Field>
+              <Field label="KTP / Passport">
+                <input
+                  className={inputClass}
+                  name="guestIdNumber"
+                  value={guestIdNumber}
+                  onChange={(event) => setGuestIdNumber(event.target.value)}
+                  placeholder="Nomor identitas"
+                />
+              </Field>
+            </div>
+            <Field label="Kewarganegaraan" hint="Kode ISO alpha-3, contoh INA / SGP / MYS.">
+              <input
+                className={inputClass}
+                name="guestNationality"
+                value={guestNationality}
+                maxLength={3}
+                onChange={(event) => setGuestNationality(event.target.value.toUpperCase())}
+              />
+            </Field>
+          </div>
+        </div>
+      </ActionForm>
+    </BottomSheet>
+  );
+}

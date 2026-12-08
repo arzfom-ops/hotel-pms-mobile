@@ -14,8 +14,10 @@ import type {
   Property,
   RatePlan,
   Reservation,
+  ReservationChangeLog,
   Role,
   Room,
+  RoomMove,
   RoomType,
   Shift,
   StaffMember,
@@ -1121,6 +1123,44 @@ export function createDemoDataset(): Dataset {
     },
   ];
 
+  const roomMoves: RoomMove[] = [
+    {
+      id: "move-1",
+      property_id: PROPERTY_ID,
+      reservation_id: "res-6",
+      from_room_id: "room-104",
+      to_room_id: "room-101",
+      from_room_type_id: "rt-std",
+      to_room_type_id: "rt-std",
+      old_room_status: "DIRTY",
+      rate_action: "KEEP_OLD",
+      old_rate: 350000,
+      new_rate: 350000,
+      reason: "AC kamar 104 bocor, tamu dipindahkan ke kamar 101 dengan tarif tetap.",
+      business_date: addDays(today, -2),
+      moved_by: "staff-fo",
+      created_at: `${addDays(today, -2)}T07:15:00.000Z`,
+    },
+  ];
+
+  const changeLogs: ReservationChangeLog[] = [
+    {
+      id: "log-1",
+      property_id: PROPERTY_ID,
+      reservation_id: "res-6",
+      action_type: "RATE_OVERRIDE",
+      changes: {
+        room_rate: { old: 320000, new: 350000 },
+        room_total: { old: 960000, new: 1050000 },
+        total_amount: { old: 1108800, new: 1212750 },
+      },
+      reason: "Penyesuaian tarif OTA setelah konfirmasi ulang Traveloka.",
+      business_date: addDays(today, -2),
+      changed_by: "staff-fo",
+      created_at: `${addDays(today, -2)}T07:40:00.000Z`,
+    },
+  ];
+
   return {
     property,
     roles,
@@ -1140,5 +1180,7 @@ export function createDemoDataset(): Dataset {
     housekeeping,
     ari,
     nightAudits,
+    roomMoves,
+    changeLogs,
   };
 }

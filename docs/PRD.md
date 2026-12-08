@@ -358,7 +358,7 @@ The copied text always contains: Property name, `Tanggal Buku`, `Shift`, `Kasir`
 `QRIS`, `Transfer`, `EDC`, `TOTAL REVENUE SHIFT`, and the shift status
 (`PENDING VERIFICATION` or `VERIFIED`).
 
-### v1.6 — Guest Invoice, Payment/DP Receipt, WhatsApp Confirmation & Add-On Catalog (Current Release)
+### v1.6 — Guest Invoice, Payment/DP Receipt, WhatsApp Confirmation & Add-On Catalog (Previous Release)
 
 Release v1.6 closes the front-desk paperwork loop: a property-scoped add-on price list feeds the
 folio quick-pick, the folio can print a guest invoice per folio window (or combined) with an optional
@@ -418,6 +418,110 @@ Rules:
 - Invoice and receipt documents are client-rendered and print via `@media print` with
   `Print → Save as PDF`, on both mobile and desktop.
 
+### v1.7 — Room Move, State-Aware Edit Reservation, Rate Override Log & Change History (Current Release)
+
+Release v1.7 gives the front desk two audited correction paths on `/reservations/[id]`: move an
+in-house guest to another physical room, and edit a reservation with rules that change by status.
+Every rate override requires a written reason, and both room moves and edits appear in one
+chronological **Riwayat Pindah Kamar & Perubahan** timeline.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 44 | **Pindah Kamar (Room Move)** | A **Pindah Kamar** button/modal is shown for `IN_HOUSE` reservations to staff with `fo.actions`. The target room list contains only `public.rooms.status = 'CLEAN'` (Vacant Clean) rooms with no overlapping `CONFIRMED` / `IN_HOUSE` reservation from `properties.current_business_date` through `reservations.check_out`. The old room's new status is chosen explicitly: **Vacant Dirty** (`DIRTY`, default), **Out of Order** (`OUT_OF_ORDER`, e.g. AC/plumbing) or **Vacant Clean** (`CLEAN`, guest moved without using the room). |
+| 45 | **Rate Handling on Move** | When the target room type differs (or FO wants to adjust), the modal offers three actions: **Pertahankan Tarif Lama** (`KEEP_OLD` — free upgrade / compensation), **Gunakan Tarif Kamar Baru** (`USE_NEW` — target room type `base_rate`, paid upgrade/downgrade), **Tarif Custom (Override)** (`CUSTOM` — manual per-night rate). Any rate change recalculates `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount` and `breakfast_allocation` for unposted nights only; already-posted `folio_charges` are never updated. **Alasan Pindah Kamar** is mandatory. |
+| 46 | **State-Aware Edit Reservation** | **Edit Reservasi** adapts to status. `CONFIRMED`: dates, room type, room (or Unassigned), meal plan & breakfast pax, rate, segment & conditional OTA name, guarantee, adults/children, notes, and quick guest profile edit. `IN_HOUSE`: check-out (extend / early check-out), rate for unposted nights, meal plan & pax, segment & OTA, adults/children, notes, and guest profile edit; `check_in` and `room_id` are read-only with a shortcut to **Pindah Kamar**. `CHECKED_OUT` / `CANCELLED` / `NO_SHOW`: schedule and money read-only, only `notes` editable. |
+| 47 | **Rate Override Reason & Change History** | Any `room_rate` change requires **Alasan Perubahan Tarif** and is logged as `RATE_OVERRIDE`; other edits log as `EDIT_RESERVATION`. Each save stores a `{ field: { old, new } }` JSONB diff in `public.reservation_change_logs`. `/reservations/[id]` renders a compact **Riwayat Pindah Kamar & Perubahan** timeline from `room_moves` + `reservation_change_logs` with staff name, action badge, old → new values, reason, business date, and timestamp. |
+
+Schema additions shipped with v1.7 (`supabase/migrations/0010_room_moves_and_edit_log.sql`):
+
+- `public.room_moves`: `id`, `property_id`, `reservation_id`, `from_room_id`, `to_room_id`,
+  `from_room_type_id`, `to_room_type_id`, `old_room_status` (`CLEAN` | `DIRTY` | `OUT_OF_ORDER`),
+  `rate_action` (`KEEP_OLD` | `USE_NEW` | `CUSTOM`), `old_rate`, `new_rate`, `reason`,
+  `business_date`, `moved_by`, `created_at`.
+- `public.reservation_change_logs`: `id`, `property_id`, `reservation_id`, `action_type`
+  (`EDIT_RESERVATION` | `RATE_OVERRIDE` | `ROOM_MOVE` | `GUEST_UPDATE`), `changes` JSONB,
+  `reason`, `business_date`, `changed_by`, `created_at`.
+- Both tables are append-only: RLS enables `SELECT` for `current_property_id()` and `INSERT`
+  guarded by `has_permission('fo.actions')`; no `UPDATE` / `DELETE` policies exist.
+  Grants: `SELECT, INSERT` to `postgres`, `anon`, `authenticated`, `service_role`.
+- Indexes `(reservation_id, created_at DESC)` on both tables, plus property/date lookup indexes.
+- `public.move_room(...)` RPC performs the reservation update, both room status changes, the
+  `room_moves` row and the `reservation_change_logs` row in one transaction.
+
+#### Room Move — exact rules
+
+```
+move_targets =
+      rooms.status = 'CLEAN'
+  and rooms.id <> reservation.room_id
+  and not exists reservation r
+        where r.room_id = rooms.id
+          and r.id <> reservation.id
+          and r.status in ('CONFIRMED', 'IN_HOUSE')
+          and r.check_in < reservation.check_out
+          and r.check_out > properties.current_business_date
+
+new_rate =
+      KEEP_OLD  -> reservation.room_rate
+    | USE_NEW   -> room_types.base_rate of the target room
+    | CUSTOM    -> FO input (must be > 0)
+
+breakdown      = computeCharges(new_rate, reservation.nights, property tax config)
+breakfast_alloc= min(breakdown.total, breakfast_rate_per_pax * breakfast_pax * nights)
+```
+
+- The move updates `reservations.room_id`, `room_type_id`, and the financial columns only. It does
+  **not** insert, update, or delete `folio_charges`. Night Audit continues to post remaining nights
+  from the reservation totals, so a rate change only affects nights that are not yet posted.
+- New room becomes `OCCUPIED`; old room becomes the selected `DIRTY`, `OUT_OF_ORDER` (with
+  `ooo_reason = reason`) or `CLEAN`. The RPC stamps `business_date = current_business_date` and
+  `moved_by = auth.uid()`.
+
+#### State-aware edit — field matrix
+
+| Status | Editable | Locked |
+| --- | --- | --- |
+| `CONFIRMED` | `check_in`, `check_out`, `room_type_id`, `room_id` (or Unassigned), `meal_plan_code`, `breakfast_pax`, `room_rate`, `segment`, `ota_name` (when OTA), `guarantee_type`, `adults`, `children`, `notes`, guest `full_name` / `phone` / `id_number` / `nationality` | — |
+| `IN_HOUSE` | `check_out` (extend / early), `room_rate` (unposted nights), `meal_plan_code`, `breakfast_pax`, `segment`, `ota_name`, `adults`, `children`, `notes`, guest profile | `check_in`, `room_id` (read-only, use **Pindah Kamar**) |
+| `CHECKED_OUT` / `CANCELLED` / `NO_SHOW` | `notes` only | All schedule and financial fields |
+
+#### Anti-overbooking & extend validation
+
+```
+availability(room_type, new_check_in, new_check_out) =
+      count(rooms WHERE room_type_id = room_type AND status <> 'OUT_OF_ORDER')
+  >   count(reservations
+          WHERE room_type_id = room_type
+            AND status in ('CONFIRMED', 'IN_HOUSE')
+            AND id <> reservation.id
+            AND check_in < new_check_out
+            AND check_out > new_check_in)
+```
+
+- The current `reservation.id` is always excluded from the overlap count, so editing dates or a room
+  type does not count the reservation against itself.
+- A chosen physical room must belong to the selected room type and have no other
+  `CONFIRMED` / `IN_HOUSE` overlap for the new date window.
+- When an `IN_HOUSE` stay is extended, the assigned room is checked against the added dates
+  (`check_in < new_check_out AND check_out > old_check_out`). A conflict blocks the save with an
+  Indonesian warning that tells FO to use **Pindah Kamar** first.
+- If `room_rate` changes, **Alasan Perubahan Tarif** is required (client `required` + server check).
+  Non-rate edits may save without a reason. A rate change on an `IN_HOUSE` stay is rejected when all
+  nights are already posted.
+
+#### Change log diff format
+
+```json
+{
+  "room_rate": { "old": 350000, "new": 400000 },
+  "total_amount": { "old": 1212750, "new": 1386000 },
+  "guest.id_number": { "old": null, "new": "3404123456780001" }
+}
+```
+
+`action_type = 'RATE_OVERRIDE'` when `room_rate` changed, otherwise `'EDIT_RESERVATION'`.
+`ROOM_MOVE` is written by the room-move RPC. Logs are append-only: there is no update or delete path.
+
 ---
 
 ## 2. Roles & Permissions
@@ -425,7 +529,7 @@ Rules:
 | Role | Default modules | Key actions |
 | --- | --- | --- |
 | **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage, finance.verify, night_audit. |
-| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking, night_audit. |
+| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking, room move, state-aware reservation edit, rate override with reason, night_audit. |
 | **Housekeeping** | today, rooms | Start/finish cleaning, report OOO. |
 | **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, night_audit. |
 | **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`, `night_audit`). |
@@ -803,6 +907,35 @@ stay only changes future nights; posted nights are never voided or duplicated.
   dialogs on `>= 1024px`; the invoice preview scrolls horizontally on narrow screens while the print
   document remains full width.
 
+### 4.10 Room Move, State-Aware Edit Reservation & Change History (v1.7)
+
+- **Entry points** — `/reservations/[id]` header shows **Edit Reservasi** for staff with `fo.actions`
+  on every status, and **Pindah Kamar** only when `status = 'IN_HOUSE'`. Both open bottom sheets on
+  `< 1024px` and remain usable on desktop without changing the existing two-column folio layout.
+- **Pindah Kamar** — current room, target room selector (Vacant Clean + anti-conflict filter), old
+  room status (Vacant Dirty default / OOO / Vacant Clean), rate action (Keep Old / Use New / Custom),
+  live old → new rate summary, and a mandatory **Alasan Pindah Kamar** textarea. When no target room
+  qualifies, the modal explains that housekeeping or availability is blocking the move.
+- **Atomic execution** — the `move_room` RPC locks the reservation and target room rows, re-checks
+  the overlap, updates the reservation and both rooms, writes `room_moves` and
+  `reservation_change_logs`, and returns the room numbers and rates. A failure rolls back every write.
+- **Edit Reservasi** — the modal renders only the fields allowed by the current status. For
+  `IN_HOUSE`, `check_in` and the assigned room are read-only, and an inline **Pindah Kamar** button
+  switches to the move modal. For closed statuses, the form collapses to notes only.
+- **Rate override** — the rate input shows the current rate as a hint. As soon as the value differs,
+  a red banner explains that **Alasan Perubahan Tarif** is required, and the reason field becomes
+  `required`. The server enforces the same rule even if the browser validation is bypassed.
+- **Validation feedback** — overbooked room types, an occupied physical room, and an extend conflict
+  each return a specific Indonesian message. The extend conflict message names the blocking booking
+  code and tells FO to move the guest first.
+- **Riwayat Pindah Kamar & Perubahan** — a compact timeline in the folio main column merges
+  `room_moves` and `reservation_change_logs`, newest first. Each entry shows the action badge, staff
+  name, business date + timestamp, the old → new values, and the reason. Money fields render as IDR;
+  long diffs show the first eight changes with a `+N perubahan lain` counter.
+- **No ledger rewrite** — neither feature inserts, updates, or deletes `folio_charges`. Night Audit
+  remains the only writer of posted room-night revenue, and `enforce_posting_date_lock` still blocks
+  edits to closed business dates.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -812,15 +945,17 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Zero errors**: `npx tsc --noEmit`, `npm run lint`, and `npm run build` must pass.
 - **Security**: all money and stock movements run through server actions with permission checks and
   Postgres RLS; the browser never holds the service role key.
-- **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
-  actor, reason, and timestamps.
+- **Auditability**: force check-out, blacklist changes, split-bill moves, room moves, reservation
+  edits, rate overrides, and locked postings retain actor, reason, and timestamps. Room moves and
+  change logs are append-only at the database policy level.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1 through v1.6 fields (titles, nationalities, guarantee types, all seven segments, property
+  the v1.1 through v1.7 fields (titles, nationalities, guarantee types, all seven segments, property
   active/default segments, an unassigned advance booking, an overdue 6 PM release, business-date
   stamps, forecast blocks, a completed Night Audit history entry, shift types, petty cash floats, cash
-  drops, non-cash shift totals, denomination snapshots, and an active add-on catalog with NETT and
-  FOLLOW_PROPERTY items), so every screen — including the invoice, pro-forma, receipt, and WhatsApp
-  confirmation — can be reviewed without a backend.
+  drops, non-cash shift totals, denomination snapshots, an active add-on catalog with NETT and
+  FOLLOW_PROPERTY items, and sample room-move + rate-override timeline entries), so every screen —
+  including the invoice, pro-forma, receipt, WhatsApp confirmation, room move modal, edit modal, and
+  change history — can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -828,7 +963,7 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 → v1.6 columns & behaviour |
+| Table | v1.1 → v1.7 columns & behaviour |
 | --- | --- |
 | `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
@@ -841,10 +976,13 @@ stay only changes future nights; posted nights are never voided or duplicated.
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
 | `shifts` | Source of the verified-shift lock for payments. v1.5 adds `shift_type` (`TEXT`, default `'MORNING'`, `shifts_shift_type_check`), `business_date` (`DATE`, backfilled from `opened_at` in the property timezone), `cash_float` and `cash_drop` (`NUMERIC(12,2)`, `>= 0`), `expected_qris` / `expected_transfer` / `expected_edc` (`NUMERIC(12,2)`), and `denominations` (`JSONB`, default `'{}'`), plus `shifts_property_business_date_idx (property_id, business_date DESC)`. |
 | `ota_receivables` | Unchanged; settled from Finance. |
+| `room_moves` | v1.7 append-only audit: `property_id`, `reservation_id`, `from_room_id`, `to_room_id`, `from_room_type_id`, `to_room_type_id`, `old_room_status` (`CLEAN` / `DIRTY` / `OUT_OF_ORDER`), `rate_action` (`KEEP_OLD` / `USE_NEW` / `CUSTOM`), `old_rate`, `new_rate`, `reason`, `business_date`, `moved_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
+| `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
+| `reservations` (v1.7) | No new columns. `room_id`, `room_type_id`, `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount`, and `breakfast_allocation` are updated by the `move_room` RPC and the state-aware edit action; `folio_charges` are never rewritten. |
 
 ---
 
-## 7. Out of Scope for v1.6
+## 7. Out of Scope for v1.7
 
 - Automatic WhatsApp delivery through the WhatsApp Business API. v1.6 copies a formatted booking
   confirmation and shift summary to the clipboard; the cashier still pastes and sends it.
@@ -865,3 +1003,12 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - Automatic yield management or rate recommendations derived from the segment analytics.
 - Drag-and-drop room assignment or group blocks inside the 7-day forecast.
 - Cross-property segment consolidation.
+- Rewriting or voiding already-posted `folio_charges` when a room rate changes or a guest moves
+  rooms. v1.7 changes reservation totals for unposted nights only; correcting a posted night remains
+  a separate, permission-gated folio adjustment.
+- Automatic room-move suggestions, waitlists, or bulk/group room moves.
+- Moving a reservation between properties or merging two reservations.
+- Editing the change log. `room_moves` and `reservation_change_logs` are append-only by design; a
+  correction creates a new entry.
+- Approval workflows for rate overrides. v1.7 records the actor and mandatory reason but does not
+  require a second approver.

@@ -29,8 +29,10 @@ import type {
   ReportData,
   ReportModule,
   Reservation,
+  ReservationChangeLog,
   Role,
   Room,
+  RoomMove,
   RoomType,
   RoomsData,
   SettingsData,
@@ -205,7 +207,32 @@ export async function getRooms(viewer: Viewer): Promise<RoomsData> {
 
 export async function getFolio(viewer: Viewer, reservationId: string): Promise<FolioData | null> {
   const dataset = await loadDataset(viewer);
-  return buildFolio(dataset, reservationId);
+  if (!isSupabaseConfigured()) return buildFolio(dataset, reservationId);
+
+  const supabase = await createSupabaseServerClient();
+  const [moves, logs] = await Promise.all([
+    supabase
+      .from("room_moves")
+      .select("*")
+      .eq("property_id", dataset.property.id)
+      .eq("reservation_id", reservationId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("reservation_change_logs")
+      .select("*")
+      .eq("property_id", dataset.property.id)
+      .eq("reservation_id", reservationId)
+      .order("created_at", { ascending: false }),
+  ]);
+
+  return buildFolio(
+    {
+      ...dataset,
+      roomMoves: moves.error ? dataset.roomMoves : (moves.data as RoomMove[]),
+      changeLogs: logs.error ? dataset.changeLogs : (logs.data as ReservationChangeLog[]),
+    },
+    reservationId,
+  );
 }
 
 export async function getFinance(viewer: Viewer): Promise<FinanceData> {

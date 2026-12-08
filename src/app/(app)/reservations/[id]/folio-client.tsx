@@ -19,6 +19,7 @@ import {
   LockKeyhole,
   LogOut,
   MessageCircle,
+  PencilLine,
   Plus,
   Printer,
   QrCode,
@@ -54,6 +55,9 @@ import type {
   PaymentMethod,
 } from "@/lib/types";
 import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
+import { EditReservationSheet } from "@/components/reservations/edit-reservation-sheet";
+import { ReservationTimeline } from "@/components/reservations/reservation-timeline";
+import { RoomMoveSheet } from "@/components/reservations/room-move-sheet";
 import {
   addCharge,
   checkOut,
@@ -155,6 +159,8 @@ export function FolioClient({
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [receiptSequence, setReceiptSequence] = useState(0);
@@ -265,6 +271,24 @@ export function FolioClient({
             >
               <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak / PDF Invoice
             </button>
+            {canCashier ? (
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
+              >
+                <PencilLine className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} /> Edit Reservasi
+              </button>
+            ) : null}
+            {canCashier && reservation.status === "IN_HOUSE" ? (
+              <button
+                type="button"
+                onClick={() => setMoveOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
+              >
+                <ArrowLeftRight className="h-[18px] w-[18px] text-secondary" strokeWidth={1.9} /> Pindah Kamar
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => openAddOn()}
@@ -559,6 +583,8 @@ export function FolioClient({
                 {summary.otaReceivable.status}
               </p>
             ) : null}
+
+            <ReservationTimeline entries={folio.timeline} timezone={timezone} />
 
             <section className="rounded-xl bg-surface-container-low p-space-md">
               <div className="mb-1.5 flex items-center gap-2">
@@ -898,6 +924,29 @@ export function FolioClient({
         reservationId={reservation.id}
         checkIn={reservation.check_in}
         checkOut={reservation.check_out}
+      />
+      <RoomMoveSheet
+        open={moveOpen}
+        onClose={() => setMoveOpen(false)}
+        reservation={reservation}
+        currentRoom={room}
+        currentRoomType={roomType}
+        targets={folio.moveTargets}
+      />
+      <EditReservationSheet
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        reservation={reservation}
+        guest={guest}
+        rooms={folio.rooms}
+        roomTypes={folio.roomTypes}
+        mealPlans={folio.mealPlans}
+        property={folio.property}
+        reservationBlocks={folio.reservationBlocks}
+        onOpenMove={() => {
+          setEditOpen(false);
+          setMoveOpen(true);
+        }}
       />
       <PaymentSheet
         open={paymentOpen}
