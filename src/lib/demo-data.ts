@@ -1,6 +1,7 @@
 import { addDays, nightsBetween, todayInTz } from "./format";
 import { computeCharges, taxBreakdown } from "./charges";
 import type {
+  AddonItem,
   DailyAri,
   Dataset,
   FolioCharge,
@@ -248,6 +249,64 @@ const mealPlans: MealPlan[] = [
     breakfast_rate_per_pax: 35000,
     is_default: false,
     is_active: true,
+  },
+];
+
+const addonItems: AddonItem[] = [
+  {
+    id: "addon-extra-bed",
+    property_id: PROPERTY_ID,
+    name: "Extra Bed",
+    category: "EXTRA_BED",
+    unit_price: 150000,
+    tax_behavior: "FOLLOW_PROPERTY",
+    is_active: true,
+    created_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+    updated_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+  },
+  {
+    id: "addon-late-checkout",
+    property_id: PROPERTY_ID,
+    name: "Late Check-Out",
+    category: "OTHER",
+    unit_price: 150000,
+    tax_behavior: "FOLLOW_PROPERTY",
+    is_active: true,
+    created_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+    updated_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+  },
+  {
+    id: "addon-laundry",
+    property_id: PROPERTY_ID,
+    name: "Laundry",
+    category: "LAUNDRY",
+    unit_price: 25000,
+    tax_behavior: "FOLLOW_PROPERTY",
+    is_active: true,
+    created_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+    updated_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+  },
+  {
+    id: "addon-air-mineral",
+    property_id: PROPERTY_ID,
+    name: "Air Mineral",
+    category: "FNB",
+    unit_price: 15000,
+    tax_behavior: "NETT",
+    is_active: true,
+    created_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+    updated_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+  },
+  {
+    id: "addon-minibar",
+    property_id: PROPERTY_ID,
+    name: "Minibar",
+    category: "FNB",
+    unit_price: 35000,
+    tax_behavior: "FOLLOW_PROPERTY",
+    is_active: true,
+    created_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
+    updated_at: `${addDays(todayInTz(property.timezone), -30)}T02:00:00.000Z`,
   },
 ];
 
@@ -739,23 +798,29 @@ export function createDemoDataset(): Dataset {
   let paymentSeq = 1;
 
   for (const reservation of reservations) {
-    charges.push({
-      id: `chg-${chargeSeq++}`,
-      property_id: PROPERTY_ID,
-      reservation_id: reservation.id,
-      category: "ROOM",
-      description: `Room charge ${reservation.nights} night(s) — ${reservation.meal_plan_code}${
-        reservation.breakfast_pax > 0 ? ` (${reservation.breakfast_pax} pax)` : ""
-      }`,
-      quantity: reservation.nights,
-      unit_price: reservation.room_rate,
-      amount: reservation.room_total,
-      tax_amount: reservation.service_charge + reservation.pb1,
-      folio_window: "A",
-      business_date: reservation.check_in,
-      is_room_night_charge: false,
-      created_at: `${reservation.check_in}T04:00:00.000Z`,
-    });
+    // v1.3 posts room revenue night by night. A future CONFIRMED advance
+    // booking therefore has no room charge yet, which also demos Pro-Forma.
+    const isFutureAdvance =
+      reservation.status === "CONFIRMED" && reservation.check_in > today;
+    if (!isFutureAdvance) {
+      charges.push({
+        id: `chg-${chargeSeq++}`,
+        property_id: PROPERTY_ID,
+        reservation_id: reservation.id,
+        category: "ROOM",
+        description: `Room charge ${reservation.nights} night(s) — ${reservation.meal_plan_code}${
+          reservation.breakfast_pax > 0 ? ` (${reservation.breakfast_pax} pax)` : ""
+        }`,
+        quantity: reservation.nights,
+        unit_price: reservation.room_rate,
+        amount: reservation.room_total,
+        tax_amount: reservation.service_charge + reservation.pb1,
+        folio_window: "A",
+        business_date: reservation.check_in,
+        is_room_night_charge: false,
+        created_at: `${reservation.check_in}T04:00:00.000Z`,
+      });
+    }
 
     if (reservation.source === "OTA") {
       payments.push({
@@ -1067,6 +1132,7 @@ export function createDemoDataset(): Dataset {
     mealPlans,
     guests,
     reservations,
+    addonItems,
     charges,
     payments,
     shifts,

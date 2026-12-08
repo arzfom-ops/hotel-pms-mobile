@@ -11,6 +11,7 @@ import {
   buildSettings,
 } from "./selectors";
 import type {
+  AddonItem,
   DailyAri,
   DashboardData,
   Dataset,
@@ -149,6 +150,7 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
       .limit(1000),
     supabase.from("daily_ari").select("*").eq("property_id", propertyId).gte("date", today).lte("date", addDays(today, 90)).limit(3000),
     supabase.from("meal_plans").select("*").eq("property_id", propertyId).order("code"),
+    supabase.from("addon_items").select("*").eq("property_id", propertyId).order("name"),
     supabase
       .from("night_audits")
       .select("*")
@@ -179,7 +181,8 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
     housekeeping: rows<HousekeepingLog>(11),
     ari: rows<DailyAri>(12),
     mealPlans: rows<MealPlan>(13),
-    nightAudits: rows<NightAudit>(14),
+    addonItems: rows<AddonItem>(14),
+    nightAudits: rows<NightAudit>(15),
   };
 });
 

@@ -9,12 +9,14 @@ import {
   DoorOpen,
   LogOut,
   Lock,
+  Package,
   Pencil,
   Percent,
   Plus,
   ShieldCheck,
   Star,
   Tags,
+  Trash2,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
@@ -24,18 +26,22 @@ import { cardClass, inputClass, labelClass, secondaryButton } from "@/components
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
-import type { GuestSegment, MealPlan, Role, SettingsData } from "@/lib/types";
+import type { AddonItem, GuestSegment, MealPlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
+  createAddonItem,
   createMealPlan,
   createRatePlan,
   createRole,
   createRoom,
   createRoomType,
+  deleteAddonItem,
   deleteRole,
   regenerateCmApiKey,
   setDefaultMealPlan,
+  toggleAddonItem,
   toggleMealPlan,
+  updateAddonItem,
   updateMealPlan,
   updatePropertyProfile,
   updateRole,
@@ -43,7 +49,7 @@ import {
   updateTaxConfig,
 } from "@/app/actions/settings";
 
-type Tab = "profile" | "segments" | "meal" | "tax" | "roles" | "rooms";
+type Tab = "profile" | "segments" | "meal" | "tax" | "roles" | "rooms" | "addons";
 
 const TABS: { key: Tab; label: string; icon: typeof Building2 }[] = [
   { key: "profile", label: "Profil & Channel Manager", icon: Building2 },
@@ -52,7 +58,20 @@ const TABS: { key: Tab; label: string; icon: typeof Building2 }[] = [
   { key: "tax", label: "Pajak (PB1) & Service", icon: Percent },
   { key: "roles", label: "Peran & Hak Akses", icon: ShieldCheck },
   { key: "rooms", label: "Kamar & Kategori", icon: DoorOpen },
+  { key: "addons", label: "Katalog Add-On", icon: Package },
 ];
+
+const ADDON_CATEGORY_LABEL: Record<string, string> = {
+  EXTRA_BED: "Extra Bed",
+  FNB: "F&B",
+  LAUNDRY: "Laundry",
+  OTHER: "Lainnya",
+};
+
+const ADDON_TAX_LABEL: Record<string, string> = {
+  NETT: "Harga Pas (NETT)",
+  FOLLOW_PROPERTY: "Ikuti PB1 & Service",
+};
 
 export function SettingsClient({
   data,
@@ -64,9 +83,10 @@ export function SettingsClient({
   isDemo: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("profile");
-  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role">(null);
+  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role" | "addonItem">(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
+  const [editingAddonItem, setEditingAddonItem] = useState<AddonItem | null>(null);
 
   const canManage = can(permissions, "settings.manage");
 
@@ -105,6 +125,14 @@ export function SettingsClient({
           <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
           <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
         </>
+      ) : null}
+      {tab === "addons" ? (
+        <AddonCatalogSection
+          data={data}
+          canManage={canManage}
+          onAdd={() => setSheet("addonItem")}
+          onEdit={(item) => setEditingAddonItem(item)}
+        />
       ) : null}
     </div>
   );
@@ -363,6 +391,35 @@ export function SettingsClient({
               />
               Termasuk sarapan (includes breakfast)
             </label>
+          </ActionForm>
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        open={sheet === "addonItem"}
+        onClose={() => setSheet(null)}
+        title="Item Add-On Baru"
+        subtitle="Harga dan aturan pajak disalin ke folio saat item dipilih."
+      >
+        <ActionForm action={createAddonItem} submitLabel="Tambah ke Katalog" onSuccess={() => setSheet(null)}>
+          <AddonItemFields />
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editingAddonItem !== null}
+        onClose={() => setEditingAddonItem(null)}
+        title={editingAddonItem ? `Edit ${editingAddonItem.name}` : "Edit item add-on"}
+        subtitle="Perubahan katalog tidak mengubah tagihan yang sudah terposting."
+      >
+        {editingAddonItem ? (
+          <ActionForm
+            action={updateAddonItem}
+            submitLabel="Simpan Perubahan"
+            onSuccess={() => setEditingAddonItem(null)}
+          >
+            <input type="hidden" name="addonItemId" value={editingAddonItem.id} />
+            <AddonItemFields item={editingAddonItem} />
           </ActionForm>
         ) : null}
       </BottomSheet>
@@ -930,6 +987,163 @@ function MealPlanSection({
       <p className="px-1 text-[10px] text-on-surface-variant">
         Alokasi sarapan tidak menambah total tagihan tamu. Nilai disalin ke reservasi saat booking sehingga
         perubahan harga paket tidak mengubah laporan historis.
+      </p>
+    </section>
+  );
+}
+
+function AddonItemFields({ item }: { item?: AddonItem }) {
+  return (
+    <>
+      <Field label="Nama Item" hint="Contoh: Extra Bed, Late Check-Out, Laundry, Air Mineral.">
+        <input
+          className={inputClass}
+          name="name"
+          defaultValue={item?.name ?? ""}
+          placeholder="Extra Bed"
+          required
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Kategori">
+          <select className={inputClass} name="category" defaultValue={item?.category ?? "OTHER"}>
+            <option value="EXTRA_BED">Extra Bed</option>
+            <option value="FNB">F&amp;B</option>
+            <option value="LAUNDRY">Laundry</option>
+            <option value="OTHER">Lainnya</option>
+          </select>
+        </Field>
+        <Field label="Harga Satuan (Rp)">
+          <input
+            className={inputClass}
+            name="unitPrice"
+            inputMode="numeric"
+            defaultValue={item ? String(item.unit_price) : ""}
+            placeholder="150000"
+            required
+          />
+        </Field>
+      </div>
+      <Field
+        label="Aturan Pajak"
+        hint="NETT = harga pas, tanpa tambahan pajak. FOLLOW_PROPERTY = ikut PB1 & service properti."
+      >
+        <select
+          className={inputClass}
+          name="taxBehavior"
+          defaultValue={item?.tax_behavior ?? "NETT"}
+        >
+          <option value="NETT">NETT — Harga Pas</option>
+          <option value="FOLLOW_PROPERTY">FOLLOW_PROPERTY — Ikuti PB1 &amp; Service</option>
+        </select>
+      </Field>
+    </>
+  );
+}
+
+function AddonCatalogSection({
+  data,
+  canManage,
+  onAdd,
+  onEdit,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  onAdd: () => void;
+  onEdit: (item: AddonItem) => void;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-start justify-between gap-2 px-1">
+        <div className="min-w-0">
+          <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Katalog Add-On</h2>
+          <p className="mt-0.5 text-[10px] text-on-surface-variant">
+            Item aktif muncul sebagai quick-pick saat kasir menekan <strong>+ Tambah Tagihan</strong> di
+            folio. Input manual tetap tersedia untuk biaya insidental.
+          </p>
+        </div>
+        {canManage ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-8 flex-shrink-0 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        ) : null}
+      </div>
+
+      {data.addonItems.length === 0 ? (
+        <EmptyState
+          title="Belum ada item add-on"
+          hint="Tambahkan Extra Bed, Laundry, Air Mineral, atau item lain yang sering dijual."
+        />
+      ) : (
+        data.addonItems.map((item) => (
+          <article key={item.id} className={`${cardClass} p-3`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
+                  {item.name}
+                  <Badge tone={item.is_active ? "emerald" : "slate"}>
+                    {item.is_active ? "Aktif" : "Nonaktif"}
+                  </Badge>
+                </p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-on-surface-variant">
+                  <span className="rounded bg-surface-container-low px-1.5 py-0.5 font-semibold">
+                    {ADDON_CATEGORY_LABEL[item.category] ?? item.category}
+                  </span>
+                  <span>{ADDON_TAX_LABEL[item.tax_behavior] ?? item.tax_behavior}</span>
+                </p>
+              </div>
+              <p className="tnum flex-shrink-0 text-xs font-semibold text-on-surface">
+                {formatIDR(item.unit_price)}
+              </p>
+            </div>
+
+            {canManage ? (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onEdit(item)}
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-on-surface"
+                >
+                  <Pencil className="h-3 w-3" /> Edit
+                </button>
+                <ActionForm
+                  action={toggleAddonItem}
+                  className="flex-1"
+                  submitLabel={item.is_active ? "Nonaktifkan" : "Aktifkan"}
+                  pendingLabel="Saving…"
+                  submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg px-2.5 text-label-sm ${
+                    item.is_active
+                      ? "bg-surface-container-low text-on-surface"
+                      : "bg-tertiary-fixed text-on-tertiary-fixed"
+                  }`}
+                >
+                  <input type="hidden" name="addonItemId" value={item.id} />
+                  <input type="hidden" name="active" value={item.is_active ? "0" : "1"} />
+                </ActionForm>
+                <ActionForm
+                  action={deleteAddonItem}
+                  className="flex-1"
+                  submitLabel="Hapus"
+                  pendingLabel="Menghapus…"
+                  submitIcon={<Trash2 className="h-3 w-3" />}
+                  submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-error-container px-2.5 text-label-sm text-on-error-container"
+                  confirmMessage={`Hapus ${item.name} dari katalog add-on?`}
+                >
+                  <input type="hidden" name="addonItemId" value={item.id} />
+                </ActionForm>
+              </div>
+            ) : null}
+          </article>
+        ))
+      )}
+
+      <p className="px-1 text-[10px] text-on-surface-variant">
+        Nonaktifkan item yang sedang tidak dijual tanpa menghapus riwayatnya. Hapus hanya memengaruhi
+        katalog; tagihan yang sudah terposting di folio tidak berubah.
       </p>
     </section>
   );

@@ -293,7 +293,7 @@ share(%)     = segment_revenue / total_segment_revenue × 100
 - CSV adds `segment` and `ota_name` to reservation tables and appends a **Market Segment Summary**
   block (`Segment`, `Reservations`, `Room nights`, `Revenue (Nett)`, `Share (%)`).
 
-### v1.5 — Upgraded Shift Handover (Current Release)
+### v1.5 — Upgraded Shift Handover (Previous Release)
 
 Release v1.5 separates the cashier's **petty cash float** from the **Finance cash drop**, adds a
 blind-count denomination calculator (including Rp 500 notes and coins), auto-detects the shift type
@@ -357,6 +357,66 @@ The copied text always contains: Property name, `Tanggal Buku`, `Shift`, `Kasir`
 `Penjualan Tunai Sistem`, `Status Selisih (Variance)` (`Rp 0 (PAS / BALANCED)` or `+/- Rp X`),
 `QRIS`, `Transfer`, `EDC`, `TOTAL REVENUE SHIFT`, and the shift status
 (`PENDING VERIFICATION` or `VERIFIED`).
+
+### v1.6 — Guest Invoice, Payment/DP Receipt, WhatsApp Confirmation & Add-On Catalog (Current Release)
+
+Release v1.6 closes the front-desk paperwork loop: a property-scoped add-on price list feeds the
+folio quick-pick, the folio can print a guest invoice per folio window (or combined) with an optional
+Pro-Forma / SPPD full-stay estimate, every payment row can print a Kwitansi, and reception can copy a
+polite WhatsApp booking confirmation in one click.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 38 | **Add-On / Extra Charge Catalog** | Settings gains a seventh tab, **Katalog Add-On**, with full CRUD for `public.addon_items`: `Nama Item`, `Kategori` (`EXTRA_BED`, `FNB`, `LAUNDRY`, `OTHER`), `Harga Satuan (Rp)`, `Aturan Pajak` (`NETT` — Harga Pas, default; `FOLLOW_PROPERTY` — Ikuti PB1 & Service Properti), and an `Aktif / Nonaktif` toggle. Names are unique per property. |
+| 39 | **Folio Add-On Quick-Pick** | **+ Tambah Tagihan** on `/reservations/[id]` shows a dropdown of active catalog items before the manual fields. Selecting an item auto-fills description, a safe `folio_charges.category` mapping (`EXTRA_BED`→`EXTRA_BED`, `FNB`→`FNB`, `LAUNDRY`→`LAUNDRY`, `OTHER`→`OTHER`), unit price and tax behaviour. **Input Manual (Custom)** remains available for incidental charges. The insert is still a normal `folio_charges` insert with `business_date = properties.current_business_date`, so `enforce_posting_date_lock` and Night Audit auto-posting are unchanged. |
+| 40 | **Guest Invoice (Folio A / B / A+B)** | **Cetak / PDF Invoice** opens a print-ready document with scope **Folio A (Utama / Perusahaan)**, **Folio B (Pribadi)** or **Gabungan (Folio A + B)**. It shows the hotel letterhead from `properties` (name, legal name, address, phone/email), auto invoice number `INV-[code]-A`, `-B` or `-ALL`, `Tanggal Cetak` = `current_business_date`, guest, segment/notes, room, check-in/check-out, a Business Date / Description / Qty / Unit Price / Subtotal table, Service Charge + PB1 breakdown, Total Tagihan, Total Dibayar, Sisa Tagihan, and Kasir + Tamu signature blocks. |
+| 41 | **Pro-Forma / SPPD Estimate** | The invoice modal has **“Sertakan Estimasi Malam Belum Terposting (Pro-Forma / SPPD)”**. When checked, the printed document adds one dashed pro-forma row for each unposted room night, priced at `reservations.total_amount / nights`, and shows Total Estimasi Full Stay + Estimasi Sisa. It is document-only: no `folio_charges` rows are inserted, nothing is written to the ledger, and Night Audit keeps posting the real nights. Folio B invoices disable the option because room nights live in Folio A. |
+| 42 | **Kwitansi Pembayaran / DP** | Every row in the Folio **Pembayaran** history gains a compact print button. It opens a clean **Kwitansi Terima Uang** (or **Kwitansi Deposit** for `method = 'DEPOSIT'`) with hotel letterhead, receipt number `KWT-[code]-NNN`, payment date (`business_date`), guest name, booking code, room/category, amount, payment method, reference/notes, and a Kasir signature block. |
+| 43 | **1-Click WhatsApp Booking Confirmation** | **Salin Konfirmasi WA** is available on `/reservations/[id]` and in the post-booking success card shown after **Simpan Reservasi**. It copies a polite Indonesian message containing property name, booking code, guarantee status (`Terkonfirmasi (Guaranteed)`, or for `SIX_PM_RELEASE`: *“Kamar ditahan hingga pukul 18:00 pada hari kedatangan”*), guest name, check-in 14:00 / check-out 12:00, nights, room category, meal plan (`RO`/`RB`), Total Estimasi, Deposit Diterima, Sisa Pembayaran saat Check-In, hotel address, and contact phone. Clipboard feedback changes the button to **Tersalin!**. |
+
+Schema additions shipped with v1.6 (`supabase/migrations/0009_addon_catalog_and_invoicing.sql`):
+
+- `public.addon_items` (`id`, `property_id`, `name`, `category`, `unit_price`, `tax_behavior`,
+  `is_active`, `created_at`, `updated_at`), `UNIQUE (property_id, name)`,
+  `addon_items_category_check` (`EXTRA_BED` | `FNB` | `LAUNDRY` | `OTHER`),
+  `addon_items_tax_behavior_check` (`NETT` | `FOLLOW_PROPERTY`), and `unit_price >= 0`.
+- `addon_items_property_active_idx (property_id, is_active)`.
+- RLS: `SELECT` for authenticated staff in `current_property_id()`; `INSERT`, `UPDATE`, and
+  `DELETE` require `has_permission('settings.manage')`.
+- Grants to `postgres`, `anon`, `authenticated`, and `service_role`, plus the standard
+  `set_updated_at` trigger and a seed of five common items per existing property.
+
+#### Invoice & pro-forma — exact calculation
+
+```
+scope_charges   = folio_charges WHERE folio_window = scope        (or all windows for ALL)
+scope_payments  = payments      WHERE folio_window = scope        (or all windows for ALL)
+subtotal        = Σ scope_charges.amount
+tax_total       = Σ scope_charges.tax_amount
+charges_total   = Σ (scope_charges.amount + scope_charges.tax_amount)
+payments_total  = Σ payments.amount, with DEPOSIT_REFUND subtracted
+balance_due     = max(0, charges_total - payments_total)
+
+proforma_allowed = include_proforma AND scope <> 'B'
+posted_nights    = distinct business_date WHERE is_room_night_charge = TRUE
+proforma_night   = reservation.total_amount / reservation.nights
+proforma_rows    = each stay night whose date is not in posted_nights
+proforma_total   = Σ proforma_night for proforma_rows
+estimate_total   = charges_total + proforma_total
+estimate_balance = max(0, estimate_total - payments_total)
+```
+
+Rules:
+
+- Pro-forma rows are rendered only in the printed/preview document. They never touch
+  `folio_charges`, so `enforce_posting_date_lock` is not bypassed and Night Audit remains the only
+  writer of real room-night revenue.
+- `NETT` catalog items post `tax_amount = 0`; `FOLLOW_PROPERTY` items use the same
+  `addOnTax()` service-charge + PB1 formula as manual charges.
+- The catalog is the source of truth for category and tax behaviour when an `addonItemId` is sent.
+  Price and description stay editable so reception can apply a negotiated rate.
+- Invoice and receipt documents are client-rendered and print via `@media print` with
+  `Print → Save as PDF`, on both mobile and desktop.
 
 ---
 
@@ -706,6 +766,43 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Finance verification** — `PENDING_VERIFICATION` → `VERIFIED` remains the only path to a verified
   shift; verified shifts keep the Posting Date Lock.
 
+### 4.9 Guest Invoice, Payment Receipt, WhatsApp Confirmation & Add-On Catalog (v1.6)
+
+- **Settings → Katalog Add-On** — seventh tab, available to `settings.manage`. Create, edit,
+  activate/deactivate, and delete items. Required fields: `Nama Item`, `Kategori`, `Harga Satuan
+  (Rp)`, `Aturan Pajak`. `NETT` means the price is final (no extra tax); `FOLLOW_PROPERTY` applies the
+  property's current service charge + PB1 when the item is posted. The list shows category, tax rule,
+  price, and active state.
+- **Folio → + Tambah Tagihan** — the sheet starts with **Pilih dari Katalog Add-On** (active items
+  only) and ends with **Input Manual (Custom)**. Picking a catalog item auto-fills description,
+  category, unit price, and tax behaviour; the cashier can still adjust description, price, and
+  quantity. The submit sends `addonItemId`, but the server re-reads the item to lock category and tax
+  behaviour, then inserts a normal `folio_charges` row stamped with
+  `business_date = properties.current_business_date`. The manual path keeps the previous behaviour
+  (property PB1 + service charge).
+- **Folio → Cetak / PDF Invoice** — scope buttons **Folio A**, **Folio B**, **Gabungan**. The preview
+  and the printed document share the same component. Header: property name/legal name/address/
+  phone/email, `INV-[code]-[A|B|ALL]`, print date (`current_business_date`), guest, segment, notes,
+  room, check-in, check-out, nights, meal plan. Table: Business Date, Description, Qty, Unit Price,
+  Subtotal. Totals: Subtotal, Service Charge, PB1, Total Tagihan, Total Dibayar, Sisa Tagihan. Footer:
+  Kasir and Tamu signature blocks. Print via browser `Print → Save as PDF`.
+- **Pro-Forma / SPPD checkbox** — adds unposted room nights to the printed document only, with a
+  dashed border and explicit “Pro-Forma / SPPD — Estimasi Malam Belum Terposting” label. It also shows
+  Total Estimasi Full Stay and Estimasi Sisa. No `folio_charges` insert and no Night Audit change.
+  Disabled for Folio B because room nights are posted to Folio A.
+- **Kwitansi Pembayaran / DP** — the print icon on each payment row opens a receipt preview and
+  print area. Title is **Kwitansi Terima Uang** for regular payments and **Kwitansi Deposit** for
+  `DEPOSIT`. Contains hotel letterhead, `KWT-[code]-NNN`, payment date, guest, booking code, room/
+  category, amount, method, reference, notes, and Kasir/Tamu signature lines.
+- **Salin Konfirmasi WA** — available in the folio header and in the post-booking success card after
+  `Simpan Reservasi` redirects to the folio (`?created=1`). The clipboard text includes property name,
+  booking code, guarantee status, guest, check-in 14:00, check-out 12:00, nights, room category, meal
+  plan, total estimate, deposit received, balance due at check-in, address, and phone. For
+  `SIX_PM_RELEASE` it explicitly states that the room is held until 18:00 on the arrival day.
+- **Mobile & desktop** — the invoice and receipt modals are bottom sheets on `< 1024px` and centred
+  dialogs on `>= 1024px`; the invoice preview scrolls horizontally on narrow screens while the print
+  document remains full width.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -718,11 +815,12 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - **Auditability**: force check-out, blacklist changes, split-bill moves, and locked postings retain
   actor, reason, and timestamps.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1, v1.1.x, v1.2, v1.3, v1.4, and v1.5 fields (titles, nationalities, guarantee types, all
-  seven segments, property active/default segments, an unassigned advance booking, an overdue 6 PM
-  release, business-date stamps, forecast blocks, a completed Night Audit history entry, shift types,
-  petty cash floats, cash drops, non-cash shift totals, and denomination snapshots), so every screen
-  can be reviewed without a backend.
+  the v1.1 through v1.6 fields (titles, nationalities, guarantee types, all seven segments, property
+  active/default segments, an unassigned advance booking, an overdue 6 PM release, business-date
+  stamps, forecast blocks, a completed Night Audit history entry, shift types, petty cash floats, cash
+  drops, non-cash shift totals, denomination snapshots, and an active add-on catalog with NETT and
+  FOLLOW_PROPERTY items), so every screen — including the invoice, pro-forma, receipt, and WhatsApp
+  confirmation — can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -730,12 +828,13 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 → v1.5 columns & behaviour |
+| Table | v1.1 → v1.6 columns & behaviour |
 | --- | --- |
 | `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
-| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. |
-| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). |
+| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. v1.6 keeps the same insert path for catalog quick-pick charges; only `tax_amount` changes (0 for `NETT`, property PB1 + service for `FOLLOW_PROPERTY`). |
+| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). v1.6 adds no column; each row is printable as a Kwitansi. |
+| `addon_items` | v1.6 catalog: `property_id`, `name`, `category` (`EXTRA_BED` / `FNB` / `LAUNDRY` / `OTHER`), `unit_price` (`NUMERIC(12,2)`, `>= 0`), `tax_behavior` (`NETT` / `FOLLOW_PROPERTY`, default `NETT`), `is_active` (default true), `created_at`, `updated_at`; `UNIQUE (property_id, name)`, `addon_items_property_active_idx (property_id, is_active)`, RLS select for staff in the property and writes guarded by `settings.manage`. |
 | `night_audits` | v1.3 snapshot: `property_id`, `business_date`, `rooms_posted`, `no_shows_marked`, `total_available_rooms`, `occupied_rooms`, `occupancy_rate`, `room_revenue_nett`, `breakfast_revenue_nett`, `arr`, `revpar`, `cashier_summary` (JSONB), `created_by`, `created_at`; `UNIQUE (property_id, business_date)`; RLS select/insert guarded by `night_audit`. |
 | `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. v1.4 widens `reservations_segment_check` to the seven segments and adds `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)`. |
 | `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
@@ -745,10 +844,16 @@ stay only changes future nights; posted nights are never voided or duplicated.
 
 ---
 
-## 7. Out of Scope for v1.5
+## 7. Out of Scope for v1.6
 
-- Automatic WhatsApp delivery through the WhatsApp Business API. v1.5 copies a formatted summary to
-  the clipboard; the cashier still pastes and sends it.
+- Automatic WhatsApp delivery through the WhatsApp Business API. v1.6 copies a formatted booking
+  confirmation and shift summary to the clipboard; the cashier still pastes and sends it.
+- Server-side PDF generation or archived PDF storage. Invoice and receipt PDFs are produced by the
+  browser's **Print → Save as PDF**.
+- E-invoice / e-Faktur / tax-authority integration. The printed invoice is an operational guest
+  document, not a tax invoice.
+- Add-on inventory, stock levels, or recipe/COGS tracking. The catalog stores a name, category, price,
+  and tax rule only.
 - Coin-roll or bank-deposit reconciliation beyond the single **Uang Koin / Receh Lainnya** input.
 - Multi-currency cash counting (IDR only).
 - Group bookings and master bills.

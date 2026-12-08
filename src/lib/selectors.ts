@@ -362,6 +362,7 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
     property: dataset.property,
     charges,
     payments,
+    addonItems: dataset.addonItems.filter((item) => item.is_active),
     summary: {
       chargesTotal,
       roomCharges,
@@ -526,6 +527,7 @@ export function buildSettings(dataset: Dataset): SettingsData {
     })),
     ratePlans: dataset.ratePlans,
     mealPlans: dataset.mealPlans,
+    addonItems: dataset.addonItems,
     staff: dataset.staff,
   };
 }
