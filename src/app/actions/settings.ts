@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { normalisePermissions } from "@/lib/permissions";
 import { isGuestSegment } from "@/lib/segments";
-import type { TaxMode } from "@/lib/types";
+import type { AddonCategory, AddonTaxBehavior, TaxMode } from "@/lib/types";
 import {
   actionContext,
   readList,
@@ -423,6 +423,114 @@ export async function deleteRole(_prev: ActionState, formData: FormData): Promis
 
   revalidateSettings();
   return { ok: true, message: `Role ${role.name} deleted.` };
+}
+
+const ADDON_CATEGORIES: AddonCategory[] = ["EXTRA_BED", "FNB", "LAUNDRY", "OTHER"];
+const ADDON_TAX_BEHAVIORS: AddonTaxBehavior[] = ["NETT", "FOLLOW_PROPERTY"];
+
+function readAddonForm(formData: FormData) {
+  const categoryInput = readText(formData, "category") as AddonCategory;
+  const taxBehaviorInput = readText(formData, "taxBehavior") as AddonTaxBehavior;
+  return {
+    name: readText(formData, "name"),
+    category: ADDON_CATEGORIES.includes(categoryInput) ? categoryInput : "OTHER",
+    unitPrice: Math.max(0, readNumber(formData, "unitPrice", 0)),
+    taxBehavior: ADDON_TAX_BEHAVIORS.includes(taxBehaviorInput) ? taxBehaviorInput : "NETT",
+  };
+}
+
+function addonErrorMessage(message: string): string {
+  return message.includes("duplicate")
+    ? "Nama item sudah ada di katalog properti ini."
+    : message;
+}
+
+export async function createAddonItem(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const input = readAddonForm(formData);
+  if (!input.name) return { ok: false, message: "Nama item wajib diisi." };
+
+  const { error } = await supabase.from("addon_items").insert({
+    property_id: viewer.property.id,
+    name: input.name,
+    category: input.category,
+    unit_price: input.unitPrice,
+    tax_behavior: input.taxBehavior,
+    is_active: true,
+  });
+  if (error) return { ok: false, message: addonErrorMessage(error.message) };
+
+  revalidateSettings();
+  return { ok: true, message: `${input.name} ditambahkan ke katalog add-on.` };
+}
+
+export async function updateAddonItem(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const addonItemId = readText(formData, "addonItemId");
+  if (!addonItemId) return { ok: false, message: "Item add-on tidak ditemukan." };
+
+  const input = readAddonForm(formData);
+  if (!input.name) return { ok: false, message: "Nama item wajib diisi." };
+
+  const { error } = await supabase
+    .from("addon_items")
+    .update({
+      name: input.name,
+      category: input.category,
+      unit_price: input.unitPrice,
+      tax_behavior: input.taxBehavior,
+    })
+    .eq("id", addonItemId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: addonErrorMessage(error.message) };
+
+  revalidateSettings();
+  return { ok: true, message: `${input.name} diperbarui.` };
+}
+
+export async function toggleAddonItem(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const addonItemId = readText(formData, "addonItemId");
+  const active = readText(formData, "active") === "1";
+  if (!addonItemId) return { ok: false, message: "Item add-on tidak ditemukan." };
+
+  const { error } = await supabase
+    .from("addon_items")
+    .update({ is_active: active })
+    .eq("id", addonItemId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: `Item ${active ? "diaktifkan" : "dinonaktifkan"}.` };
+}
+
+export async function deleteAddonItem(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const addonItemId = readText(formData, "addonItemId");
+  if (!addonItemId) return { ok: false, message: "Item add-on tidak ditemukan." };
+
+  const { error } = await supabase
+    .from("addon_items")
+    .delete()
+    .eq("id", addonItemId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: error.message };
+
+  revalidateSettings();
+  return { ok: true, message: "Item add-on dihapus dari katalog." };
 }
 
 export async function regenerateCmApiKey(): Promise<ActionState> {

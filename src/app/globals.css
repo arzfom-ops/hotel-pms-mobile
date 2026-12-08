@@ -201,11 +201,17 @@
   }
 
   #night-audit-print,
-  #night-audit-print * {
+  #night-audit-print *,
+  #folio-invoice-print,
+  #folio-invoice-print *,
+  #payment-receipt-print,
+  #payment-receipt-print * {
     visibility: visible;
   }
 
-  #night-audit-print {
+  #night-audit-print,
+  #folio-invoice-print,
+  #payment-receipt-print {
     display: block !important;
     position: absolute;
     inset: 0 auto auto 0;
@@ -213,6 +219,11 @@
     padding: 24px;
     background: #fff;
     color: #000;
+  }
+
+  #folio-invoice-print,
+  #payment-receipt-print {
+    padding: 0;
   }
 
   @page {

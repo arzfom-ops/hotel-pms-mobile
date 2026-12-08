@@ -11,6 +11,7 @@ import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
+  AddonTaxBehavior,
   BookingSource,
   ChargeCategory,
   FolioWindow,
@@ -670,24 +671,46 @@ export async function addCharge(_prev: ActionState, formData: FormData): Promise
   const { supabase, viewer } = ctx;
 
   const reservationId = readText(formData, "reservationId");
-  const categoryInput = readText(formData, "category") as ChargeCategory;
-  const category = CATEGORIES.includes(categoryInput) ? categoryInput : "OTHER";
-  const description = readText(formData, "description");
+  const addonItemId = readText(formData, "addonItemId");
+  let categoryInput = readText(formData, "category") as ChargeCategory;
+  let description = readText(formData, "description");
+  let unitPrice = Math.max(0, readNumber(formData, "unitPrice", 0));
+  let taxBehavior: AddonTaxBehavior =
+    readText(formData, "taxBehavior") === "NETT" ? "NETT" : "FOLLOW_PROPERTY";
   const quantity = Math.max(0.01, readNumber(formData, "quantity", 1));
-  const unitPrice = Math.max(0, readNumber(formData, "unitPrice", 0));
   const folioWindow = readFolioWindow(formData);
 
+  // The catalog is the source of truth for tax behaviour and category. Price
+  // and description stay editable so reception can apply a negotiated rate.
+  if (addonItemId) {
+    const { data: addon } = await supabase
+      .from("addon_items")
+      .select("id, name, category, unit_price, tax_behavior")
+      .eq("id", addonItemId)
+      .eq("property_id", viewer.property.id)
+      .maybeSingle();
+    if (!addon) return { ok: false, message: "Item add-on tidak ditemukan." };
+    categoryInput = addon.category as ChargeCategory;
+    taxBehavior = addon.tax_behavior as AddonTaxBehavior;
+    if (!description) description = addon.name as string;
+    if (unitPrice <= 0) unitPrice = Number(addon.unit_price);
+  }
+
+  const category = CATEGORIES.includes(categoryInput) ? categoryInput : "OTHER";
   if (!reservationId) return { ok: false, message: "Reservation is required." };
   if (!description) return { ok: false, message: "Describe the add-on charge." };
   if (unitPrice <= 0) return { ok: false, message: "Unit price must be greater than zero." };
 
   const amount = Math.round(quantity * unitPrice * 100) / 100;
-  const tax = addOnTax(amount, {
-    pb1Rate: Number(viewer.property.pb1_rate),
-    serviceChargeEnabled: viewer.property.service_charge_enabled,
-    serviceChargeRate: Number(viewer.property.service_charge_rate),
-    taxMode: viewer.property.tax_mode,
-  });
+  const tax =
+    taxBehavior === "NETT"
+      ? 0
+      : addOnTax(amount, {
+          pb1Rate: Number(viewer.property.pb1_rate),
+          serviceChargeEnabled: viewer.property.service_charge_enabled,
+          serviceChargeRate: Number(viewer.property.service_charge_rate),
+          taxMode: viewer.property.tax_mode,
+        });
 
   const { error } = await supabase.from("folio_charges").insert({
     property_id: viewer.property.id,

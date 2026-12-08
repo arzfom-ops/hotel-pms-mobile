@@ -27,6 +27,8 @@ export type ChargeCategory =
   | "MINIBAR"
   | "LAUNDRY"
   | "OTHER";
+export type AddonCategory = "EXTRA_BED" | "FNB" | "LAUNDRY" | "OTHER";
+export type AddonTaxBehavior = "NETT" | "FOLLOW_PROPERTY";
 export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
 export type GuestTitle = "Mr." | "Mrs." | "Ms.";
 export type GuaranteeType = "GUARANTEED" | "SIX_PM_RELEASE" | "TENTATIVE";
@@ -128,6 +130,18 @@ export interface MealPlan {
   breakfast_rate_per_pax: number;
   is_default: boolean;
   is_active: boolean;
+}
+
+export interface AddonItem {
+  id: string;
+  property_id: string;
+  name: string;
+  category: AddonCategory;
+  unit_price: number;
+  tax_behavior: AddonTaxBehavior;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Guest {
@@ -323,6 +337,7 @@ export interface Dataset {
   mealPlans: MealPlan[];
   guests: Guest[];
   reservations: Reservation[];
+  addonItems: AddonItem[];
   charges: FolioCharge[];
   payments: Payment[];
   shifts: Shift[];
@@ -464,6 +479,7 @@ export interface FolioData {
   property: Property;
   charges: FolioCharge[];
   payments: Payment[];
+  addonItems: AddonItem[];
   summary: FolioSummary;
   postingDate: string;
   verifiedShiftIds: string[];
@@ -535,6 +551,7 @@ export interface SettingsData {
   rooms: (Room & { roomTypeName: string })[];
   ratePlans: RatePlan[];
   mealPlans: MealPlan[];
+  addonItems: AddonItem[];
   staff: StaffMember[];
 }
 

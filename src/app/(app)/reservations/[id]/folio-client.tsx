@@ -38,9 +38,13 @@ import { Field } from "@/components/ui/primitives";
 import { inputClass, labelClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { addOnTax, type ChargeConfig } from "@/lib/charges";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
-import { buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
+import { buildBookingConfirmationText, buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
 import type {
+  AddonCategory,
+  AddonItem,
+  AddonTaxBehavior,
   ChargeCategory,
   FolioCharge,
   FolioData,
@@ -49,6 +53,7 @@ import type {
   Payment,
   PaymentMethod,
 } from "@/lib/types";
+import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
 import {
   addCharge,
   checkOut,
@@ -60,13 +65,21 @@ import {
   updateCheckOut,
 } from "@/app/actions/bookings";
 
-const ADD_ONS: { category: ChargeCategory; label: string; description: string; price: number }[] = [
-  { category: "EXTRA_BED", label: "Extra Bed", description: "Extra bed", price: 150000 },
-  { category: "EARLY_CHECKOUT", label: "Early Check-out", description: "Early check-out fee", price: 200000 },
-  { category: "LATE_CHECKOUT", label: "Late Check-out", description: "Late check-out fee", price: 150000 },
-  { category: "FNB", label: "F&B", description: "Food & beverage", price: 50000 },
-  { category: "MINIBAR", label: "Minibar", description: "Minibar", price: 35000 },
-  { category: "LAUNDRY", label: "Laundry", description: "Laundry service", price: 25000 },
+const ADDON_CATEGORY_LABEL: Record<AddonCategory, string> = {
+  EXTRA_BED: "Extra Bed",
+  FNB: "F&B",
+  LAUNDRY: "Laundry",
+  OTHER: "Lainnya",
+};
+
+const MANUAL_CATEGORIES: { key: ChargeCategory; label: string }[] = [
+  { key: "EXTRA_BED", label: "Extra Bed" },
+  { key: "EARLY_CHECKOUT", label: "Early Check-out" },
+  { key: "LATE_CHECKOUT", label: "Late Check-out" },
+  { key: "FNB", label: "F&B" },
+  { key: "MINIBAR", label: "Minibar" },
+  { key: "LAUNDRY", label: "Laundry" },
+  { key: "OTHER", label: "Lainnya" },
 ];
 
 const PAYMENT_METHODS: { key: PaymentMethod; label: string }[] = [
@@ -138,9 +151,13 @@ export function FolioClient({
   created: boolean;
 }) {
   const [addOnOpen, setAddOnOpen] = useState(false);
+  const [addOnPreset, setAddOnPreset] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [receiptSequence, setReceiptSequence] = useState(0);
   const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
 
   const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
@@ -177,7 +194,22 @@ export function FolioClient({
 
   const receiptText = useMemo(() => buildReceiptText(folio), [folio]);
   const waLink = useMemo(() => buildWhatsAppLink(guest.phone, receiptText), [guest.phone, receiptText]);
+  const confirmationText = useMemo(
+    () =>
+      buildBookingConfirmationText({
+        property: folio.property,
+        reservation,
+        guest,
+        roomTypeName: roomType.name,
+      }),
+    [folio.property, reservation, guest, roomType.name],
+  );
   const statusLabel = reservation.status.replaceAll("_", " ");
+
+  const openAddOn = (preset?: string) => {
+    setAddOnPreset(preset ?? null);
+    setAddOnOpen(true);
+  };
 
   return (
     <div className="pb-32 lg:pb-12">
@@ -215,6 +247,7 @@ export function FolioClient({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <CopyConfirmationButton text={confirmationText} />
             {waLink ? (
               <a
                 href={waLink}
@@ -227,18 +260,18 @@ export function FolioClient({
             ) : null}
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => setInvoiceOpen(true)}
               className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
             >
-              <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak Invoice
+              <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak / PDF Invoice
             </button>
             <button
               type="button"
-              onClick={() => setAddOnOpen(true)}
+              onClick={() => openAddOn()}
               disabled={!canCashier || isCheckedOut}
               className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary disabled:opacity-50"
             >
-              <Plus className="h-[18px] w-[18px]" /> Tambah Add-on
+              <Plus className="h-[18px] w-[18px]" /> Tambah Tagihan
             </button>
             <button
               type="button"
@@ -252,10 +285,19 @@ export function FolioClient({
         </div>
 
         {created ? (
-          <p className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3 py-2 text-label-md text-on-tertiary-fixed">
-            <CheckCircle2 className="h-4 w-4" /> Reservasi dibuat. Deposit (jika ada) tercatat; kamar
-            diposting per malam saat Night Audit.
-          </p>
+          <div className="flex flex-col gap-2 rounded-xl bg-tertiary-fixed px-3 py-2.5 text-label-md text-on-tertiary-fixed sm:flex-row sm:items-center sm:justify-between">
+            <p className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" />
+              <span>
+                <strong>Reservasi berhasil dibuat.</strong> Deposit (jika ada) tercatat; kamar diposting
+                per malam saat Night Audit.
+              </span>
+            </p>
+            <CopyConfirmationButton
+              text={confirmationText}
+              className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-on-tertiary-fixed/10 px-3 text-label-sm text-on-tertiary-fixed transition hover:bg-on-tertiary-fixed/20"
+            />
+          </div>
         ) : null}
 
         {reservation.status === "CONFIRMED" ? (
@@ -344,7 +386,7 @@ export function FolioClient({
                 {canCashier && !isCheckedOut ? (
                   <button
                     type="button"
-                    onClick={() => setAddOnOpen(true)}
+                    onClick={() => openAddOn()}
                     className="flex h-8 items-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-primary transition hover:bg-surface-container"
                   >
                     <Plus className="h-4 w-4" /> Item Baru
@@ -432,10 +474,11 @@ export function FolioClient({
                   const Icon = METHOD_ICON[payment.method] ?? CreditCard;
                   const refund = payment.method === "DEPOSIT_REFUND";
                   const locked = paymentLocked(payment);
+                  const sequence = payments.findIndex((item) => item.id === payment.id) + 1;
                   return (
                     <div
                       key={payment.id}
-                      className="flex items-center justify-between gap-3 rounded-lg bg-surface-container-low p-space-sm"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-container-low p-space-sm"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
@@ -456,9 +499,23 @@ export function FolioClient({
                           </p>
                         </div>
                       </div>
-                      <span className={`tnum flex-shrink-0 text-body-lg font-bold ${refund ? "text-error" : "text-tertiary"}`}>
-                        -{formatIDR(payment.amount)}
-                      </span>
+                      <div className="flex flex-shrink-0 items-center gap-2">
+                        <span className={`tnum text-body-lg font-bold ${refund ? "text-error" : "text-tertiary"}`}>
+                          -{formatIDR(payment.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptPayment(payment);
+                            setReceiptSequence(sequence);
+                          }}
+                          aria-label={`Cetak kwitansi pembayaran ${formatIDR(payment.amount)}`}
+                          title="Cetak kwitansi / DP"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-container-lowest text-on-surface-variant shadow-sm transition hover:bg-surface-container hover:text-primary"
+                        >
+                          <Printer className="h-4 w-4" strokeWidth={1.9} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -674,23 +731,38 @@ export function FolioClient({
             <section className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-md">
               <h2 className="text-headline-sm text-on-surface">Posting Biaya Baru</h2>
               <div className="grid grid-cols-2 gap-2">
-                {ADD_ONS.map((item) => {
+                {folio.addonItems.slice(0, 6).map((item) => {
                   const Icon = CATEGORY_ICON[item.category] ?? ReceiptText;
                   return (
                     <button
-                      key={item.category}
+                      key={item.id}
                       type="button"
-                      onClick={() => setAddOnOpen(true)}
+                      onClick={() => openAddOn(item.id)}
                       disabled={!canCashier || isCheckedOut}
                       className="flex flex-col gap-1 rounded-lg bg-surface-container-low p-2.5 text-left transition hover:bg-surface-container disabled:opacity-50"
                     >
                       <Icon className="h-4 w-4 text-on-surface-variant" strokeWidth={1.9} />
-                      <span className="text-label-md text-on-surface">{item.label}</span>
-                      <span className="text-label-sm text-on-surface-variant">{formatIDR(item.price)}</span>
+                      <span className="truncate text-label-md text-on-surface">{item.name}</span>
+                      <span className="text-label-sm text-on-surface-variant">
+                        {formatIDR(item.unit_price)}
+                      </span>
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => openAddOn()}
+                  disabled={!canCashier || isCheckedOut}
+                  className="flex flex-col gap-1 rounded-lg border border-dashed border-outline-variant bg-surface-container-lowest p-2.5 text-left transition hover:bg-surface-container-low disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4 text-on-surface-variant" strokeWidth={1.9} />
+                  <span className="text-label-md text-on-surface">Input Manual</span>
+                  <span className="text-label-sm text-on-surface-variant">Biaya insidental</span>
+                </button>
               </div>
+              <p className="text-label-sm text-on-surface-variant">
+                Katalog aktif dikelola di Settings → Katalog Add-On.
+              </p>
             </section>
 
             <section className="rounded-xl bg-surface-container-low p-space-md">
@@ -811,6 +883,14 @@ export function FolioClient({
         onClose={() => setAddOnOpen(false)}
         reservationId={reservation.id}
         defaultWindow={activeWindow}
+        addonItems={folio.addonItems}
+        presetAddonId={addOnPreset}
+        taxConfig={{
+          pb1Rate: Number(folio.property.pb1_rate),
+          serviceChargeEnabled: folio.property.service_charge_enabled,
+          serviceChargeRate: Number(folio.property.service_charge_rate),
+          taxMode: folio.property.tax_mode,
+        }}
       />
       <ExtendStaySheet
         open={extendOpen}
@@ -833,6 +913,14 @@ export function FolioClient({
         onClose={() => setForceOpen(false)}
         reservationId={reservation.id}
         balanceDue={totalRemaining}
+      />
+      <InvoiceSheet open={invoiceOpen} onClose={() => setInvoiceOpen(false)} folio={folio} />
+      <PaymentReceiptSheet
+        open={receiptPayment !== null}
+        onClose={() => setReceiptPayment(null)}
+        folio={folio}
+        payment={receiptPayment}
+        sequence={receiptSequence}
       />
     </div>
   );
@@ -902,64 +990,136 @@ function AddOnSheet({
   onClose,
   reservationId,
   defaultWindow,
+  addonItems,
+  presetAddonId,
+  taxConfig,
 }: {
   open: boolean;
   onClose: () => void;
   reservationId: string;
   defaultWindow: FolioWindow;
+  addonItems: AddonItem[];
+  presetAddonId: string | null;
+  taxConfig: ChargeConfig;
 }) {
-  const [selected, setSelected] = useState(ADD_ONS[0]);
-  const [price, setPrice] = useState(String(ADD_ONS[0].price));
-  const [description, setDescription] = useState(ADD_ONS[0].description);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [description, setDescription] = useState("");
+  const [price, setPrice] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [category, setCategory] = useState<ChargeCategory>("OTHER");
+  const [taxBehavior, setTaxBehavior] = useState<AddonTaxBehavior>("FOLLOW_PROPERTY");
   const [window, setWindow] = useState<FolioWindow>(defaultWindow);
 
+  const selectedItem = addonItems.find((item) => item.id === selectedId) ?? null;
+  const isManual = selectedItem === null;
+
   useEffect(() => {
-    if (open) setWindow(defaultWindow);
-  }, [open, defaultWindow]);
+    if (!open) return;
+    setWindow(defaultWindow);
+    const preset = addonItems.find((item) => item.id === presetAddonId) ?? addonItems[0];
+    if (preset) {
+      setSelectedId(preset.id);
+      setDescription(preset.name);
+      setPrice(String(preset.unit_price));
+      setQuantity("1");
+      setCategory(preset.category);
+      setTaxBehavior(preset.tax_behavior);
+    } else {
+      setSelectedId("");
+      setDescription("");
+      setPrice("");
+      setQuantity("1");
+      setCategory("OTHER");
+      setTaxBehavior("FOLLOW_PROPERTY");
+    }
+  }, [open, defaultWindow, presetAddonId, addonItems]);
+
+  const selectCatalog = (value: string) => {
+    if (value === "" || value === "manual") {
+      setSelectedId("");
+      setDescription("");
+      setPrice("");
+      setCategory("OTHER");
+      setTaxBehavior("FOLLOW_PROPERTY");
+      return;
+    }
+    const item = addonItems.find((entry) => entry.id === value);
+    if (!item) return;
+    setSelectedId(item.id);
+    setDescription(item.name);
+    setPrice(String(item.unit_price));
+    setCategory(item.category);
+    setTaxBehavior(item.tax_behavior);
+  };
+
+  const amount = Math.round((Number(price) || 0) * (Number(quantity) || 0) * 100) / 100;
+  const tax = isManual || taxBehavior === "NETT" ? 0 : addOnTax(amount, taxConfig);
+  const total = Math.round((amount + tax) * 100) / 100;
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="Tambah Add-on / Biaya"
-      subtitle="Pilih folio tujuan dan pesanan tambahan"
+      title="Tambah Tagihan"
+      subtitle="Pilih dari katalog add-on atau input manual"
     >
       <ActionForm action={addCharge} submitLabel="Simpan ke Folio" pendingLabel="Menyimpan…" onSuccess={onClose}>
         <input type="hidden" name="reservationId" value={reservationId} />
-        <input type="hidden" name="category" value={selected.category} />
         <input type="hidden" name="folioWindow" value={window} />
+        <input type="hidden" name="addonItemId" value={selectedItem?.id ?? ""} />
+        <input type="hidden" name="category" value={selectedItem?.category ?? category} />
+        <input type="hidden" name="taxBehavior" value={selectedItem?.tax_behavior ?? taxBehavior} />
 
         <WindowSelector value={window} onChange={setWindow} />
 
-        <div className="grid grid-cols-2 gap-2">
-          {ADD_ONS.map((item) => {
-            const Icon = CATEGORY_ICON[item.category] ?? ReceiptText;
-            const active = selected.category === item.category;
-            return (
-              <button
-                key={item.category}
-                type="button"
-                onClick={() => {
-                  setSelected(item);
-                  setPrice(String(item.price));
-                  setDescription(item.description);
-                }}
-                className={`flex flex-col gap-1 rounded-lg p-2.5 text-left transition active:scale-95 ${
-                  active
-                    ? "bg-primary-fixed ring-2 ring-primary-container"
-                    : "bg-surface-container-low hover:bg-surface-container"
-                }`}
-              >
-                <Icon
-                  className={`h-5 w-5 ${active ? "text-primary-container" : "text-on-surface-variant"}`}
-                  strokeWidth={1.9}
-                />
-                <span className="text-label-md text-on-surface">{item.label}</span>
-                <span className="text-label-sm text-on-surface-variant">{formatIDR(item.price)}</span>
-              </button>
-            );
-          })}
-        </div>
+        <Field
+          label="Pilih dari Katalog Add-On"
+          hint="Item aktif diambil dari Settings → Katalog Add-On. Pilih Input Manual untuk biaya di luar katalog."
+        >
+          <select
+            className={inputClass}
+            value={selectedItem?.id ?? "manual"}
+            onChange={(event) => selectCatalog(event.target.value)}
+          >
+            {addonItems.length === 0 ? (
+              <option value="manual">Belum ada item katalog — Input Manual</option>
+            ) : null}
+            {addonItems.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} • {formatIDR(item.unit_price)} •{" "}
+                {item.tax_behavior === "NETT" ? "NETT" : "Ikuti pajak"}
+              </option>
+            ))}
+            <option value="manual">Input Manual (Custom)</option>
+          </select>
+        </Field>
+
+        {selectedItem ? (
+          <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-surface-container-low px-3 py-2 text-label-sm">
+            <span className="font-semibold text-on-surface">
+              {ADDON_CATEGORY_LABEL[selectedItem.category] ?? selectedItem.category}
+            </span>
+            <span className="text-on-surface-variant">
+              {selectedItem.tax_behavior === "NETT"
+                ? "Harga Pas (tanpa pajak tambahan)"
+                : "Ikuti PB1 & Service properti"}
+            </span>
+          </div>
+        ) : (
+          <Field label="Kategori Biaya">
+            <select
+              className={inputClass}
+              value={category}
+              onChange={(event) => setCategory(event.target.value as ChargeCategory)}
+            >
+              {MANUAL_CATEGORIES.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
 
         <Field label="Deskripsi">
           <input
@@ -967,6 +1127,7 @@ function AddOnSheet({
             name="description"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
+            placeholder={isManual ? "Contoh: sewa payung, denda kerusakan…" : undefined}
             required
           />
         </Field>
@@ -982,11 +1143,39 @@ function AddOnSheet({
             />
           </Field>
           <Field label="Jumlah">
-            <input className={inputClass} type="number" name="quantity" min={1} step={1} defaultValue={1} />
+            <input
+              className={inputClass}
+              type="number"
+              name="quantity"
+              min={1}
+              step={1}
+              value={quantity}
+              onChange={(event) => setQuantity(event.target.value)}
+            />
           </Field>
         </div>
+        <div className="rounded-lg bg-surface-container-low px-3 py-2 text-label-sm">
+          <div className="flex justify-between">
+            <span className="text-on-surface-variant">Subtotal</span>
+            <span className="tnum text-on-surface">{formatIDR(amount)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-on-surface-variant">
+              {isManual || taxBehavior === "FOLLOW_PROPERTY" ? "Service + PB1" : "Pajak (NETT)"}
+            </span>
+            <span className="tnum text-on-surface">{formatIDR(tax)}</span>
+          </div>
+          <div className="mt-1 flex justify-between border-t border-surface-container pt-1 font-semibold">
+            <span className="text-on-surface">Total</span>
+            <span className="tnum text-on-surface">{formatIDR(total)}</span>
+          </div>
+        </div>
         <p className="text-body-sm text-on-surface-variant">
-          Service charge dan PB1 mengikuti snapshot konfigurasi pajak properti saat diposting.
+          {isManual
+            ? "Input manual mengikuti konfigurasi PB1 & service properti saat diposting."
+            : taxBehavior === "NETT"
+              ? "Harga pas: tidak ada tambahan service charge atau PB1."
+              : "Service charge dan PB1 mengikuti snapshot konfigurasi pajak properti saat diposting."}
         </p>
       </ActionForm>
     </BottomSheet>
