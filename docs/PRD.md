@@ -936,6 +936,33 @@ stay only changes future nights; posted nights are never voided or duplicated.
   remains the only writer of posted room-night revenue, and `enforce_posting_date_lock` still blocks
   edits to closed business dates.
 
+### 4.11 Release v1.7.1 (Hardening)
+
+Financial integrity and security hardening on top of v1.7. No layout or workflow changes.
+
+- **Posting-date lock** — `enforce_posting_date_lock()` now validates both `OLD.business_date` and
+  `NEW.business_date` on `UPDATE`, so a row cannot be backdated into a closed hotel day.
+- **Business date guard** — a `BEFORE UPDATE` trigger on `properties` blocks changes to
+  `current_business_date` unless `app.allow_business_date_update = 'true'`; `run_night_audit()` sets
+  that transaction-local flag immediately before advancing the day.
+- **RLS alignment** — `reservations_update` and `guests_update` accept `fo.actions`; `shifts_update`
+  accepts `finance.verify`, matching the server actions that gate those screens.
+- **Privilege hardening** — `cm_resolve_property` is revoked from `PUBLIC`/`anon`, and
+  `addon_items`, `room_moves`, and `reservation_change_logs` are no longer readable by `anon`.
+- **OTA segment** — `cm_ingest_booking()` writes `segment = 'OTA'` and fills `ota_name` from the
+  channel/source payload instead of defaulting to `WALK_IN`.
+- **EDC folio balance** — `EDC` is a credit method in the single shared credit/balance helper used by
+  the folio selector, invoice, WhatsApp receipt, Today cards, and server actions.
+- **Non-cash shift reconciliation** — payments and deposits attach the active `OPEN` shift for every
+  method (cash, QRIS, transfer, EDC), so `closeShift()` records accurate `expected_qris`,
+  `expected_transfer`, and `expected_edc` totals.
+- **Reports** — `#reports-print` renders a clean print-only report for "Cetak PDF"; revenue, tax,
+  receivables, housekeeping, and shift history filter by `business_date` (property-timezone fallback
+  for legacy rows); the tax report uses stored `tax_amount` so `NETT` add-ons stay zero-rated.
+- **Security & guards** — `cm_api_key` is stripped from the property object sent to `/dashboard` and
+  `/rooms`; system owners always see Night Audit; Folio extend-stay runs the room-overlap guard and
+  writes `reservation_change_logs`; `readNumber()` preserves decimal input.
+
 ---
 
 ## 5. Non-Functional Requirements

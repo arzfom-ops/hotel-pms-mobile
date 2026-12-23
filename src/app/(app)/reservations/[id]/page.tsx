@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { requireViewer } from "@/lib/auth";
 import { getFolio } from "@/lib/data";
 import { can } from "@/lib/permissions";
+import { toPublicProperty } from "@/lib/property";
 import { FolioClient } from "./folio-client";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export default async function FolioPage({
 
   return (
     <FolioClient
-      folio={folio}
+      folio={{ ...folio, property: toPublicProperty(folio.property) }}
       permissions={viewer.permissions}
       isOwner={viewer.role.is_system_owner}
       created={query.created === "1"}

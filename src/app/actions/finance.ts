@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { addDays, detectShiftType, formatDate, formatIDR, todayInTz } from "@/lib/format";
 import { can } from "@/lib/permissions";
+import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import type { ShiftType } from "@/lib/types";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
 
@@ -311,15 +312,9 @@ export async function recordHangingPayment(_prev: ActionState, formData: FormDat
     supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
-  const chargesTotal = (chargeRows ?? []).reduce(
-    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
-    0,
-  );
-  let credits = 0;
-  for (const payment of paymentRows ?? []) {
-    credits += payment.method === "DEPOSIT_REFUND" ? -Number(payment.amount) : Number(payment.amount);
-  }
-  const balanceDue = Math.round((chargesTotal - credits) * 100) / 100;
+  const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
+  const credits = creditTotals(paymentRows ?? []).credits;
+  const balanceDue = balanceDueOf(chargesTotal, credits);
   if (balanceDue <= 0) return { ok: false, message: "This reservation is already settled." };
   if (amount > balanceDue + 0.01) {
     return { ok: false, message: `Amount exceeds the outstanding ${formatIDR(balanceDue)}.` };
@@ -335,7 +330,7 @@ export async function recordHangingPayment(_prev: ActionState, formData: FormDat
   const { error } = await supabase.from("payments").insert({
     property_id: viewer.property.id,
     reservation_id: reservationId,
-    shift_id: method === "CASH" ? activeShift?.id ?? null : null,
+    shift_id: activeShift?.id ?? null,
     method,
     amount,
     reference: reference || null,

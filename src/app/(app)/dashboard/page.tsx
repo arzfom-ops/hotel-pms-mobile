@@ -1,5 +1,6 @@
 import { requireModule, requireViewer } from "@/lib/auth";
 import { getDashboard } from "@/lib/data";
+import { toPublicProperty } from "@/lib/property";
 import { todayInTz } from "@/lib/format";
 import type { DashboardFilters } from "@/lib/selectors";
 import { DashboardClient, type DashboardTabKey } from "./dashboard-client";
@@ -44,7 +45,7 @@ export default async function DashboardPage({
   const data = await getDashboard(viewer, filters);
   return (
     <DashboardClient
-      data={data}
+      data={{ ...data, property: toPublicProperty(data.property) }}
       permissions={viewer.permissions}
       initialBookingOpen={params.new === "1"}
       initialTab={initialTab}

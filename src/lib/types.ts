@@ -65,7 +65,7 @@ export interface Property {
   service_charge_enabled: boolean;
   service_charge_rate: number;
   tax_mode: TaxMode;
-  cm_api_key: string;
+  cm_api_key?: string;
   current_business_date: string;
   active_segments: GuestSegment[];
   default_segment: GuestSegment;

@@ -1,5 +1,6 @@
 import { requireModule, requireViewer } from "@/lib/auth";
 import { getDashboard, getRooms } from "@/lib/data";
+import { toPublicProperty } from "@/lib/property";
 import { RoomsClient } from "./rooms-client";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +13,8 @@ export default async function RoomsPage() {
     <RoomsClient
       data={data}
       permissions={viewer.permissions}
-      property={viewer.property}
-      bookingData={bookingData}
+      property={toPublicProperty(viewer.property)}
+      bookingData={{ ...bookingData, property: toPublicProperty(bookingData.property) }}
     />
   );
 }
