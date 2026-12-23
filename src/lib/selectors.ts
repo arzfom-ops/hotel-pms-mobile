@@ -1,5 +1,6 @@
-import { addDays, detectShiftType, eachDate, formatIDR, formatNumber, nightsBetween, todayInTz } from "./format";
+import { addDays, detectShiftType, eachDate, formatIDR, formatNumber, localDateOf, nightsBetween, todayInTz } from "./format";
 import { sum, taxBreakdown } from "./charges";
+import { balanceDueOf, chargesTotalOfRows, creditTotals as creditTotalsOf, type CreditTotals } from "./folio";
 import { segmentLabel } from "./segments";
 import type {
   DashboardData,
@@ -26,7 +27,7 @@ import type {
   SettingsData,
 } from "./types";
 
-const CREDIT_METHODS = new Set(["CASH", "TRANSFER", "QRIS", "OTA_COLLECT"]);
+const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const taxConfig = (property: Dataset["property"]) => ({
   pb1Rate: property.pb1_rate,
@@ -52,28 +53,12 @@ export function paymentsOf(dataset: Dataset, reservationId: string) {
   return dataset.payments.filter((payment) => payment.reservation_id === reservationId);
 }
 
-export function creditTotals(payments: Payment[]) {
-  const depositLiability = sum(
-    payments
-      .filter((payment) => payment.method === "DEPOSIT")
-      .map((payment) => payment.amount)
-      .concat(
-        payments
-          .filter((payment) => payment.method === "DEPOSIT_REFUND")
-          .map((payment) => -payment.amount),
-      ),
-  );
-  const paymentsReceived = sum(
-    payments.filter((payment) => CREDIT_METHODS.has(payment.method)).map((payment) => payment.amount),
-  );
-  const hasOtaCollect = payments.some((payment) => payment.method === "OTA_COLLECT");
-  return { depositLiability, paymentsReceived, credits: depositLiability + paymentsReceived, hasOtaCollect };
+export function creditTotals(payments: Payment[]): CreditTotals {
+  return creditTotalsOf(payments);
 }
 
 export function chargesTotalOf(dataset: Dataset, reservationId: string) {
-  return sum(
-    chargesOf(dataset, reservationId).map((charge) => charge.amount + charge.tax_amount),
-  );
+  return chargesTotalOfRows(chargesOf(dataset, reservationId));
 }
 
 export function cardFor(dataset: Dataset, reservation: Reservation): ReservationCard {
@@ -101,7 +86,7 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     totalAmount: chargesTotal,
     paidAmount: paymentsReceived,
     totalCredits: credits,
-    balanceDue: Math.max(0, Math.round((chargesTotal - credits) * 100) / 100),
+    balanceDue: balanceDueOf(chargesTotal, credits),
     status: reservation.status,
     guaranteeType: reservation.guarantee_type ?? "GUARANTEED",
     segment: reservation.segment ?? "WALK_IN",
@@ -337,16 +322,12 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
     const windowCharges = charges.filter((charge) => charge.folio_window === window);
     const windowPayments = payments.filter((payment) => payment.folio_window === window);
     const windowChargesTotal = sum(windowCharges.map((charge) => charge.amount + charge.tax_amount));
-    const windowPaymentsTotal = sum(
-      windowPayments.map((payment) =>
-        payment.method === "DEPOSIT_REFUND" ? -payment.amount : payment.amount,
-      ),
-    );
+    const windowCredits = creditTotals(windowPayments).credits;
     return {
       window,
       chargesTotal: windowChargesTotal,
-      paymentsTotal: windowPaymentsTotal,
-      balanceDue: Math.max(0, Math.round((windowChargesTotal - windowPaymentsTotal) * 100) / 100),
+      paymentsTotal: windowCredits,
+      balanceDue: balanceDueOf(windowChargesTotal, windowCredits),
       chargeCount: windowCharges.length,
       paymentCount: windowPayments.length,
     };
@@ -454,7 +435,7 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
       taxTotal,
       depositLiability,
       paymentsReceived,
-      balanceDue: Math.max(0, Math.round((chargesTotal - credits) * 100) / 100),
+      balanceDue: balanceDueOf(chargesTotal, credits),
       hasOtaCollect,
       otaReceivable:
         dataset.receivables.find((item) => item.reservation_id === reservation.id) ?? null,
@@ -552,7 +533,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     .map((reservation) => {
       const chargesTotal = chargesTotalOf(dataset, reservation.id);
       const { credits } = creditTotals(paymentsOf(dataset, reservation.id));
-      const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
+      const balanceDue = balanceDueOf(chargesTotal, credits);
       if (balanceDue <= 0) return null;
       return {
         id: reservation.id,
@@ -571,6 +552,8 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     .sort((a, b) => b.checkOut.localeCompare(a.checkOut));
 
   const businessDate = dataset.property.current_business_date;
+  const isSystemOwner =
+    dataset.roles.find((role) => role.id === dataset.currentStaff.role_id)?.is_system_owner ?? false;
 
   return {
     activeShift,
@@ -589,7 +572,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     autoShiftType: detectShiftType(dataset.property.timezone),
     currentBusinessDate: businessDate,
     wallClockDate: todayInTz(dataset.property.timezone),
-    canNightAudit: permissions.includes("night_audit"),
+    canNightAudit: permissions.includes("night_audit") || isSystemOwner,
     nightAudits: [...dataset.nightAudits].sort((a, b) =>
       b.business_date.localeCompare(a.business_date),
     ),
@@ -665,7 +648,18 @@ export function buildReport(
   to: string,
 ): ReportData {
   const days = eachDate(from, to).length;
+  const timezone = dataset.property.timezone;
   const inRange = (iso: string) => iso.slice(0, 10) >= from && iso.slice(0, 10) <= to;
+  const inLocalRange = (iso: string) => {
+    const day = localDateOf(iso, timezone);
+    return day >= from && day <= to;
+  };
+  // Ledger rows carry the hotel business date. Legacy rows without it fall
+  // back to the property-timezone calendar date, never the UTC created_at day.
+  const inBusinessRange = (row: { business_date: string | null; created_at: string }) => {
+    const day = row.business_date ?? localDateOf(row.created_at, timezone);
+    return day >= from && day <= to;
+  };
 
   if (module === "occupancy") {
     const sellableRooms = dataset.rooms.filter((room) => room.status !== "OUT_OF_ORDER").length;
@@ -748,8 +742,8 @@ export function buildReport(
   }
 
   if (module === "revenue") {
-    const charges = dataset.charges.filter((charge) => inRange(charge.created_at));
-    const payments = dataset.payments.filter((payment) => inRange(payment.created_at));
+    const charges = dataset.charges.filter(inBusinessRange);
+    const payments = dataset.payments.filter(inBusinessRange);
     const roomGross = sum(
       charges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount + charge.tax_amount),
     );
@@ -856,7 +850,10 @@ export function buildReport(
           title: "Shift handover history",
           columns: ["Opened", "Closed", "Expected", "Actual", "Variance", "Status"],
           rows: dataset.shifts
-            .filter((shift) => shift.opened_at.slice(0, 10) >= from && shift.opened_at.slice(0, 10) <= to)
+            .filter((shift) => {
+              const day = shift.business_date ?? localDateOf(shift.opened_at, timezone);
+              return day >= from && day <= to;
+            })
             .map((shift) => [
               shift.opened_at.slice(0, 16).replace("T", " "),
               shift.closed_at ? shift.closed_at.slice(0, 16).replace("T", " ") : "—",
@@ -872,7 +869,7 @@ export function buildReport(
   }
 
   if (module === "receivables") {
-    const rows = dataset.receivables.filter((receivable) => inRange(receivable.created_at));
+    const rows = dataset.receivables.filter((receivable) => inLocalRange(receivable.created_at));
     const unsettled = rows.filter((receivable) => receivable.status === "UNSETTLED");
     const settled = rows.filter((receivable) => receivable.status === "SETTLED");
 
@@ -913,19 +910,37 @@ export function buildReport(
   }
 
   if (module === "tax") {
-    const charges = dataset.charges.filter((charge) => inRange(charge.created_at));
-    const serviceCharge = sum(
-      charges.map((charge) => taxBreakdown(charge.amount, taxConfig(dataset.property)).serviceCharge),
-    );
-    const pb1 = sum(charges.map((charge) => taxBreakdown(charge.amount, taxConfig(dataset.property)).pb1));
+    const charges = dataset.charges.filter(inBusinessRange);
+    const config = taxConfig(dataset.property);
+    // Stored tax_amount is authoritative: NETT add-ons are zero-rated and must
+    // not be taxed again. Only legacy rows with a null tax_amount use the formula.
+    const taxOf = (charge: Dataset["charges"][number]) => {
+      if (charge.tax_amount === null || charge.tax_amount === undefined) {
+        const formula = taxBreakdown(charge.amount, config);
+        return {
+          serviceCharge: formula.serviceCharge,
+          pb1: formula.pb1,
+          total: round2(formula.serviceCharge + formula.pb1),
+        };
+      }
+      const total = round2(Number(charge.tax_amount));
+      if (total === 0) return { serviceCharge: 0, pb1: 0, total: 0 };
+      const formula = taxBreakdown(charge.amount, config);
+      const formulaTotal = round2(formula.serviceCharge + formula.pb1);
+      if (formulaTotal <= 0) return { serviceCharge: 0, pb1: total, total };
+      const serviceCharge = round2((total * formula.serviceCharge) / formulaTotal);
+      return { serviceCharge, pb1: round2(total - serviceCharge), total };
+    };
+    const serviceCharge = sum(charges.map((charge) => taxOf(charge).serviceCharge));
+    const pb1 = sum(charges.map((charge) => taxOf(charge).pb1));
     const base = sum(charges.map((charge) => charge.amount));
 
     const byCategory = new Map<string, { base: number; tax: number }>();
     for (const charge of charges) {
-      const tax = taxBreakdown(charge.amount, taxConfig(dataset.property));
+      const tax = taxOf(charge);
       const entry = byCategory.get(charge.category) ?? { base: 0, tax: 0 };
       entry.base += charge.amount;
-      entry.tax += tax.serviceCharge + tax.pb1;
+      entry.tax += tax.total;
       byCategory.set(charge.category, entry);
     }
 
@@ -961,7 +976,7 @@ export function buildReport(
     };
   }
 
-  const logs = dataset.housekeeping.filter((log) => inRange(log.started_at));
+  const logs = dataset.housekeeping.filter((log) => inLocalRange(log.started_at));
   const completed = logs.filter((log) => log.completed_at);
   const durations = completed.map((log) => log.duration_minutes ?? 0);
   const average = durations.length ? sum(durations) / durations.length : 0;

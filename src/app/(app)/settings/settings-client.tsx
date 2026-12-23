@@ -485,6 +485,7 @@ function ChannelManagerSection({
   const apiKey = data.property.cm_api_key;
 
   async function copyKey() {
+    if (!apiKey) return;
     try {
       await navigator.clipboard.writeText(apiKey);
       setCopied(true);

@@ -39,7 +39,32 @@ export function readText(formData: FormData, key: string): string {
 }
 
 export function readNumber(formData: FormData, key: string, fallback = 0): number {
-  const value = Number(readText(formData, key).replace(/\./g, "").replace(",", "."));
+  const raw = readText(formData, key).replace(/[^\d.,-]/g, "");
+  if (!raw) return fallback;
+
+  let normalized = raw;
+  const hasComma = normalized.includes(",");
+  const hasDot = normalized.includes(".");
+  if (hasComma && hasDot) {
+    if (normalized.lastIndexOf(",") > normalized.lastIndexOf(".")) {
+      // Indonesian convention: dots group thousands, the comma is the decimal.
+      normalized = normalized.replace(/\./g, "").replace(",", ".");
+    } else {
+      // US convention: commas group thousands, the dot is the decimal.
+      normalized = normalized.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    normalized = normalized.replace(",", ".");
+  } else if (hasDot) {
+    const parts = normalized.split(".");
+    // More than one dot, or exactly three trailing digits (e.g. 150.000), is a
+    // thousands separator; a single dot like 1.5 stays a decimal point.
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
+      normalized = parts.join("");
+    }
+  }
+
+  const value = Number(normalized);
   return Number.isFinite(value) ? value : fallback;
 }
 

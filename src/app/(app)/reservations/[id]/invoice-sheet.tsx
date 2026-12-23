@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Printer, X } from "lucide-react";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { taxBreakdown } from "@/lib/charges";
+import { balanceDueOf, creditTotals } from "@/lib/folio";
 import type { FolioData, FolioWindow, Payment } from "@/lib/types";
 
 export type InvoiceScope = FolioWindow | "ALL";
@@ -62,12 +63,8 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
     taxMode: folio.property.tax_mode,
   });
   const chargesTotal = sum(charges.map((charge) => charge.amount + charge.tax_amount));
-  const paymentsTotal = sum(
-    payments.map((payment) =>
-      payment.method === "DEPOSIT_REFUND" ? -payment.amount : payment.amount,
-    ),
-  );
-  const balanceDue = Math.max(0, round2(chargesTotal - paymentsTotal));
+  const paymentsTotal = creditTotals(payments).credits;
+  const balanceDue = balanceDueOf(chargesTotal, paymentsTotal);
 
   const postedDates = new Set(
     folio.charges

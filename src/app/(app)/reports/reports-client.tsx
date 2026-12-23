@@ -534,6 +534,89 @@ export function ReportsClient({
         </p>
       ) : null}
       </div>
+
+      {/* Print-only report. globals.css @media print reveals #reports-print so
+          "Cetak PDF" prints the active report instead of a blank page. */}
+      <div id="reports-print" className="hidden print:block">
+        <div className="space-y-3 bg-white p-2 text-black">
+          <header className="border-b-2 border-black pb-2">
+            <h1 className="text-lg font-bold uppercase leading-tight">{activeModule.label}</h1>
+            <p className="text-xs">
+              {formatDate(report.from)} – {formatDate(report.to)}
+            </p>
+          </header>
+
+          <section>
+            <h2 className="mb-1 text-sm font-bold uppercase">Ringkasan</h2>
+            <table className="w-full border-collapse text-xs">
+              <tbody>
+                {report.metrics.map((metric) => (
+                  <tr key={metric.label} className="border-b border-black/20">
+                    <td className="py-1 pr-2">{metric.label}</td>
+                    <td className="py-1 text-right font-semibold">{metric.value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          {report.tables.map((table) => (
+            <section key={table.title}>
+              <h2 className="mb-1 text-sm font-bold uppercase">{table.title}</h2>
+              <table className="w-full border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-b border-black text-left">
+                    {table.columns.map((column) => (
+                      <th key={column} className="py-1 pr-1 font-semibold">
+                        {column}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex} className="border-b border-black/10">
+                      {row.map((cell, cellIndex) => (
+                        <td key={cellIndex} className="py-0.5 pr-1">
+                          {String(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+
+          {report.segmentSummary && report.segmentSummary.length > 0 ? (
+            <section>
+              <h2 className="mb-1 text-sm font-bold uppercase">Ringkasan per Segmen Pasar</h2>
+              <table className="w-full border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-b border-black text-left">
+                    <th className="py-1 pr-1 font-semibold">Segmen</th>
+                    <th className="py-1 pr-1 text-right font-semibold">Reservasi</th>
+                    <th className="py-1 pr-1 text-right font-semibold">Room nights</th>
+                    <th className="py-1 pr-1 text-right font-semibold">Revenue (Nett)</th>
+                    <th className="py-1 text-right font-semibold">Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.segmentSummary.map((row) => (
+                    <tr key={row.segment} className="border-b border-black/10">
+                      <td className="py-0.5 pr-1">{row.label}</td>
+                      <td className="py-0.5 pr-1 text-right">{formatNumber(row.reservations)}</td>
+                      <td className="py-0.5 pr-1 text-right">{formatNumber(row.roomNights)}</td>
+                      <td className="py-0.5 pr-1 text-right">{formatIDR(row.revenue)}</td>
+                      <td className="py-0.5 text-right">{row.share.toFixed(1)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

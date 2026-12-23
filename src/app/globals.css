@@ -205,13 +205,16 @@
   #folio-invoice-print,
   #folio-invoice-print *,
   #payment-receipt-print,
-  #payment-receipt-print * {
+  #payment-receipt-print *,
+  #reports-print,
+  #reports-print * {
     visibility: visible;
   }
 
   #night-audit-print,
   #folio-invoice-print,
-  #payment-receipt-print {
+  #payment-receipt-print,
+  #reports-print {
     display: block !important;
     position: absolute;
     inset: 0 auto auto 0;

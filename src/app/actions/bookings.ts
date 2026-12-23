@@ -6,6 +6,7 @@ import { addOnTax, computeCharges } from "@/lib/charges";
 import { getViewer } from "@/lib/auth";
 import { createDemoDataset } from "@/lib/demo-data";
 import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
+import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { can } from "@/lib/permissions";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
@@ -13,6 +14,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   AddonTaxBehavior,
   BookingSource,
+  ChangeDiff,
   ChargeCategory,
   FolioWindow,
   GuestMatch,
@@ -364,7 +366,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     const { error: depositError } = await supabase.from("payments").insert({
       property_id: viewer.property.id,
       reservation_id: reservation.id,
-      shift_id: depositMethod === "CASH" ? activeShift?.id ?? null : null,
+      shift_id: activeShift?.id ?? null,
       method: depositMethod,
       amount: deposit,
       reference: `Deposit ${depositMethod} at booking`,
@@ -460,17 +462,9 @@ export async function checkOut(_prev: ActionState, formData: FormData): Promise<
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
 
-  const chargesTotal = (chargeRows ?? []).reduce(
-    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
-    0,
-  );
-  let credits = 0;
-  for (const payment of paymentRows ?? []) {
-    const amount = Number(payment.amount);
-    if (payment.method === "DEPOSIT_REFUND") credits -= amount;
-    else credits += amount;
-  }
-  const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
+  const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
+  const credits = creditTotals(paymentRows ?? []).credits;
+  const balanceDue = balanceDueOf(chargesTotal, credits);
 
   if (balanceDue > 0) {
     return {
@@ -505,12 +499,13 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
 
   const reservationId = readText(formData, "reservationId");
   const checkOut = readText(formData, "checkOut");
+  const reason = readText(formData, "reason");
   if (!isIsoDate(checkOut)) return { ok: false, message: "Tanggal check-out tidak valid." };
 
   const { data: row } = await supabase
     .from("reservations")
     .select(
-      "id, code, status, check_in, nights, room_rate, breakfast_pax, breakfast_rate_per_pax, meal_plan_code",
+      "id, code, status, check_in, check_out, nights, room_id, room_rate, room_total, service_charge, pb1, total_amount, breakfast_pax, breakfast_rate_per_pax, breakfast_allocation, meal_plan_code",
     )
     .eq("id", reservationId)
     .eq("property_id", viewer.property.id)
@@ -521,6 +516,28 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
   }
   if (checkOut <= (row.check_in as string)) {
     return { ok: false, message: "Check-out harus setelah check-in." };
+  }
+
+  // Extending the stay holds the physical room for the extra nights, so run the
+  // same overlap guard as updateReservation() before touching the reservation.
+  const oldCheckOut = row.check_out as string;
+  if (checkOut > oldCheckOut && row.room_id) {
+    const { data: extensionConflict } = await supabase
+      .from("reservations")
+      .select("id, code")
+      .eq("property_id", viewer.property.id)
+      .eq("room_id", row.room_id)
+      .in("status", ["CONFIRMED", "IN_HOUSE"])
+      .neq("id", reservationId)
+      .lt("check_in", checkOut)
+      .gt("check_out", oldCheckOut)
+      .limit(1);
+    if (extensionConflict && extensionConflict.length > 0) {
+      return {
+        ok: false,
+        message: `Kamar sudah dibooking (${extensionConflict[0].code}) pada tanggal perpanjangan. Gunakan "Pindah Kamar" terlebih dahulu.`,
+      };
+    }
   }
 
   const nights = nightsBetween(row.check_in as string, checkOut);
@@ -553,6 +570,36 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
     .eq("id", reservationId)
     .eq("property_id", viewer.property.id);
   if (error) return { ok: false, message: error.message };
+
+  const changes: ChangeDiff = {};
+  if (checkOut !== oldCheckOut) changes.check_out = { old: oldCheckOut, new: checkOut };
+  if (Number(row.nights) !== nights) changes.nights = { old: Number(row.nights), new: nights };
+  if (Number(row.total_amount) !== breakdown.total) {
+    changes.total_amount = { old: Number(row.total_amount), new: breakdown.total };
+  }
+  if (Number(row.breakfast_allocation) !== breakfastAllocation) {
+    changes.breakfast_allocation = {
+      old: Number(row.breakfast_allocation),
+      new: breakfastAllocation,
+    };
+  }
+
+  if (Object.keys(changes).length > 0) {
+    const businessDate =
+      viewer.property.current_business_date || todayInTz(viewer.property.timezone);
+    const { error: logError } = await supabase.from("reservation_change_logs").insert({
+      property_id: viewer.property.id,
+      reservation_id: reservationId,
+      action_type: "EDIT_RESERVATION",
+      changes,
+      reason: reason || "Perpanjang check-out via Folio",
+      business_date: businessDate,
+      changed_by: viewer.staff.id,
+    });
+    if (logError) {
+      return { ok: false, message: `Check-out tersimpan, log gagal: ${logError.message}` };
+    }
+  }
 
   revalidateStay(reservationId);
   return {
@@ -625,16 +672,9 @@ export async function postRoomNightAndCheckOut(
     supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
-  const chargesTotal = (chargeRows ?? []).reduce(
-    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
-    0,
-  );
-  let credits = 0;
-  for (const payment of paymentRows ?? []) {
-    const amount = Number(payment.amount);
-    credits += payment.method === "DEPOSIT_REFUND" ? -amount : amount;
-  }
-  const balanceDue = Math.max(0, Math.round((chargesTotal - credits) * 100) / 100);
+  const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
+  const credits = creditTotals(paymentRows ?? []).credits;
+  const balanceDue = balanceDueOf(chargesTotal, credits);
   if (balanceDue > 0) {
     revalidateStay(reservationId);
     return {
@@ -766,7 +806,7 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
   const { error } = await supabase.from("payments").insert({
     property_id: viewer.property.id,
     reservation_id: reservationId,
-    shift_id: method === "CASH" ? activeShift?.id ?? null : null,
+    shift_id: activeShift?.id ?? null,
     method,
     amount,
     reference: reference || null,
@@ -962,14 +1002,8 @@ export async function forceCheckOut(_prev: ActionState, formData: FormData): Pro
     supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
-  const chargesTotal = (chargeRows ?? []).reduce(
-    (total, row) => total + Number(row.amount) + Number(row.tax_amount),
-    0,
-  );
-  let credits = 0;
-  for (const payment of paymentRows ?? []) {
-    credits += payment.method === "DEPOSIT_REFUND" ? -Number(payment.amount) : Number(payment.amount);
-  }
+  const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
+  const credits = creditTotals(paymentRows ?? []).credits;
   const balanceDue = Math.round((chargesTotal - credits) * 100) / 100;
   if (balanceDue <= 0) {
     return { ok: false, message: "Tidak ada sisa tagihan. Gunakan Check-Out standar." };

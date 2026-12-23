@@ -24,6 +24,16 @@ export function todayInTz(timezone = "Asia/Jakarta"): string {
   }).format(new Date());
 }
 
+/** Calendar date of an ISO timestamp in the property timezone (YYYY-MM-DD). */
+export function localDateOf(iso: string, timezone = "Asia/Jakarta"): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
 /** Minutes since midnight in the property timezone (used for the 6 PM release). */
 export function minutesInTz(timezone = "Asia/Jakarta"): number {
   const parts = new Intl.DateTimeFormat("en-GB", {
