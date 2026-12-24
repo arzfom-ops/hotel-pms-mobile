@@ -5,8 +5,9 @@ import { can } from "@/lib/permissions";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const GEMINI_TIMEOUT_MS = 25_000;
 const MAX_IMAGE_BYTES = 1024 * 1024;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
 const MISSING_KEY_MESSAGE =
@@ -15,6 +16,10 @@ const UNREADABLE_MESSAGE =
   "Foto KTP buram atau tidak terbaca. Ulangi foto dengan pencahayaan cukup, atau isi data KTP secara manual.";
 const UPSTREAM_MESSAGE =
   "Layanan AI Vision sedang bermasalah. Silakan coba lagi atau isi data KTP secara manual.";
+const NETWORK_MESSAGE =
+  "Layanan AI Vision tidak dapat dihubungi (jaringan/timeout). Silakan coba lagi atau isi data KTP secara manual.";
+const MODEL_MISSING_MESSAGE =
+  "Model AI Vision tidak tersedia di server. Hubungi admin atau isi data KTP secara manual.";
 const QUOTA_MESSAGE =
   "Kuota AI Vision sedang penuh/tercapai. Silakan coba beberapa saat lagi atau isi data KTP secara manual.";
 const SAFETY_MESSAGE =
@@ -95,13 +100,35 @@ function parseModelJson(text: string): OcrPayload | null {
   return null;
 }
 
+/** `GEMINI_MODEL` wins when set; the hardcoded list is the fallback chain for deprecated/404 models. */
+function resolveGeminiModels(): string[] {
+  const override = (process.env.GEMINI_MODEL ?? "").trim();
+  const requested = override ? [override, ...GEMINI_MODELS] : GEMINI_MODELS;
+  return [...new Set(requested.map(normaliseModelName).filter(Boolean))];
+}
+
+/** Accept both `gemini-2.5-flash` and `models/gemini-2.5-flash` so the URL never doubles the prefix. */
+function normaliseModelName(raw: string): string {
+  return raw.trim().replace(/^models\//i, "");
+}
+
+function geminiEndpoint(model: string, apiKey: string): string {
+  return `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+}
+
+/** Full upstream error message; truncation happens only when echoing it to the client. */
 async function readUpstreamError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as GeminiErrorBody;
-    return (body.error?.message ?? body.error?.status ?? "").trim().slice(0, 160);
+    return (body.error?.message ?? body.error?.status ?? "").trim();
   } catch {
     return "";
   }
+}
+
+function conciseReason(detail: string, status: number): string {
+  const reason = detail || `HTTP ${status}`;
+  return reason.length > 200 ? `${reason.slice(0, 200)}…` : reason;
 }
 
 export async function POST(request: Request) {
@@ -149,69 +176,81 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 503 });
   }
 
-  let geminiResponse: Response;
-  try {
-    geminiResponse = await fetch(GEMINI_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: PROMPT },
-              { inline_data: { mime_type: mimeType, data: base64Payload } },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: {
-              id_number: { type: "STRING" },
-              full_name: { type: "STRING" },
-              nationality: { type: "STRING" },
-            },
-            required: ["id_number", "full_name", "nationality"],
-          },
-        },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    });
-  } catch {
-    return NextResponse.json(
+  const payload = JSON.stringify({
+    contents: [
       {
-        error:
-          "Layanan AI Vision tidak dapat dihubungi (jaringan/timeout). Silakan coba lagi atau isi data KTP secara manual.",
+        role: "user",
+        parts: [{ text: PROMPT }, { inline_data: { mime_type: mimeType, data: base64Payload } }],
       },
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          id_number: { type: "STRING" },
+          full_name: { type: "STRING" },
+          nationality: { type: "STRING" },
+        },
+        required: ["id_number", "full_name", "nationality"],
+      },
+    },
+  });
+
+  const models = resolveGeminiModels();
+  const signal = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
+  let geminiResponse: Response | undefined;
+  let usedModel = "";
+  let notFoundDetail = "";
+
+  for (const model of models) {
+    try {
+      const response = await fetch(geminiEndpoint(model, apiKey), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        signal,
+      });
+      if (response.status === 404) {
+        notFoundDetail = await readUpstreamError(response);
+        console.error(
+          `[ocr/ktp] Gemini model "${model}" returned HTTP 404, trying next fallback. Upstream: ${notFoundDetail || "(no error message)"}`,
+        );
+        continue;
+      }
+      geminiResponse = response;
+      usedModel = model;
+      break;
+    } catch (error) {
+      console.error(`[ocr/ktp] Gemini request to model "${model}" failed:`, error);
+      return NextResponse.json({ error: NETWORK_MESSAGE }, { status: 502 });
+    }
+  }
+
+  if (!geminiResponse) {
+    const reason = conciseReason(notFoundDetail, 404);
+    console.error(
+      `[ocr/ktp] All Gemini models returned HTTP 404 (tried: ${models.join(", ")}). Last upstream: ${notFoundDetail || "(no error message)"}`,
+    );
+    return NextResponse.json(
+      { error: `${MODEL_MISSING_MESSAGE} (HTTP 404: ${reason})` },
       { status: 502 },
     );
   }
 
   if (!geminiResponse.ok) {
+    const status = geminiResponse.status;
     const detail = await readUpstreamError(geminiResponse);
-    const quotaHit =
-      geminiResponse.status === 429 || /quota|rate limit|resource[_ ]exhausted/i.test(detail);
-    if (quotaHit) {
-      return NextResponse.json({ error: QUOTA_MESSAGE }, { status: 429 });
-    }
-    if (geminiResponse.status === 400 || geminiResponse.status === 403) {
-      return NextResponse.json(
-        { error: `${UPSTREAM_MESSAGE}${detail ? ` (${detail})` : ""}` },
-        { status: 502 },
-      );
-    }
-    return NextResponse.json(
-      {
-        error: `AI Vision menolak permintaan (HTTP ${geminiResponse.status}). Silakan coba lagi atau isi data KTP secara manual.`,
-      },
-      { status: 502 },
+    console.error(
+      `[ocr/ktp] Gemini API error HTTP ${status} for model "${usedModel}": ${detail || "(no error message)"}`,
     );
+    const reason = conciseReason(detail, status);
+    const quotaHit = status === 429 || /quota|rate limit|resource[_ ]exhausted/i.test(detail);
+    if (quotaHit) {
+      return NextResponse.json({ error: `${QUOTA_MESSAGE} (${reason})` }, { status: 429 });
+    }
+    return NextResponse.json({ error: `${UPSTREAM_MESSAGE} (${reason})` }, { status: 502 });
   }
 
   let geminiJson: GeminiSuccessBody;
