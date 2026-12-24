@@ -356,6 +356,7 @@ function guest(
     is_blacklisted: extra.is_blacklisted ?? false,
     blacklist_reason: extra.blacklist_reason ?? null,
     notes: extra.notes ?? null,
+    id_card_path: extra.id_card_path ?? null,
   };
 }
 

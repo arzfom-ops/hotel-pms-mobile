@@ -157,6 +157,8 @@ export interface Guest {
   is_blacklisted: boolean;
   blacklist_reason: string | null;
   notes: string | null;
+  /** Object path of the compressed KTP inside the private `guest-ids` bucket. */
+  id_card_path: string | null;
 }
 
 export interface Reservation {

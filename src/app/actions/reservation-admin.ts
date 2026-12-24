@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { computeCharges } from "@/lib/charges";
 import { nightsBetween, todayInTz } from "@/lib/format";
+import { saveGuestIdCard } from "@/lib/guest-id";
 import { isGuestSegment } from "@/lib/segments";
 import type {
   ChangeDiff,
@@ -414,6 +415,7 @@ export async function updateReservation(
   const guestIdNumber = readText(formData, "guestIdNumber");
   const guestNationality = (readText(formData, "guestNationality") || "").toUpperCase();
   const guestTitleInput = readText(formData, "guestTitle") as GuestTitle;
+  const idCardData = readText(formData, "idCardData");
 
   if (guestName) guestFields.full_name = guestName;
   guestFields.phone = guestPhone || null;
@@ -423,7 +425,7 @@ export async function updateReservation(
 
   const { data: guestRow } = await supabase
     .from("guests")
-    .select("id, title, nationality, full_name, phone, id_number")
+    .select("id, title, nationality, full_name, phone, id_number, id_card_path")
     .eq("id", reservation.guest_id)
     .maybeSingle();
   if (guestRow) {
@@ -434,7 +436,7 @@ export async function updateReservation(
     pushChange(changes, "guest.title", guestRow.title, guestFields.title ?? guestRow.title);
   }
 
-  if (Object.keys(changes).length === 0) {
+  if (Object.keys(changes).length === 0 && !idCardData) {
     return { ok: true, message: "Tidak ada perubahan untuk disimpan." };
   }
 
@@ -474,6 +476,12 @@ export async function updateReservation(
       .eq("id", reservation.guest_id)
       .eq("property_id", viewer.property.id);
     if (guestError) return { ok: false, message: `Reservasi tersimpan, profil tamu gagal: ${guestError.message}` };
+  }
+
+  if (idCardData) {
+    const stored = await saveGuestIdCard(supabase, viewer.property.id, reservation.guest_id, idCardData);
+    if (!stored.ok) return { ok: false, message: stored.message };
+    changes["guest.id_card_path"] = { old: guestRow?.id_card_path ?? null, new: stored.path };
   }
 
   const { error: logError } = await supabase.from("reservation_change_logs").insert({

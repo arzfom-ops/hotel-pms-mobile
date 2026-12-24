@@ -19,11 +19,13 @@ import {
 import { ActionMessage } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
+import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
 import { inputClass, labelClass, primaryButton, secondaryButton } from "@/components/styles";
 import { createBooking, searchGuests } from "@/app/actions/bookings";
 import type { ActionState } from "@/app/actions/_context";
 import { computeCharges } from "@/lib/charges";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
+import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
 import type {
   DashboardData,
@@ -100,6 +102,8 @@ export function ReservationModal({
   const [phone, setPhone] = useState("");
   const [idNumber, setIdNumber] = useState("");
   const [nationality, setNationality] = useState("INA");
+  const [idCardData, setIdCardData] = useState("");
+  const [ktpNotice, setKtpNotice] = useState<string | null>(null);
   const [segment, setSegment] = useState<GuestSegment>(() => defaultSegmentOf(data.property));
   const [otaName, setOtaName] = useState("");
 
@@ -147,6 +151,8 @@ export function ReservationModal({
       roomId: "",
     });
     setRateOverride(null);
+    setIdCardData("");
+    setKtpNotice(null);
   }, [open, activeSegments, data.property, preferredCheckIn, preferredCheckOut, preferredRoomTypeId]);
 
   useEffect(() => {
@@ -253,6 +259,29 @@ export function ReservationModal({
     setGuestId("");
   };
 
+  const applyKtpScan = async (outcome: KtpScanOutcome) => {
+    setIdCardData(outcome.imageBase64);
+    if (outcome.fullName) setGuestName(outcome.fullName);
+    if (outcome.idNumber) setIdNumber(outcome.idNumber);
+    const nationalityCode = toNationalityCode(outcome.nationality);
+    if (nationalityCode) setNationality(nationalityCode);
+    setKtpNotice(outcome.warning ?? "Data KTP terbaca. Periksa kembali sebelum menyimpan.");
+
+    // GCF: when the scanned NIK already belongs to a guest, reuse that profile
+    // so the property never creates a duplicate card for the same person.
+    if (outcome.idNumber) {
+      const scanned = outcome.idNumber.replace(/\s/g, "");
+      const candidates = await searchGuests(outcome.idNumber);
+      const match = candidates.find(
+        (candidate) => (candidate.id_number ?? "").replace(/\s/g, "") === scanned,
+      );
+      if (match) {
+        applyGuest(match);
+        setKtpNotice(`KTP cocok dengan tamu lama: ${match.full_name} (${match.stayCount}x menginap).`);
+      }
+    }
+  };
+
   const changeRoomType = (nextTypeId: string) => {
     setRoomTypeId(nextTypeId);
     setSelection({ scope: `${nextTypeId}|${checkIn}|${checkOut}`, roomId: "" });
@@ -309,6 +338,7 @@ export function ReservationModal({
         <form action={formAction} className="flex min-h-0 flex-1 flex-col">
           <input type="hidden" name="guestId" value={guestId} />
           <input type="hidden" name="title" value={title} />
+          <input type="hidden" name="idCardData" value={idCardData} />
           <input type="hidden" name="segment" value={segment} />
           <input type="hidden" name="source" value={segment === "OTA" ? "OTA" : "WALK_IN"} />
           <input type="hidden" name="roomTypeId" value={roomTypeId} />
@@ -400,6 +430,14 @@ export function ReservationModal({
             <div className="mt-space-sm grid grid-cols-1 gap-space-sm lg:grid-cols-2 lg:gap-space-md">
               {/* Block 1 — Informasi Tamu */}
               <Block step="1" title="Informasi Tamu" subtitle="Identitas sesuai KTP / paspor">
+                <div className="lg:col-span-2">
+                  <KtpScanner onScanned={applyKtpScan} />
+                  {ktpNotice ? (
+                    <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
+                      {ktpNotice}
+                    </p>
+                  ) : null}
+                </div>
                 <Field label="Title">
                   <select
                     id="guest-title"

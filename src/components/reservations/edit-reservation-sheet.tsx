@@ -5,10 +5,13 @@ import { ArrowLeftRight, Lock, UserCog } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Field } from "@/components/ui/primitives";
+import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
 import { inputClass } from "@/components/styles";
 import { addDays, formatDate, formatIDR } from "@/lib/format";
+import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, segmentLabel } from "@/lib/segments";
 import type { FolioData, GuestSegment, MealPlan, Room, RoomType } from "@/lib/types";
+import { searchGuests } from "@/app/actions/bookings";
 import { updateReservation } from "@/app/actions/reservation-admin";
 
 export function EditReservationSheet({
@@ -60,6 +63,8 @@ export function EditReservationSheet({
   const [guestPhone, setGuestPhone] = useState(guest.phone ?? "");
   const [guestIdNumber, setGuestIdNumber] = useState(guest.id_number ?? "");
   const [guestNationality, setGuestNationality] = useState(guest.nationality);
+  const [idCardData, setIdCardData] = useState("");
+  const [ktpNotice, setKtpNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -81,6 +86,8 @@ export function EditReservationSheet({
     setGuestPhone(guest.phone ?? "");
     setGuestIdNumber(guest.id_number ?? "");
     setGuestNationality(guest.nationality);
+    setIdCardData("");
+    setKtpNotice(null);
   }, [open, reservation, guest]);
 
   const selectedMealPlan = mealPlans.find((plan) => plan.code === mealPlanCode) ?? null;
@@ -120,6 +127,31 @@ export function EditReservationSheet({
     const plan = mealPlans.find((item) => item.code === value);
     if (!plan?.includes_breakfast) setBreakfastPax("0");
     else if (Number(breakfastPax) === 0) setBreakfastPax(adults);
+  };
+
+  const applyKtpScan = async (outcome: KtpScanOutcome) => {
+    setIdCardData(outcome.imageBase64);
+    if (outcome.fullName) setGuestName(outcome.fullName);
+    if (outcome.idNumber) setGuestIdNumber(outcome.idNumber);
+    const nationalityCode = toNationalityCode(outcome.nationality);
+    if (nationalityCode) setGuestNationality(nationalityCode);
+    setKtpNotice(outcome.warning ?? "Data KTP terbaca. Periksa kembali sebelum menyimpan.");
+
+    // Guard against duplicates: warn when the NIK already belongs to another guest.
+    if (outcome.idNumber) {
+      const scanned = outcome.idNumber.replace(/\s/g, "");
+      const candidates = await searchGuests(outcome.idNumber);
+      const duplicate = candidates.find(
+        (candidate) =>
+          candidate.id !== guest.id &&
+          (candidate.id_number ?? "").replace(/\s/g, "") === scanned,
+      );
+      if (duplicate) {
+        setKtpNotice(
+          `NIK ini sudah terdaftar pada tamu lain: ${duplicate.full_name}. Periksa kembali agar tidak terjadi duplikat.`,
+        );
+      }
+    }
   };
 
   if (isClosed) {
@@ -172,6 +204,7 @@ export function EditReservationSheet({
     >
       <ActionForm action={updateReservation} submitLabel="Simpan Perubahan" pendingLabel="Menyimpan…" onSuccess={onClose}>
         <input type="hidden" name="reservationId" value={reservation.id} />
+        <input type="hidden" name="idCardData" value={idCardData} />
 
         {isInHouse ? (
           <div className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
@@ -413,6 +446,14 @@ export function EditReservationSheet({
           <p className="mb-2 flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
             <UserCog className="h-4 w-4 text-primary" strokeWidth={1.9} /> Profil Tamu
           </p>
+          <div className="mb-3">
+            <KtpScanner onScanned={applyKtpScan} />
+            {ktpNotice ? (
+              <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
+                {ktpNotice}
+              </p>
+            ) : null}
+          </div>
           <div className="space-y-3">
             <Field label="Nama Lengkap">
               <input
