@@ -10,7 +10,15 @@ const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models
 const MAX_IMAGE_BYTES = 1024 * 1024;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
 const MISSING_KEY_MESSAGE =
-  "GEMINI_API_KEY belum dikonfigurasi di server. Silakan isi data KTP secara manual.";
+  "GEMINI_API_KEY belum dikonfigurasi di server. Hubungi admin atau isi data KTP secara manual.";
+const UNREADABLE_MESSAGE =
+  "Foto KTP buram atau tidak terbaca. Ulangi foto dengan pencahayaan cukup, atau isi data KTP secara manual.";
+const UPSTREAM_MESSAGE =
+  "Layanan AI Vision sedang bermasalah. Silakan coba lagi atau isi data KTP secara manual.";
+const QUOTA_MESSAGE =
+  "Kuota AI Vision sedang penuh/tercapai. Silakan coba beberapa saat lagi atau isi data KTP secara manual.";
+const SAFETY_MESSAGE =
+  "Foto KTP tidak dapat diproses oleh AI Vision (filter keamanan). Silakan isi data KTP secara manual.";
 
 const PROMPT = `Anda adalah asisten resepsionis hotel di Indonesia. Baca foto dokumen identitas (e-KTP atau paspor) ini lalu ekstrak datanya.
 
@@ -25,6 +33,18 @@ interface OcrPayload {
   id_number: string;
   full_name: string;
   nationality: string;
+}
+
+interface GeminiErrorBody {
+  error?: { message?: string; status?: string };
+}
+
+interface GeminiSuccessBody {
+  candidates?: {
+    finishReason?: string;
+    content?: { parts?: { text?: string }[] };
+  }[];
+  promptFeedback?: { blockReason?: string };
 }
 
 function normaliseIdNumber(raw: string): string {
@@ -42,20 +62,45 @@ function normaliseName(raw: string): string {
     .trim();
 }
 
+/** Remove ```json / ``` fences the model sometimes wraps around its JSON reply. */
+function stripCodeFences(text: string): string {
+  const fenced = /```[a-zA-Z0-9_-]*\s*([\s\S]*?)```/.exec(text);
+  if (fenced?.[1]) return fenced[1].trim();
+  return text.replace(/```/g, "").trim();
+}
+
 function parseModelJson(text: string): OcrPayload | null {
-  const cleaned = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+  const cleaned = stripCodeFences(text);
+  if (!cleaned) return null;
+
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) return null;
+  const candidates = [
+    start !== -1 && end > start ? cleaned.slice(start, end + 1) : null,
+    cleaned,
+  ].filter((value): value is string => Boolean(value));
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Partial<OcrPayload>;
+      return {
+        id_number: typeof parsed.id_number === "string" ? parsed.id_number : "",
+        full_name: typeof parsed.full_name === "string" ? parsed.full_name : "",
+        nationality: typeof parsed.nationality === "string" ? parsed.nationality : "",
+      };
+    } catch {
+      // Try the next candidate shape before giving up.
+    }
+  }
+  return null;
+}
+
+async function readUpstreamError(response: Response): Promise<string> {
   try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Partial<OcrPayload>;
-    return {
-      id_number: typeof parsed.id_number === "string" ? parsed.id_number : "",
-      full_name: typeof parsed.full_name === "string" ? parsed.full_name : "",
-      nationality: typeof parsed.nationality === "string" ? parsed.nationality : "",
-    };
+    const body = (await response.json()) as GeminiErrorBody;
+    return (body.error?.message ?? body.error?.status ?? "").trim().slice(0, 160);
   } catch {
-    return null;
+    return "";
   }
 }
 
@@ -140,21 +185,38 @@ export async function POST(request: Request) {
     });
   } catch {
     return NextResponse.json(
-      { error: "Layanan AI Vision tidak dapat dihubungi. Silakan isi data KTP secara manual." },
+      {
+        error:
+          "Layanan AI Vision tidak dapat dihubungi (jaringan/timeout). Silakan coba lagi atau isi data KTP secara manual.",
+      },
       { status: 502 },
     );
   }
 
   if (!geminiResponse.ok) {
+    const detail = await readUpstreamError(geminiResponse);
+    const quotaHit =
+      geminiResponse.status === 429 || /quota|rate limit|resource[_ ]exhausted/i.test(detail);
+    if (quotaHit) {
+      return NextResponse.json({ error: QUOTA_MESSAGE }, { status: 429 });
+    }
+    if (geminiResponse.status === 400 || geminiResponse.status === 403) {
+      return NextResponse.json(
+        { error: `${UPSTREAM_MESSAGE}${detail ? ` (${detail})` : ""}` },
+        { status: 502 },
+      );
+    }
     return NextResponse.json(
-      { error: "AI Vision gagal membaca KTP. Silakan isi data KTP secara manual." },
+      {
+        error: `AI Vision menolak permintaan (HTTP ${geminiResponse.status}). Silakan coba lagi atau isi data KTP secara manual.`,
+      },
       { status: 502 },
     );
   }
 
-  let geminiJson: { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  let geminiJson: GeminiSuccessBody;
   try {
-    geminiJson = (await geminiResponse.json()) as typeof geminiJson;
+    geminiJson = (await geminiResponse.json()) as GeminiSuccessBody;
   } catch {
     return NextResponse.json(
       { error: "Respons AI Vision tidak dapat dibaca. Silakan isi data KTP secara manual." },
@@ -162,22 +224,36 @@ export async function POST(request: Request) {
     );
   }
 
+  const candidate = geminiJson.candidates?.[0];
+  if (
+    geminiJson.promptFeedback?.blockReason ||
+    (candidate?.finishReason &&
+      ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"].includes(
+        candidate.finishReason,
+      ))
+  ) {
+    return NextResponse.json({ error: SAFETY_MESSAGE }, { status: 422 });
+  }
+
   const text =
-    geminiJson.candidates?.[0]?.content?.parts
+    candidate?.content?.parts
       ?.map((part) => part.text ?? "")
       .join("")
       .trim() ?? "";
   const parsed = parseModelJson(text);
   if (!parsed) {
-    return NextResponse.json(
-      { error: "Data KTP tidak terbaca jelas. Silakan ulangi foto atau isi manual." },
-      { status: 422 },
-    );
+    return NextResponse.json({ error: UNREADABLE_MESSAGE }, { status: 422 });
+  }
+
+  const idNumber = normaliseIdNumber(parsed.id_number);
+  const fullName = normaliseName(parsed.full_name);
+  if (!idNumber && !fullName) {
+    return NextResponse.json({ error: UNREADABLE_MESSAGE }, { status: 422 });
   }
 
   return NextResponse.json({
-    id_number: normaliseIdNumber(parsed.id_number),
-    full_name: normaliseName(parsed.full_name),
+    id_number: idNumber,
+    full_name: fullName,
     nationality: parsed.nationality.trim() || "Indonesia",
   });
 }

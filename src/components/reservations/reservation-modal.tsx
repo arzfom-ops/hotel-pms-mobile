@@ -260,12 +260,13 @@ export function ReservationModal({
   };
 
   const applyKtpScan = async (outcome: KtpScanOutcome) => {
+    // The photo stays in React state only; it is uploaded when the form is saved.
     setIdCardData(outcome.imageBase64);
     if (outcome.fullName) setGuestName(outcome.fullName);
     if (outcome.idNumber) setIdNumber(outcome.idNumber);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setNationality(nationalityCode);
-    setKtpNotice(outcome.warning ?? "Data KTP terbaca. Periksa kembali sebelum menyimpan.");
+    setKtpNotice(null);
 
     // GCF: when the scanned NIK already belongs to a guest, reuse that profile
     // so the property never creates a duplicate card for the same person.
@@ -280,6 +281,11 @@ export function ReservationModal({
         setKtpNotice(`KTP cocok dengan tamu lama: ${match.full_name} (${match.stayCount}x menginap).`);
       }
     }
+  };
+
+  const clearKtpScan = () => {
+    setIdCardData("");
+    setKtpNotice(null);
   };
 
   const changeRoomType = (nextTypeId: string) => {
@@ -431,7 +437,7 @@ export function ReservationModal({
               {/* Block 1 — Informasi Tamu */}
               <Block step="1" title="Informasi Tamu" subtitle="Identitas sesuai KTP / paspor">
                 <div className="lg:col-span-2">
-                  <KtpScanner onScanned={applyKtpScan} />
+                  <KtpScanner onScanned={applyKtpScan} onCleared={clearKtpScan} />
                   {ktpNotice ? (
                     <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
                       {ktpNotice}
