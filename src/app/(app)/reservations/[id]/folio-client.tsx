@@ -31,6 +31,7 @@ import {
   Wallet,
   Wine,
   Wrench,
+  X,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
@@ -58,6 +59,7 @@ import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./inv
 import { EditReservationSheet } from "@/components/reservations/edit-reservation-sheet";
 import { ReservationTimeline } from "@/components/reservations/reservation-timeline";
 import { RoomMoveSheet } from "@/components/reservations/room-move-sheet";
+import { getGuestIdCardUrl } from "@/app/actions/guest-id";
 import {
   addCharge,
   checkOut,
@@ -165,6 +167,10 @@ export function FolioClient({
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [receiptSequence, setReceiptSequence] = useState(0);
   const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
+  const [ktpOpen, setKtpOpen] = useState(false);
+  const [ktpUrl, setKtpUrl] = useState<string | null>(null);
+  const [ktpLoading, setKtpLoading] = useState(false);
+  const [ktpError, setKtpError] = useState<string | null>(null);
 
   const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
   const timezone = folio.property.timezone;
@@ -215,6 +221,20 @@ export function FolioClient({
   const openAddOn = (preset?: string) => {
     setAddOnPreset(preset ?? null);
     setAddOnOpen(true);
+  };
+
+  const openKtpPreview = async () => {
+    setKtpOpen(true);
+    if (ktpUrl || ktpLoading) return;
+    setKtpError(null);
+    setKtpLoading(true);
+    const result = await getGuestIdCardUrl(guest.id);
+    setKtpLoading(false);
+    if (!result.ok || !result.url) {
+      setKtpError(result.message ?? "Foto KTP tidak dapat dibuka.");
+      return;
+    }
+    setKtpUrl(result.url);
   };
 
   return (
@@ -712,9 +732,20 @@ export function FolioClient({
                   <dt className="text-on-surface-variant">Telepon</dt>
                   <dd className="text-on-surface">{guest.phone ?? "—"}</dd>
                 </div>
-                <div className="flex justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <dt className="text-on-surface-variant">KTP / Passport</dt>
-                  <dd className="truncate text-on-surface">{guest.id_number ?? "—"}</dd>
+                  <dd className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-on-surface">{guest.id_number ?? "—"}</span>
+                    {guest.id_card_path && canCashier ? (
+                      <button
+                        type="button"
+                        onClick={openKtpPreview}
+                        className="flex-shrink-0 rounded-md bg-surface-container-low px-2 py-0.5 text-label-sm text-primary transition hover:bg-surface-container"
+                      >
+                        Lihat KTP
+                      </button>
+                    ) : null}
+                  </dd>
                 </div>
               </dl>
               {guest.is_blacklisted ? (
@@ -971,6 +1002,64 @@ export function FolioClient({
         payment={receiptPayment}
         sequence={receiptSequence}
       />
+
+      {ktpOpen ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center lg:items-center lg:p-space-lg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto KTP tamu"
+        >
+          <button
+            type="button"
+            aria-label="Tutup"
+            onClick={() => setKtpOpen(false)}
+            className="fade-in absolute inset-0 bg-inverse-surface/50 backdrop-blur-[2px]"
+          />
+          <div className="sheet-in relative flex max-h-[90vh] w-full max-w-[430px] flex-col overflow-hidden rounded-t-2xl bg-surface-container-lowest p-space-md shadow-xl lg:max-w-lg lg:rounded-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-1.5 text-headline-sm text-on-surface">
+                  <CreditCard className="h-5 w-5 text-primary" strokeWidth={1.9} /> Foto KTP
+                </h2>
+                <p className="truncate text-body-sm text-on-surface-variant">{guest.full_name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKtpOpen(false)}
+                aria-label="Tutup"
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-space-sm flex-1 overflow-y-auto">
+              {ktpLoading ? (
+                <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
+                  Membuka foto KTP…
+                </p>
+              ) : ktpError ? (
+                <p className="rounded-lg bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+                  {ktpError}
+                </p>
+              ) : ktpUrl ? (
+                // Signed URL from the private bucket — next/image cannot optimise it.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={ktpUrl}
+                  alt={`Foto KTP ${guest.full_name}`}
+                  className="w-full rounded-xl bg-surface-container object-contain"
+                />
+              ) : null}
+            </div>
+
+            <p className="mt-2 text-label-sm text-outline">
+              Tautan privat berlaku 5 menit. Foto disimpan terkompresi di bucket privat `guest-ids`.
+            </p>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

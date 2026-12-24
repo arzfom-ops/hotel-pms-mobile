@@ -7,6 +7,7 @@ import { getViewer } from "@/lib/auth";
 import { createDemoDataset } from "@/lib/demo-data";
 import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
+import { saveGuestIdCard } from "@/lib/guest-id";
 import { can } from "@/lib/permissions";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
@@ -310,6 +311,14 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       return { ok: false, message: guestError?.message ?? "Gagal menyimpan data tamu." };
     }
     guestId = guest.id;
+  }
+
+  // The scanned KTP travels with the form as a compressed JPEG data URL; it is
+  // stored privately under the property folder once the guest row exists.
+  const idCardData = readText(formData, "idCardData");
+  if (idCardData && guestId) {
+    const stored = await saveGuestIdCard(supabase, viewer.property.id, guestId, idCardData);
+    if (!stored.ok) return { ok: false, message: stored.message };
   }
 
   const { data: reservation, error: reservationError } = await supabase

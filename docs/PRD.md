@@ -418,7 +418,7 @@ Rules:
 - Invoice and receipt documents are client-rendered and print via `@media print` with
   `Print → Save as PDF`, on both mobile and desktop.
 
-### v1.7 — Room Move, State-Aware Edit Reservation, Rate Override Log & Change History (Current Release)
+### v1.7 — Room Move, State-Aware Edit Reservation, Rate Override Log & Change History (Previous Release)
 
 Release v1.7 gives the front desk two audited correction paths on `/reservations/[id]`: move an
 in-house guest to another physical room, and edit a reservation with rules that change by status.
@@ -521,6 +521,61 @@ availability(room_type, new_check_in, new_check_out) =
 
 `action_type = 'RATE_OVERRIDE'` when `room_rate` changed, otherwise `'EDIT_RESERVATION'`.
 `ROOM_MOVE` is written by the room-move RPC. Logs are append-only: there is no update or delete path.
+
+### v1.8 — e-KTP Scanner, AI Vision Auto-Fill & Compressed Private KTP Storage (Current Release)
+
+Release v1.8 turns the front-desk camera into a data-entry device. Reception scans an Indonesian
+e-KTP (or a passport) with a phone camera, a desktop webcam, or a photo from the gallery — including
+KTP photos guests send over WhatsApp — and Gemini Vision fills `id_number`, `full_name`, and
+`nationality`. Every photo is compressed in the browser before it is stored in a **private**,
+property-scoped Supabase Storage bucket.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 48 | **KTP Scanner (Mobile + Desktop)** | **Mobile (`< 1024px`)**: the **Scan KTP** button opens a compact source sheet with **Kamera Belakang** (`<input type="file" accept="image/*" capture="environment">`) and **Galeri / Foto WhatsApp**. **Desktop (`>= 1024px`)**: the same button opens a modal with a live `getUserMedia` webcam preview, an e-KTP aspect-ratio guide frame (85.6 × 54 mm), an **Ambil Foto** button, and an **Upload Foto KTP** fallback. Camera tracks are stopped on close and on unmount. |
+| 49 | **AI Vision Auto-Fill** | `POST /api/ocr/ktp` sends the compressed JPEG to Gemini Vision (`gemini-2.5-flash`) with `responseMimeType: "application/json"` and a focused Indonesian e-KTP / passport prompt, then returns `{ id_number, full_name, nationality }`. NIK is returned as 16 digits only; a passport number is returned uppercase; `nationality` defaults to `Indonesia` for e-KTP. Every auto-filled field stays editable, and the UI shows **Membaca KTP…** while the model works. |
+| 50 | **Compressed Private KTP Storage** | The browser resizes the capture to max **1000 px** wide and re-encodes it as **JPEG q0.7** (~60–120 KB) via `<canvas>` before it leaves the device. On save the server uploads it to the private `guest-ids` bucket at `{property_id}/{guest_id}.jpg` (`upsert: true`) and records the object path in `guests.id_card_path`. The bucket enforces `public = false`, a 500 KB cap, and `image/jpeg` / `image/webp` only. |
+| 51 | **Lihat KTP (Signed URL)** | On `/reservations/[id]`, a compact **Lihat KTP** button appears next to the guest's ID number when `guest.id_card_path` exists and the viewer has `fo.actions`. It requests a 300-second signed URL through a Server Action and shows the photo in a clean preview modal — no public URL is ever exposed. |
+| 52 | **GCF from the Scan** | When the scanned NIK already belongs to a guest in the property, the reservation modal surfaces that existing profile (name, phone, stay count, blacklist state) and reuses its `guest_id` instead of creating a duplicate. The edit sheet warns when a scanned NIK is already registered to a different guest. All fields remain editable after the match. |
+
+Schema additions shipped with v1.8 (`supabase/migrations/0012_guest_id_scan.sql`):
+
+- `public.guests.id_card_path` (`TEXT`, nullable) — object path inside the private `guest-ids` bucket.
+- `storage.buckets` row `guest-ids`: `public = false`, `file_size_limit = 524288` (500 KB),
+  `allowed_mime_types = ARRAY['image/jpeg', 'image/webp']`.
+- Storage RLS on `storage.objects` for `bucket_id = 'guest-ids'`: `SELECT` / `INSERT` / `UPDATE` /
+  `DELETE` allowed only when `(storage.foldername(name))[1] = public.current_property_id()::text`
+  and the caller has `public.has_permission('fo.actions')` or `public.has_permission('today')`.
+- Every statement is idempotent (`add column if not exists`, `on conflict (id) do nothing`,
+  `drop policy if exists`), so the migration can be re-run safely.
+
+#### KTP capture → auto-fill → storage — exact flow
+
+```
+capture (camera | gallery | webcam)
+  -> <canvas> resize to max width 1000px, JPEG quality 0.7        (~60–120 KB)
+  -> POST /api/ocr/ktp { imageBase64, mimeType: "image/jpeg" }     (<= 1 MB payload)
+       -> 401 no session | 403 no fo.actions
+       -> 503 GEMINI_API_KEY missing (manual entry, photo still saved)
+       -> Gemini Vision gemini-2.5-flash, responseMimeType=application/json
+  -> { id_number, full_name, nationality }
+  -> staff review / edit -> submit reservation or edit reservation
+       -> storage.from('guest-ids').upload('{property_id}/{guest_id}.jpg', jpeg, { upsert: true })
+       -> guests.id_card_path = '{property_id}/{guest_id}.jpg'
+```
+
+Rules:
+
+- Compression happens in the browser only; the raw camera file never reaches the server.
+- `id_number` normalisation: a 16-digit digit-only run is treated as a NIK, anything else is kept as
+  an uppercase passport number. `nationality` is mapped from free text (`Indonesia`, `WNI`,
+  `Singapore`, …) onto the alpha-3 code stored in `guests.nationality` (`INA`, `SGP`, …).
+- When AI Vision fails (no API key, quota, unreadable photo) the compressed photo is still attached
+  and uploaded; reception finishes the fields manually. The error message is shown inline in
+  Indonesian.
+- The KTP is stored under the **property** folder, so a tenant can never read another tenant's
+  identity documents, and the bucket is never public. Viewing requires a fresh 5-minute signed URL.
+- Guest de-duplication from a scan uses the same `searchGuests()` path as manual GCF search.
 
 ---
 
@@ -694,6 +749,21 @@ stay only changes future nights; posted nights are never voided or duplicated.
    sets `status = 'CANCELLED'`.
 3. The room disappears from the anti-overlap filter and returns to the sellable pool; the folio keeps
    the audit trail.
+
+### 3.10 KTP scan → AI auto-fill → private storage → folio view
+
+1. Reception presses **Scan KTP** in **Informasi Tamu** (new booking) or **Profil Tamu** (edit
+   reservation). Mobile opens the rear camera or gallery; desktop opens the webcam modal.
+2. The browser compresses the capture to max 1000 px / JPEG 70% and posts the base64 to
+   `POST /api/ocr/ktp`. The button shows **Membaca KTP…** while Gemini Vision extracts the fields.
+3. `id_number`, `full_name`, and `nationality` are written into the form as editable defaults. When
+   the NIK already exists in the property, the GCF banner offers the existing guest profile and the
+   booking reuses that `guest_id`.
+4. On save the compressed JPEG is uploaded to `guest-ids/{property_id}/{guest_id}.jpg` and
+   `guests.id_card_path` is set. A failure blocks the save with an Indonesian message; a failed OCR
+   does not — the photo is stored and the fields stay manual.
+5. On `/reservations/[id]`, **Lihat KTP** requests a 5-minute signed URL and shows the photo in a
+   preview modal. No public object URL exists at any point.
 
 ---
 
@@ -963,6 +1033,37 @@ Financial integrity and security hardening on top of v1.7. No layout or workflow
   `/rooms`; system owners always see Night Audit; Folio extend-stay runs the room-overlap guard and
   writes `reservation_change_logs`; `readNumber()` preserves decimal input.
 
+### 4.12 Release v1.8 (KTP Scanner, AI Vision Auto-Fill & Private Storage)
+
+Identity capture on top of v1.7.1. No existing layout or workflow changes; the scanner is additive
+inside **Informasi Tamu** (new reservation) and **Profil Tamu** (edit reservation).
+
+- **Scanner component** — `src/components/reservations/ktp-scanner.tsx` renders one **Scan KTP**
+  trigger. It chooses the capture path at click time with `matchMedia("(min-width: 1024px)")`:
+  mobile gets a bottom source sheet (rear camera + gallery), desktop gets the webcam modal with an
+  e-KTP guide frame and an upload fallback.
+- **Compression** — `compressKtpImage()` draws the source into a `<canvas>` at max 1000 px width and
+  exports `image/jpeg` at quality `0.7`. The compressed `Blob` is converted to a data URL and shown
+  as a thumbnail with its KB size, so staff can confirm the capture before saving.
+- **OCR route** — `POST /api/ocr/ktp` requires a session and `fo.actions` (401 / 403 otherwise),
+  accepts `{ imageBase64, mimeType? }`, rejects payloads over 1 MB (413), and returns `503` with
+  `"GEMINI_API_KEY belum dikonfigurasi di server. Silakan isi data KTP secara manual."` when the key
+  is absent. Upstream failures return `502`; unreadable JSON returns `422`. All messages are
+  Indonesian.
+- **Gemini call** — native `fetch` to
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent` with
+  `inline_data`, `temperature: 0.1`, `responseMimeType: "application/json"`, and a response schema
+  for `id_number` / `full_name` / `nationality`. No SDK dependency is added.
+- **Upload on save** — the compressed data URL travels with the form as the hidden `idCardData`
+  field. `createBooking()` uploads it right after the guest row exists; `updateReservation()` uploads
+  it and records `guest.id_card_path` in the change log. Both use `upsert: true` on
+  `{property_id}/{guest_id}.jpg`.
+- **View saved KTP** — the folio shows **Lihat KTP** only when `guest.id_card_path` is set and the
+  viewer has `fo.actions`; the button calls the `getGuestIdCardUrl()` Server Action for a 300-second
+  signed URL and renders the photo in a responsive preview modal.
+- **Graceful degradation** — a missing key, quota error, or unreadable photo never blocks the
+  reservation: the photo is still attached and uploaded, and staff completes the fields manually.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -972,17 +1073,23 @@ Financial integrity and security hardening on top of v1.7. No layout or workflow
 - **Zero errors**: `npx tsc --noEmit`, `npm run lint`, and `npm run build` must pass.
 - **Security**: all money and stock movements run through server actions with permission checks and
   Postgres RLS; the browser never holds the service role key.
+- **Identity data privacy**: KTP photos live in the private `guest-ids` bucket only, are readable
+  solely through a 300-second signed URL, and are scoped to `{property_id}/…` by Storage RLS. The
+  `GEMINI_API_KEY` stays server-side; the browser sends a compressed JPEG to `/api/ocr/ktp` and never
+  talks to Google directly.
+- **Payload limits**: captures are compressed to max 1000 px / JPEG 70% (~60–120 KB) before upload;
+  the OCR route rejects payloads over 1 MB and the bucket enforces a 500 KB object cap.
 - **Auditability**: force check-out, blacklist changes, split-bill moves, room moves, reservation
-  edits, rate overrides, and locked postings retain actor, reason, and timestamps. Room moves and
-  change logs are append-only at the database policy level.
+  edits, rate overrides, locked postings, and KTP re-scans (`guest.id_card_path`) retain actor,
+  reason, and timestamps. Room moves and change logs are append-only at the database policy level.
 - **Demo mode**: without Supabase credentials the app runs on the seeded read-only dataset, including
-  the v1.1 through v1.7 fields (titles, nationalities, guarantee types, all seven segments, property
+  the v1.1 through v1.8 fields (titles, nationalities, guarantee types, all seven segments, property
   active/default segments, an unassigned advance booking, an overdue 6 PM release, business-date
   stamps, forecast blocks, a completed Night Audit history entry, shift types, petty cash floats, cash
   drops, non-cash shift totals, denomination snapshots, an active add-on catalog with NETT and
-  FOLLOW_PROPERTY items, and sample room-move + rate-override timeline entries), so every screen —
-  including the invoice, pro-forma, receipt, WhatsApp confirmation, room move modal, edit modal, and
-  change history — can be reviewed without a backend.
+  FOLLOW_PROPERTY items, sample room-move + rate-override timeline entries, and `id_card_path` on
+  guests), so every screen — including the invoice, pro-forma, receipt, WhatsApp confirmation, room
+  move modal, edit modal, KTP scanner, and change history — can be reviewed without a backend.
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -990,10 +1097,11 @@ Financial integrity and security hardening on top of v1.7. No layout or workflow
 
 ## 6. Data Model Touchpoints
 
-| Table | v1.1 → v1.7 columns & behaviour |
+| Table | v1.1 → v1.8 columns & behaviour |
 | --- | --- |
 | `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
-| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). |
+| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). v1.8 adds `id_card_path` (`TEXT`, nullable) pointing at `guest-ids/{property_id}/{guest_id}.jpg`. |
+| `storage.buckets` / `storage.objects` (v1.8) | Private `guest-ids` bucket: `public = false`, `file_size_limit = 524288`, `allowed_mime_types = ARRAY['image/jpeg', 'image/webp']`. Policies `guest_ids_select` / `guest_ids_insert` / `guest_ids_update` / `guest_ids_delete` for `authenticated`, gated by `(storage.foldername(name))[1] = public.current_property_id()::text` plus `has_permission('fo.actions')` or `has_permission('today')`. |
 | `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. v1.6 keeps the same insert path for catalog quick-pick charges; only `tax_amount` changes (0 for `NETT`, property PB1 + service for `FOLLOW_PROPERTY`). |
 | `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). v1.6 adds no column; each row is printable as a Kwitansi. |
 | `addon_items` | v1.6 catalog: `property_id`, `name`, `category` (`EXTRA_BED` / `FNB` / `LAUNDRY` / `OTHER`), `unit_price` (`NUMERIC(12,2)`, `>= 0`), `tax_behavior` (`NETT` / `FOLLOW_PROPERTY`, default `NETT`), `is_active` (default true), `created_at`, `updated_at`; `UNIQUE (property_id, name)`, `addon_items_property_active_idx (property_id, is_active)`, RLS select for staff in the property and writes guarded by `settings.manage`. |
@@ -1009,7 +1117,7 @@ Financial integrity and security hardening on top of v1.7. No layout or workflow
 
 ---
 
-## 7. Out of Scope for v1.7
+## 7. Out of Scope for v1.7 – v1.8
 
 - Automatic WhatsApp delivery through the WhatsApp Business API. v1.6 copies a formatted booking
   confirmation and shift summary to the clipboard; the cashier still pastes and sends it.
@@ -1039,3 +1147,14 @@ Financial integrity and security hardening on top of v1.7. No layout or workflow
   correction creates a new entry.
 - Approval workflows for rate overrides. v1.7 records the actor and mandatory reason but does not
   require a second approver.
+- OCR of other documents (SIM, NPWP, visa, birth certificate). v1.8 extracts e-KTP and passport
+  fields only.
+- Face matching, liveness detection, or blacklist verification against an external identity service.
+  v1.8 reads the printed fields; it does not verify that the document is genuine.
+- Server-side image editing, cropping UI, or manual rotation of a KTP capture. Compression is
+  automatic (max 1000 px, JPEG 70%); staff retake the photo if the frame is poor.
+- Batch or bulk KTP import, and retroactive OCR of documents stored before v1.8.
+- KTP retention policies, automatic expiry, or purge jobs. Documents stay in the private bucket until
+  a future release adds retention rules.
+- Public or long-lived KTP links, and any KTP data in WhatsApp messages, invoices, receipts, or CSV
+  exports. Access is limited to a 5-minute signed URL inside the folio screen.
