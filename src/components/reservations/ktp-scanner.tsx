@@ -6,14 +6,16 @@ import {
   CheckCircle2,
   CircleAlert,
   ImageUp,
+  Info,
   Loader2,
   ScanLine,
   X,
 } from "lucide-react";
 import { primaryButton, secondaryButton } from "@/components/styles";
+import { extractKtpFromImage } from "@/lib/ktp-ocr";
 
 export interface KtpScanOutcome {
-  /** Extracted fields are null when AI Vision could not read the document. */
+  /** Extracted fields are null when local OCR could not read the document. */
   idNumber: string | null;
   fullName: string | null;
   nationality: string | null;
@@ -24,7 +26,8 @@ export interface KtpScanOutcome {
 const MAX_WIDTH = 1000;
 const JPEG_QUALITY = 0.7;
 const DESKTOP_QUERY = "(min-width: 1024px)";
-const OCR_ENDPOINT = "/api/ocr/ktp";
+const PARTIAL_BANNER =
+  "Sebagian data belum terbaca otomatis. Silakan lengkapi manual dari foto KTP di atas.";
 
 function drawToJpeg(
   source: CanvasImageSource,
@@ -83,7 +86,7 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 }
 
 interface ScannerStatus {
-  tone: "error" | "success";
+  tone: "success" | "warning" | "error";
   message: string;
 }
 
@@ -100,6 +103,7 @@ export function KtpScanner({
   const [webcamOpen, setWebcamOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [busy, setBusy] = useState<"compress" | "ocr" | null>(null);
+  const [ocrProgress, setOcrProgress] = useState<number | null>(null);
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ url: string; size: number } | null>(null);
@@ -183,62 +187,35 @@ export function KtpScanner({
       setPreview({ url: URL.createObjectURL(compressed), size: compressed.size });
 
       setBusy("ocr");
+      setOcrProgress(0);
       setStatus(null);
+
+      let outcome: KtpScanOutcome;
       try {
-        let outcome:
-          | { ok: true; payload: { id_number?: string; full_name?: string; nationality?: string } }
-          | { ok: false; message: string };
-
-        try {
-          const response = await fetch(OCR_ENDPOINT, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ imageBase64, mimeType: "image/jpeg" }),
-          });
-          const payload = (await response.json().catch(() => null)) as
-            | { id_number?: string; full_name?: string; nationality?: string; error?: string }
-            | null;
-          outcome = response.ok
-            ? { ok: true, payload: payload ?? {} }
-            : {
-                ok: false,
-                message:
-                  payload?.error ?? "AI Vision gagal membaca KTP. Silakan isi data secara manual.",
-              };
-        } catch {
-          outcome = {
-            ok: false,
-            message: "AI Vision tidak dapat dihubungi. Silakan isi data KTP secara manual.",
-          };
-        }
-
-        if (!outcome.ok) {
-          setStatus({ tone: "error", message: outcome.message });
-          await onScanned({
-            idNumber: null,
-            fullName: null,
-            nationality: null,
-            imageBase64,
-          });
-          return;
-        }
-
-        const idNumber = outcome.payload.id_number?.trim() || null;
-        const fullName = outcome.payload.full_name?.trim() || null;
-        const nationality = outcome.payload.nationality?.trim() || null;
+        const extracted = await extractKtpFromImage(compressed, setOcrProgress);
+        const idNumber = extracted.id_number?.trim() || null;
+        const fullName = extracted.full_name?.trim() || null;
+        const nationality = extracted.nationality?.trim() || null;
 
         setStatus(
-          idNumber || fullName
-            ? { tone: "success", message: "Data KTP terbaca. Periksa & koreksi sebelum menyimpan." }
-            : {
-                tone: "error",
-                message: "Data KTP tidak terbaca jelas. Ulangi foto atau isi data secara manual.",
-              },
+          idNumber && fullName
+            ? {
+                tone: "success",
+                message: "Data KTP berhasil dibaca. Periksa & koreksi sebelum menyimpan.",
+              }
+            : { tone: "warning", message: PARTIAL_BANNER },
         );
-        await onScanned({ idNumber, fullName, nationality, imageBase64 });
+        outcome = { idNumber, fullName, nationality, imageBase64 };
+      } catch {
+        // OCR is a convenience only: the photo still attaches and the fields stay manual.
+        setStatus({ tone: "warning", message: PARTIAL_BANNER });
+        outcome = { idNumber: null, fullName: null, nationality: null, imageBase64 };
       } finally {
         setBusy(null);
+        setOcrProgress(null);
       }
+
+      await onScanned(outcome);
     },
     [onScanned],
   );
@@ -309,7 +286,10 @@ export function KtpScanner({
   const banner = busy
     ? {
         tone: "loading" as const,
-        message: busy === "ocr" ? "Membaca KTP dengan AI Vision…" : "Mengompres foto…",
+        message:
+          busy === "ocr"
+            ? `Membaca KTP secara lokal… ${ocrProgress ?? 0}%`
+            : "Mengompres foto…",
       }
     : status;
 
@@ -362,7 +342,7 @@ export function KtpScanner({
             </button>
           </div>
           <p className="text-label-sm text-outline">
-            AI Vision mengisi NIK, nama, dan kewarganegaraan. Periksa &amp; koreksi sebelum
+            Pemindaian lokal mengisi NIK, nama, dan kewarganegaraan. Periksa &amp; koreksi sebelum
             menyimpan.
           </p>
         </>
@@ -376,13 +356,17 @@ export function KtpScanner({
               ? "bg-error-container text-on-error-container"
               : banner.tone === "success"
                 ? "bg-tertiary-fixed/60 text-on-tertiary-fixed"
-                : "bg-surface-container-low text-on-surface-variant"
+                : banner.tone === "warning"
+                  ? "bg-amber-50 text-amber-900"
+                  : "bg-surface-container-low text-on-surface-variant"
           }`}
         >
           {banner.tone === "error" ? (
             <CircleAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
           ) : banner.tone === "success" ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          ) : banner.tone === "warning" ? (
+            <Info className="mt-0.5 h-4 w-4 flex-shrink-0" />
           ) : (
             <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin" />
           )}
