@@ -1,6 +1,6 @@
-// AI Vision returns a free-text nationality ("Indonesia", "WNI", "Singapore").
+// OCR returns a free-text nationality ("Indonesia", "WNI", "Singapore").
 // The guests table stores an ISO alpha-3 code, so map the common values and
-// fall back to a literal 3-letter code when the model already returned one.
+// fall back to a literal 3-letter code when the scanner already returned one.
 const NATIONALITY_CODES: Record<string, string> = {
   indonesia: "INA",
   indonesian: "INA",
