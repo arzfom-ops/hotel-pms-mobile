@@ -130,12 +130,13 @@ export function EditReservationSheet({
   };
 
   const applyKtpScan = async (outcome: KtpScanOutcome) => {
+    // The photo stays in React state only; it is uploaded when the form is saved.
     setIdCardData(outcome.imageBase64);
     if (outcome.fullName) setGuestName(outcome.fullName);
     if (outcome.idNumber) setGuestIdNumber(outcome.idNumber);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setGuestNationality(nationalityCode);
-    setKtpNotice(outcome.warning ?? "Data KTP terbaca. Periksa kembali sebelum menyimpan.");
+    setKtpNotice(null);
 
     // Guard against duplicates: warn when the NIK already belongs to another guest.
     if (outcome.idNumber) {
@@ -152,6 +153,11 @@ export function EditReservationSheet({
         );
       }
     }
+  };
+
+  const clearKtpScan = () => {
+    setIdCardData("");
+    setKtpNotice(null);
   };
 
   if (isClosed) {
@@ -447,7 +453,7 @@ export function EditReservationSheet({
             <UserCog className="h-4 w-4 text-primary" strokeWidth={1.9} /> Profil Tamu
           </p>
           <div className="mb-3">
-            <KtpScanner onScanned={applyKtpScan} />
+            <KtpScanner onScanned={applyKtpScan} onCleared={clearKtpScan} />
             {ktpNotice ? (
               <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
                 {ktpNotice}

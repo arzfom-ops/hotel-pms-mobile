@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Camera, ImageUp, Loader2, ScanLine, X } from "lucide-react";
+import {
+  Camera,
+  CheckCircle2,
+  CircleAlert,
+  ImageUp,
+  Loader2,
+  ScanLine,
+  X,
+} from "lucide-react";
 import { primaryButton, secondaryButton } from "@/components/styles";
 
 export interface KtpScanOutcome {
@@ -9,9 +17,8 @@ export interface KtpScanOutcome {
   idNumber: string | null;
   fullName: string | null;
   nationality: string | null;
-  /** Compressed JPEG as a data URL, ready to upload with the form. */
+  /** Compressed JPEG as a data URL, held in React state until the form is saved. */
   imageBase64: string;
-  warning?: string;
 }
 
 const MAX_WIDTH = 1000;
@@ -75,17 +82,25 @@ function readAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+interface ScannerStatus {
+  tone: "error" | "success";
+  message: string;
+}
+
 export function KtpScanner({
   onScanned,
+  onCleared,
   disabled = false,
 }: {
   onScanned: (outcome: KtpScanOutcome) => void | Promise<void>;
+  onCleared?: () => void;
   disabled?: boolean;
 }) {
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
   const [webcamOpen, setWebcamOpen] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [busy, setBusy] = useState<"compress" | "ocr" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ url: string; size: number } | null>(null);
 
@@ -144,20 +159,23 @@ export function KtpScanner({
   }, [webcamOpen, stopCamera]);
 
   useEffect(() => {
-    if (!webcamOpen && !sourcePickerOpen) return;
+    if (!webcamOpen && !sourcePickerOpen && !lightboxOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // Capture phase so Escape closes the scanner overlay, not the parent form modal.
+      event.stopPropagation();
       setWebcamOpen(false);
       setSourcePickerOpen(false);
+      setLightboxOpen(false);
     };
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = previous;
     };
-  }, [webcamOpen, sourcePickerOpen]);
+  }, [webcamOpen, sourcePickerOpen, lightboxOpen]);
 
   const submitForOcr = useCallback(
     async (compressed: Blob) => {
@@ -165,6 +183,7 @@ export function KtpScanner({
       setPreview({ url: URL.createObjectURL(compressed), size: compressed.size });
 
       setBusy("ocr");
+      setStatus(null);
       try {
         let outcome:
           | { ok: true; payload: { id_number?: string; full_name?: string; nationality?: string } }
@@ -194,24 +213,29 @@ export function KtpScanner({
         }
 
         if (!outcome.ok) {
-          setError(outcome.message);
+          setStatus({ tone: "error", message: outcome.message });
           await onScanned({
             idNumber: null,
             fullName: null,
             nationality: null,
             imageBase64,
-            warning: outcome.message,
           });
           return;
         }
 
-        setError(null);
-        await onScanned({
-          idNumber: outcome.payload.id_number?.trim() || null,
-          fullName: outcome.payload.full_name?.trim() || null,
-          nationality: outcome.payload.nationality?.trim() || null,
-          imageBase64,
-        });
+        const idNumber = outcome.payload.id_number?.trim() || null;
+        const fullName = outcome.payload.full_name?.trim() || null;
+        const nationality = outcome.payload.nationality?.trim() || null;
+
+        setStatus(
+          idNumber || fullName
+            ? { tone: "success", message: "Data KTP terbaca. Periksa & koreksi sebelum menyimpan." }
+            : {
+                tone: "error",
+                message: "Data KTP tidak terbaca jelas. Ulangi foto atau isi data secara manual.",
+              },
+        );
+        await onScanned({ idNumber, fullName, nationality, imageBase64 });
       } finally {
         setBusy(null);
       }
@@ -221,13 +245,16 @@ export function KtpScanner({
 
   const processFile = useCallback(
     async (file: Blob) => {
-      setError(null);
+      setStatus(null);
       setBusy("compress");
       try {
         const compressed = await compressKtpImage(file);
         await submitForOcr(compressed);
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Foto KTP gagal diproses.");
+        setStatus({
+          tone: "error",
+          message: caught instanceof Error ? caught.message : "Foto KTP gagal diproses.",
+        });
         setBusy(null);
       }
     },
@@ -242,7 +269,7 @@ export function KtpScanner({
   };
 
   const openScanner = () => {
-    setError(null);
+    setStatus(null);
     if (typeof window !== "undefined" && window.matchMedia(DESKTOP_QUERY).matches) {
       setCameraError(null);
       setWebcamOpen(true);
@@ -270,44 +297,96 @@ export function KtpScanner({
     }
   };
 
-  const busyLabel = busy === "ocr" ? "Membaca KTP…" : busy === "compress" ? "Mengompres foto…" : "Scan KTP";
+  const clearPreview = () => {
+    setPreview(null);
+    setLightboxOpen(false);
+    setStatus(null);
+    onCleared?.();
+  };
+
+  const busyLabel =
+    busy === "ocr" ? "Membaca KTP…" : busy === "compress" ? "Mengompres foto…" : "Scan KTP";
+  const banner = busy
+    ? {
+        tone: "loading" as const,
+        message: busy === "ocr" ? "Membaca KTP dengan AI Vision…" : "Mengompres foto…",
+      }
+    : status;
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={openScanner}
-          disabled={disabled || busy !== null}
-          className={`${secondaryButton} h-10 px-3`}
-        >
-          {busy ? (
-            <Loader2 className="h-[18px] w-[18px] animate-spin text-primary" />
-          ) : (
-            <ScanLine className="h-[18px] w-[18px] text-primary" />
-          )}
-          {busyLabel}
-        </button>
-        {preview ? (
-          <span className="flex items-center gap-2 rounded-lg bg-surface-container-low px-2 py-1">
+      {preview ? (
+        <div className="relative w-full overflow-hidden rounded-xl border border-surface-container bg-surface-container-low">
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            aria-label="Perbesar pratinjau foto KTP"
+            className="block w-full cursor-zoom-in"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={preview.url}
-              alt="Pratinjau KTP"
-              className="h-8 w-[52px] rounded object-cover"
+              alt="Pratinjau foto KTP"
+              className="aspect-[1.58/1] w-full bg-surface-container-low object-contain"
             />
-            <span className="text-label-sm text-on-surface-variant">
-              Foto siap • {Math.max(1, Math.round(preview.size / 1024))} KB
-            </span>
+          </button>
+          <button
+            type="button"
+            onClick={clearPreview}
+            disabled={disabled || busy !== null}
+            aria-label="Hapus foto KTP dan upload ulang"
+            title="Hapus / Upload Ulang"
+            className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-inverse-surface/75 text-white shadow-sm transition hover:bg-inverse-surface disabled:opacity-60"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <span className="absolute bottom-2 left-2 rounded-full bg-surface-container-lowest/95 px-2 py-0.5 text-label-sm text-on-surface-variant shadow-sm">
+            Foto siap • {Math.max(1, Math.round(preview.size / 1024))} KB
           </span>
-        ) : null}
-      </div>
-      <p className="text-label-sm text-outline">
-        AI Vision mengisi NIK, nama, dan kewarganegaraan. Periksa & koreksi sebelum menyimpan.
-      </p>
-      {error ? (
-        <p className="rounded-lg bg-error-container px-2.5 py-1.5 text-label-sm text-on-error-container">
-          {error}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openScanner}
+              disabled={disabled || busy !== null}
+              className={`${secondaryButton} h-10 px-3`}
+            >
+              {busy ? (
+                <Loader2 className="h-[18px] w-[18px] animate-spin text-primary" />
+              ) : (
+                <ScanLine className="h-[18px] w-[18px] text-primary" />
+              )}
+              {busyLabel}
+            </button>
+          </div>
+          <p className="text-label-sm text-outline">
+            AI Vision mengisi NIK, nama, dan kewarganegaraan. Periksa &amp; koreksi sebelum
+            menyimpan.
+          </p>
+        </>
+      )}
+
+      {banner ? (
+        <p
+          role={banner.tone === "error" ? "alert" : "status"}
+          className={`flex items-start gap-1.5 rounded-lg px-2.5 py-1.5 text-label-sm ${
+            banner.tone === "error"
+              ? "bg-error-container text-on-error-container"
+              : banner.tone === "success"
+                ? "bg-tertiary-fixed/60 text-on-tertiary-fixed"
+                : "bg-surface-container-low text-on-surface-variant"
+          }`}
+        >
+          {banner.tone === "error" ? (
+            <CircleAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          ) : banner.tone === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          ) : (
+            <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin" />
+          )}
+          <span>{banner.message}</span>
         </p>
       ) : null}
 
@@ -448,6 +527,38 @@ export function KtpScanner({
               </button>
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {lightboxOpen && preview ? (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-inverse-surface/80 p-space-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau foto KTP"
+        >
+          <button
+            type="button"
+            aria-label="Tutup pratinjau"
+            onClick={() => setLightboxOpen(false)}
+            className="fade-in absolute inset-0"
+          />
+          <figure className="relative w-full max-w-4xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={preview.url}
+              alt="Foto KTP diperbesar"
+              className="max-h-[85vh] w-full rounded-xl bg-surface-container-low object-contain"
+            />
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="Tutup pratinjau"
+              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-inverse-surface/75 text-white shadow-sm transition hover:bg-inverse-surface"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </figure>
         </div>
       ) : null}
     </div>
