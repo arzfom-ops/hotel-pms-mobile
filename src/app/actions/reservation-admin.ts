@@ -407,12 +407,15 @@ export async function updateReservation(
     full_name?: string;
     phone?: string | null;
     id_number?: string | null;
+    address?: string | null;
     nationality?: string;
     title?: GuestTitle;
   } = {};
   const guestName = readText(formData, "guestName");
   const guestPhone = readText(formData, "guestPhone");
   const guestIdNumber = readText(formData, "guestIdNumber");
+  const guestAddress = readText(formData, "guestAddress");
+  const hasGuestAddress = formData.has("guestAddress");
   const guestNationality = (readText(formData, "guestNationality") || "").toUpperCase();
   const guestTitleInput = readText(formData, "guestTitle") as GuestTitle;
   const idCardData = readText(formData, "idCardData");
@@ -420,18 +423,22 @@ export async function updateReservation(
   if (guestName) guestFields.full_name = guestName;
   guestFields.phone = guestPhone || null;
   guestFields.id_number = guestIdNumber || null;
+  if (hasGuestAddress) guestFields.address = guestAddress || null;
   if (/^[A-Z]{3}$/.test(guestNationality)) guestFields.nationality = guestNationality;
   if (TITLES.includes(guestTitleInput)) guestFields.title = guestTitleInput;
 
   const { data: guestRow } = await supabase
     .from("guests")
-    .select("id, title, nationality, full_name, phone, id_number, id_card_path")
+    .select("id, title, nationality, full_name, phone, id_number, address, id_card_path")
     .eq("id", reservation.guest_id)
     .maybeSingle();
   if (guestRow) {
     pushChange(changes, "guest.full_name", guestRow.full_name, guestFields.full_name ?? guestRow.full_name);
     pushChange(changes, "guest.phone", guestRow.phone, guestFields.phone);
     pushChange(changes, "guest.id_number", guestRow.id_number, guestFields.id_number);
+    if (hasGuestAddress) {
+      pushChange(changes, "guest.address", guestRow.address, guestFields.address);
+    }
     pushChange(changes, "guest.nationality", guestRow.nationality, guestFields.nationality ?? guestRow.nationality);
     pushChange(changes, "guest.title", guestRow.title, guestFields.title ?? guestRow.title);
   }

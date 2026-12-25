@@ -12,7 +12,7 @@ export default async function FolioPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ created?: string }>;
+  searchParams: Promise<{ created?: string; checkin?: string }>;
 }) {
   const [viewer, { id }, query] = await Promise.all([requireViewer(), params, searchParams]);
   if (
@@ -32,6 +32,7 @@ export default async function FolioPage({
       permissions={viewer.permissions}
       isOwner={viewer.role.is_system_owner}
       created={query.created === "1"}
+      checkin={query.checkin === "1"}
     />
   );
 }

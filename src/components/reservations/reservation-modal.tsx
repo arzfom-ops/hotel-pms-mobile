@@ -101,6 +101,7 @@ export function ReservationModal({
   const [guestName, setGuestName] = useState("");
   const [phone, setPhone] = useState("");
   const [idNumber, setIdNumber] = useState("");
+  const [address, setAddress] = useState("");
   const [nationality, setNationality] = useState("INA");
   const [idCardData, setIdCardData] = useState("");
   const [ktpNotice, setKtpNotice] = useState<string | null>(null);
@@ -240,7 +241,7 @@ export function ReservationModal({
           ? "Pilih nomor kamar untuk check-in langsung."
           : selectedRoom.status !== "CLEAN"
             ? `Kamar ${selectedRoom.room_number} belum CLEAN.`
-            : "Kamar CLEAN siap check-in.";
+            : "Kamar CLEAN siap check-in — tanda tangan tamu diminta setelah disimpan.";
 
   const applyGuest = (match: GuestMatch) => {
     setSelectedGuest(match);
@@ -249,6 +250,7 @@ export function ReservationModal({
     setGuestName(match.full_name);
     setPhone(match.phone ?? "");
     setIdNumber(match.id_number ?? "");
+    setAddress(match.address ?? "");
     setNationality(match.nationality || "INA");
     setMatches([]);
     setSearchTerm("");
@@ -264,6 +266,7 @@ export function ReservationModal({
     setIdCardData(outcome.imageBase64);
     if (outcome.fullName) setGuestName(outcome.fullName);
     if (outcome.idNumber) setIdNumber(outcome.idNumber);
+    if (outcome.address) setAddress(outcome.address);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setNationality(nationalityCode);
     setKtpNotice(null);
@@ -502,6 +505,18 @@ export function ReservationModal({
                     autoComplete="off"
                   />
                 </Field>
+                <div className="lg:col-span-2">
+                  <Field label="Alamat" hint="Opsional — terisi otomatis dari e-KTP, tetap bisa diedit.">
+                    <textarea
+                      className={inputClass}
+                      name="address"
+                      rows={2}
+                      value={address}
+                      onChange={(event) => setAddress(event.target.value)}
+                      placeholder="Jl. Kaliurang Km. 5 No. 12, Sleman, Yogyakarta"
+                    />
+                  </Field>
+                </div>
                 <div className="lg:col-span-2">
                   <span className={labelClass}>Segmen Pasar</span>
                   <Segmented

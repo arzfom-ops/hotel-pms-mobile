@@ -114,6 +114,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   const phone = readText(formData, "phone");
   const email = readText(formData, "email");
   const idNumber = readText(formData, "idNumber");
+  const address = readText(formData, "address");
   const linkedGuestId = readText(formData, "guestId");
   const roomId = readText(formData, "roomId");
   const roomTypeInput = readText(formData, "roomTypeId");
@@ -293,6 +294,13 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       .maybeSingle();
     guestId = existing?.id ?? null;
   }
+  if (guestId && address) {
+    await supabase
+      .from("guests")
+      .update({ address })
+      .eq("id", guestId)
+      .eq("property_id", viewer.property.id);
+  }
   if (!guestId) {
     const { data: guest, error: guestError } = await supabase
       .from("guests")
@@ -304,6 +312,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
         phone: phone || null,
         email: email || null,
         id_number: idNumber || null,
+        address: address || null,
       })
       .select("id")
       .single();
@@ -342,7 +351,9 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       children,
       source,
       ota_name: source === "OTA" ? otaName : null,
-      status: intent === "checkin" ? "IN_HOUSE" : "CONFIRMED",
+      // v1.9: check-in is only finalised after the guest signs. The booking is
+      // created as CONFIRMED and the folio opens the signature gate.
+      status: "CONFIRMED",
       guarantee_type: guaranteeType,
       segment,
       room_rate: rate,
@@ -352,7 +363,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       total_amount: breakdown.total,
       deposit_amount: deposit,
       notes: notes || null,
-      checked_in_at: intent === "checkin" ? new Date().toISOString() : null,
+      checked_in_at: null,
       created_by: viewer.staff.id,
     })
     .select("*")
@@ -388,19 +399,10 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     }
   }
 
-  if (intent === "checkin" && roomRow) {
-    const { error: roomError } = await supabase
-      .from("rooms")
-      .update({ status: "OCCUPIED", ooo_reason: null })
-      .eq("id", roomRow.id)
-      .eq("property_id", viewer.property.id);
-    if (roomError) {
-      return { ok: false, message: `Reservasi dibuat tetapi status kamar gagal diubah: ${roomError.message}` };
-    }
-  }
-
   revalidateStay(reservation.id);
-  redirect(`/reservations/${reservation.id}?created=1`);
+  redirect(
+    `/reservations/${reservation.id}?created=1${intent === "checkin" ? "&checkin=1" : ""}`,
+  );
 }
 
 export async function checkIn(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -422,6 +424,12 @@ export async function checkIn(_prev: ActionState, formData: FormData): Promise<A
   if (!reservation) return { ok: false, message: "Reservation not found." };
   if (reservation.status !== "CONFIRMED") {
     return { ok: false, message: "Only confirmed reservations can be checked in." };
+  }
+  if (!reservation.signature_path) {
+    return {
+      ok: false,
+      message: "SIGNATURE_REQUIRED: Tanda tangan tamu wajib diisi sebelum Check-In.",
+    };
   }
   const businessDate = viewer.property.current_business_date || todayInTz(viewer.property.timezone);
   if ((reservation.check_in as string) > businessDate) {
@@ -896,6 +904,7 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
         phone: guest.phone,
         email: guest.email,
         id_number: guest.id_number,
+        address: guest.address,
         is_blacklisted: guest.is_blacklisted,
         blacklist_reason: guest.blacklist_reason,
         stayCount: stays.get(guest.id) ?? 0,
@@ -908,7 +917,7 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
   const like = `%${safe}%`;
   const { data, error } = await supabase
     .from("guests")
-    .select("id, title, nationality, full_name, phone, email, id_number, is_blacklisted, blacklist_reason")
+    .select("id, title, nationality, full_name, phone, email, id_number, address, is_blacklisted, blacklist_reason")
     .eq("property_id", viewer.property.id)
     .or(`full_name.ilike.${like},phone.ilike.${like},id_number.ilike.${like}`)
     .limit(8);
@@ -933,6 +942,7 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
     phone: (guest.phone as string | null) ?? null,
     email: (guest.email as string | null) ?? null,
     id_number: (guest.id_number as string | null) ?? null,
+    address: (guest.address as string | null) ?? null,
     is_blacklisted: Boolean(guest.is_blacklisted),
     blacklist_reason: (guest.blacklist_reason as string | null) ?? null,
     stayCount: stays.get(guest.id as string) ?? 0,

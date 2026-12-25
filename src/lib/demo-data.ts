@@ -361,7 +361,9 @@ function guest(
 }
 
 const guests: Guest[] = [
-  guest("g-1", "Budi Santoso", "+628112345671", "budi.santoso@gmail.com"),
+  guest("g-1", "Budi Santoso", "+628112345671", "budi.santoso@gmail.com", {
+    address: "Jl. Kaliurang Km. 5 No. 12, Sleman, Yogyakarta",
+  }),
   guest("g-2", "Siti Rahma", "+628112345672"),
   guest("g-3", "Andi Wijaya", "+628112345673", "andi.w@corp.co.id", {
     title: "Mr.",
@@ -389,6 +391,7 @@ const guests: Guest[] = [
   }),
   guest("g-16", "Budi Santoso", "+628119988771", "budi.s@gmail.com", {
     id_number: "3404123456780099",
+    address: "Jl. Magelang Km. 7 No. 3, Sleman, Yogyakarta",
     notes: "Prefer high floor, allergic to feather pillows.",
   }),
 ];
@@ -468,6 +471,8 @@ function reservationFromSeed(seed: Seed): Reservation {
     force_checkout_reason: null,
     force_checked_out_by: null,
     force_checked_out_at: null,
+    signature_path: null,
+    signed_at: null,
     created_by: "staff-fo",
     created_at: `${addDays(seed.checkIn, -3)}T04:00:00.000Z`,
   };

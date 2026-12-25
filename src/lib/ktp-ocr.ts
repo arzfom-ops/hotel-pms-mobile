@@ -4,6 +4,7 @@ export interface KtpOcrResult {
   id_number?: string;
   full_name?: string;
   nationality?: string;
+  address?: string;
 }
 
 const OCR_LANGUAGES = ["ind", "eng"];
@@ -24,6 +25,10 @@ const DIGIT_CONFUSIONS: ReadonlyArray<readonly [RegExp, string]> = [
 const DIGIT_TOKEN = /^[0-9OoIl|SsBG]+$/;
 const NIK_LABEL = /N\s*[I1l|]\s*K/i;
 const NAME_LABEL = /(?:nama|narna|naina|nam\.?|name)\s*[:;.]?\s*/i;
+const ADDRESS_LABEL = /\b(?:alamat|alamat\s*:)\s*[:;.]?\s*/i;
+const RT_RW_LABEL = /\bRT\s*\/?\s*RW\s*[:;.]?\s*/i;
+const KEL_DESA_LABEL = /\b(?:kel(?:urahan)?\s*\/?\s*desa|kelurahan|kel|desa)\s*[:;.]?\s*/i;
+const KECAMATAN_LABEL = /\bkecamatan\s*[:;.]?\s*/i;
 const OTHER_LABEL =
   /\b(?:nik|nama|narna|naina|tempat|tgl|lahir|jenis|kelamin|gol|darah|alamat|rt|rw|kel|desa|kecamatan|agama|status|perkawinan|pekerjaan|kewarganegaraan|berlaku|provinsi|kabupaten|kota)\b/i;
 
@@ -146,6 +151,7 @@ function parseKtpText(text: string): KtpOcrResult {
     id_number: extractNik(lines),
     full_name: extractFullName(lines),
     nationality: detectNationality(text),
+    address: extractAddress(lines),
   };
 }
 
@@ -238,6 +244,67 @@ function cleanName(raw: string): string | undefined {
     .replace(/(^|[\s'.-])(\p{L})/gu, (_match, prefix: string, letter: string) => {
       return prefix + letter.toUpperCase();
     });
+}
+
+const NEXT_LABEL = /^\s*(?:nik|nama|narna|naina|tempat|tgl|lahir|jenis|kelamin|gol|darah|alamat|rt|rw|kel|desa|kecamatan|agama|status|perkawinan|pekerjaan|kewarganegaraan|berlaku|provinsi|kabupaten|kota)\b/i;
+
+/**
+ * e-KTP prints the address across four labelled lines (Alamat, RT/RW,
+ * Kel/Desa, Kecamatan). Values may sit on the same line as the label or on the
+ * following one, so both are checked.
+ */
+function extractAddress(lines: string[]): string | undefined {
+  const alamat = extractLabelValue(lines, ADDRESS_LABEL);
+  const rtRw = extractLabelValue(lines, RT_RW_LABEL);
+  const kelDesa = extractLabelValue(lines, KEL_DESA_LABEL);
+  const kecamatan = extractLabelValue(lines, KECAMATAN_LABEL);
+
+  const parts: string[] = [];
+  if (alamat) parts.push(alamat);
+  if (rtRw) parts.push(`RT/RW ${normalizeRtRw(rtRw)}`);
+  if (kelDesa) parts.push(`Kel/Desa ${kelDesa}`);
+  if (kecamatan) parts.push(`Kec. ${kecamatan}`);
+
+  if (parts.length === 0) return undefined;
+  return parts.join(", ").slice(0, 300);
+}
+
+function extractLabelValue(lines: string[], label: RegExp): string | undefined {
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = label.exec(lines[i]);
+    if (!match) continue;
+
+    const sameLine = cleanAddressPart(lines[i].slice(match.index + match[0].length));
+    if (sameLine) return sameLine;
+
+    const nextLine = lines[i + 1];
+    if (nextLine && !NEXT_LABEL.test(nextLine)) {
+      const following = cleanAddressPart(nextLine);
+      if (following) return following;
+    }
+  }
+
+  return undefined;
+}
+
+function cleanAddressPart(raw: string): string | undefined {
+  const value = raw
+    .split(OTHER_LABEL)[0]
+    .replace(/[^\p{L}\p{M}\p{N}\s.,/'-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+
+  if (!/[\p{L}\p{N}]/u.test(value)) return undefined;
+  return value;
+}
+
+function normalizeRtRw(raw: string): string {
+  const match = /^([0-9OoIl|SsBG]{1,4})\s*\/\s*([0-9OoIl|SsBG]{1,4})$/.exec(raw.trim());
+  if (!match) return raw;
+  const rt = toDigits(match[1]);
+  const rw = toDigits(match[2]);
+  return rt && rw ? `${rt}/${rw}` : raw;
 }
 
 function detectNationality(text: string): string | undefined {

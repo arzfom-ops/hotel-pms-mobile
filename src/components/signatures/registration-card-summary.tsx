@@ -1,0 +1,35 @@
+import { formatDate, formatIDR } from "@/lib/format";
+import type { SignatureSummary } from "@/lib/types";
+
+/** Registration-card summary shared by the receptionist modal and public page. */
+export function RegistrationCardSummary({ summary }: { summary: SignatureSummary }) {
+  return (
+    <section className="rounded-xl border border-surface-container bg-surface-container-lowest p-space-sm shadow-sm">
+      <p className="text-label-sm uppercase tracking-wider text-on-surface-variant">Kartu Registrasi</p>
+      <h3 className="mt-0.5 truncate text-headline-sm text-on-surface">{summary.propertyName}</h3>
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-body-sm">
+        <SummaryRow label="Tamu" value={summary.guestName} />
+        <SummaryRow label="Kamar" value={`${summary.roomNumber} • ${summary.roomType}`} />
+        <SummaryRow label="Check-In" value={formatDate(summary.checkIn)} />
+        <SummaryRow label="Check-Out" value={formatDate(summary.checkOut)} />
+        <SummaryRow label="Durasi" value={`${summary.nights} malam`} />
+        <SummaryRow label="Total Rate" value={formatIDR(summary.totalAmount)} />
+      </dl>
+      <div className="mt-2 space-y-1 rounded-lg bg-surface-container-low px-2.5 py-2 text-label-sm text-on-surface-variant">
+        <p className="font-semibold text-on-surface">Ketentuan Singkat</p>
+        <p>• Check-out maksimal pukul 12:00. Late check-out mengikuti ketersediaan kamar.</p>
+        <p>• Kamar & area hotel bebas asap rokok.</p>
+        <p>• Kerusakan atau kehilangan inventaris menjadi tanggung jawab tamu.</p>
+      </div>
+    </section>
+  );
+}
+
+function SummaryRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-label-sm text-on-surface-variant">{label}</dt>
+      <dd className="truncate text-on-surface">{value}</dd>
+    </div>
+  );
+}

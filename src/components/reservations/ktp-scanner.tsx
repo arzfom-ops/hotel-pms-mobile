@@ -19,6 +19,7 @@ export interface KtpScanOutcome {
   idNumber: string | null;
   fullName: string | null;
   nationality: string | null;
+  address: string | null;
   /** Compressed JPEG as a data URL, held in React state until the form is saved. */
   imageBase64: string;
 }
@@ -196,6 +197,7 @@ export function KtpScanner({
         const idNumber = extracted.id_number?.trim() || null;
         const fullName = extracted.full_name?.trim() || null;
         const nationality = extracted.nationality?.trim() || null;
+        const address = extracted.address?.trim() || null;
 
         setStatus(
           idNumber && fullName
@@ -205,11 +207,11 @@ export function KtpScanner({
               }
             : { tone: "warning", message: PARTIAL_BANNER },
         );
-        outcome = { idNumber, fullName, nationality, imageBase64 };
+        outcome = { idNumber, fullName, nationality, address, imageBase64 };
       } catch {
         // OCR is a convenience only: the photo still attaches and the fields stay manual.
         setStatus({ tone: "warning", message: PARTIAL_BANNER });
-        outcome = { idNumber: null, fullName: null, nationality: null, imageBase64 };
+        outcome = { idNumber: null, fullName: null, nationality: null, address: null, imageBase64 };
       } finally {
         setBusy(null);
         setOcrProgress(null);

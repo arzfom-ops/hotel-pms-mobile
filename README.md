@@ -18,6 +18,7 @@ action, and a compact room board that fits 4 rooms per row.
 | `/finance` | Blind shift handover (actual cash only, expected computed server-side) and OTA receivables with bank-reference settlement. |
 | `/reports` | Five report modules with date range and CSV export at `/api/reports/export`. |
 | `/settings` | Tax configuration, room types, physical rooms, rate plans, custom role builder and team list. |
+| `/sign/[token]` | Public, login-free guest signature page opened from the check-in QR code. |
 
 ## Stack
 
@@ -34,15 +35,11 @@ cp .env.example .env.local    # fill in the Supabase values
 npm run dev
 ```
 
-Then apply the schema in the Supabase SQL editor:
+Then apply every file in `supabase/migrations/` in order (0001 → 0013) in the Supabase SQL editor.
 
-```bash
-supabase/migrations/0001_init.sql
-```
-
-The script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger and the
-RPCs used by the app and the channel manager API. Existing databases upgrading from the shared-secret
-setup should also run `supabase/migrations/0002_cm_api_key_auth.sql`.
+The first script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger
+and the RPCs used by the app and the channel manager API. Later migrations are idempotent and can be
+re-run safely.
 
 ### Environment
 
@@ -50,10 +47,10 @@ setup should also run `supabase/migrations/0002_cm_api_key_auth.sql`.
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (RLS enforced) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used by `POST /api/sign/[token]` to upload a guest signature. Never exposed to the browser. |
 
-Both values are read from `process.env` in `src/lib/supabase/env.ts`. There are no credentials in the
-repository: local development uses `.env.local`, and CI injects them from GitHub Secrets. The service
-role key is never used.
+The public values are read from `process.env` in `src/lib/supabase/env.ts`. There are no credentials
+in the repository: local development uses `.env.local`, and CI injects them from GitHub Secrets.
 
 ### Demo mode
 
@@ -71,7 +68,9 @@ message instead of writing. `isSupabaseConfigured()` is the single switch.
 - `room_types`, `rooms`, `rate_plans` — master data. Room status enum:
   `CLEAN`, `OCCUPIED`, `DIRTY`, `CLEANING`, `OUT_OF_ORDER`.
 - `guests`, `reservations`, `folio_charges`, `payments` — the folio. Reservations snapshot
-  `pb1_rate`, `service_charge_rate` and `tax_mode` at booking time.
+  `pb1_rate`, `service_charge_rate` and `tax_mode` at booking time. Guests store an optional
+  `address`; reservations store the check-in signature path, signed timestamp, and single-use QR
+  token. Signature PNGs live in the private `guest-signatures` bucket.
 - `ota_receivables` — one row per OTA collect payment, `UNSETTLED` → `SETTLED` with a bank reference.
 - `shifts` — cashier shifts with `expected_cash`, `actual_cash`, `variance`,
   `PENDING_VERIFICATION` → `VERIFIED`.

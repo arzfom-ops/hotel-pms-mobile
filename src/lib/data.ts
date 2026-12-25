@@ -82,6 +82,8 @@ const RESERVATION_COLUMNS = [
   "force_checkout_reason",
   "force_checked_out_by",
   "force_checked_out_at",
+  "signature_path",
+  "signed_at",
   "created_at",
 ].join(", ");
 

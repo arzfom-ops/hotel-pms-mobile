@@ -42,8 +42,9 @@ import { can } from "@/lib/permissions";
 import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
 import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
-import type { DashboardData, ReservationCard } from "@/lib/types";
+import type { DashboardData, ReservationCard, SignatureSummary } from "@/lib/types";
 import { ReservationModal } from "@/components/reservations/reservation-modal";
+import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 
 type Filter = "arrivals" | "inHouse" | "departures" | "dirty";
 export type DashboardTabKey = Filter;
@@ -74,6 +75,7 @@ export function DashboardClient({
 }) {
   const [filter, setFilter] = useState<Filter>(initialTab);
   const [bookingOpen, setBookingOpen] = useState(initialBookingOpen);
+  const [signatureTarget, setSignatureTarget] = useState<ReservationCard | null>(null);
   const [query, setQuery] = useState("");
   const [nowMinutes, setNowMinutes] = useState<number | null>(null);
   const router = useRouter();
@@ -425,6 +427,7 @@ export function DashboardClient({
                     permissions={permissions}
                     today={data.today}
                     isPastSixPm={isPastSixPm}
+                    onRequestCheckIn={setSignatureTarget}
                   />
                 ))}
               </div>
@@ -739,6 +742,7 @@ export function DashboardClient({
               permissions={permissions}
               today={data.today}
               isPastSixPm={isPastSixPm}
+              onRequestCheckIn={setSignatureTarget}
             />
           ))}
         </div>
@@ -746,6 +750,27 @@ export function DashboardClient({
       </div>
 
       <ReservationModal data={data} open={bookingOpen} onClose={() => setBookingOpen(false)} />
+
+      {signatureTarget ? (
+        <CheckInSignatureModal
+          open
+          onClose={() => setSignatureTarget(null)}
+          reservationId={signatureTarget.id}
+          summary={
+            {
+              propertyName: data.property.name,
+              guestName: signatureTarget.guestName,
+              roomNumber: signatureTarget.roomId ? signatureTarget.roomNumber : "—",
+              roomType: signatureTarget.roomTypeName,
+              checkIn: signatureTarget.checkIn,
+              checkOut: signatureTarget.checkOut,
+              nights: signatureTarget.nights,
+              totalAmount: signatureTarget.totalRate,
+            } satisfies SignatureSummary
+          }
+          onCheckedIn={() => router.refresh()}
+        />
+      ) : null}
     </div>
   );
 }
@@ -756,12 +781,14 @@ function StayCard({
   permissions,
   today,
   isPastSixPm,
+  onRequestCheckIn,
 }: {
   card: ReservationCard;
   tab: Filter;
   permissions: string[];
   today: string;
   isPastSixPm: boolean;
+  onRequestCheckIn: (card: ReservationCard) => void;
 }) {
   const canOperate = can(permissions, "fo.actions");
   const settled = card.balanceDue <= 0 || card.hasOtaCollect;
@@ -915,18 +942,29 @@ function StayCard({
 
       <div className="flex items-center gap-2 pt-1">
         {tab === "arrivals" && canOperate && !futureArrival ? (
-          <ActionForm
-            action={checkIn}
-            className="flex-1"
-            submitLabel={settled ? "Check-in & Beri Kunci" : "Check-in & Bayar"}
-            submitIcon={
-              settled ? <KeyRound className="h-[18px] w-[18px]" /> : <Wallet className="h-[18px] w-[18px]" />
-            }
-            pendingLabel="Check-in…"
-            submitClassName={`${primaryButton} flex-1`}
-          >
-            <input type="hidden" name="reservationId" value={card.id} />
-          </ActionForm>
+          card.signaturePath ? (
+            <ActionForm
+              action={checkIn}
+              className="flex-1"
+              submitLabel={settled ? "Check-in & Beri Kunci" : "Check-in & Bayar"}
+              submitIcon={
+                settled ? <KeyRound className="h-[18px] w-[18px]" /> : <Wallet className="h-[18px] w-[18px]" />
+              }
+              pendingLabel="Check-in…"
+              submitClassName={`${primaryButton} flex-1`}
+            >
+              <input type="hidden" name="reservationId" value={card.id} />
+            </ActionForm>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onRequestCheckIn(card)}
+              className={`${primaryButton} flex-1`}
+            >
+              {settled ? <KeyRound className="h-[18px] w-[18px]" /> : <Wallet className="h-[18px] w-[18px]" />}
+              {settled ? "Check-in & Beri Kunci" : "Check-in & Bayar"}
+            </button>
+          )
         ) : null}
 
         {tab === "departures" && canOperate ? (
