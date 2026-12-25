@@ -37,10 +37,12 @@ import type {
   RoomsData,
   SettingsData,
   Shift,
+  ShiftCashReference,
   StaffMember,
 } from "./types";
 import type { DashboardFilters } from "./selectors";
 import type { Viewer } from "./auth";
+import { buildShiftCashReference } from "./shift";
 import type { ShiftQuickAccess } from "./shift";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
@@ -277,6 +279,47 @@ export async function getShiftQuickAccess(viewer: Viewer): Promise<ShiftQuickAcc
     if (opener?.full_name) cashierName = opener.full_name as string;
   }
   return { activeShift, cashierName };
+}
+
+// Lightweight read used by the close-shift sheet opened from the header badge,
+// where the full finance dataset is not loaded.
+export async function getShiftCashReference(
+  viewer: Viewer,
+  shiftId?: string,
+): Promise<ShiftCashReference | null> {
+  if (viewer.isDemo || !isSupabaseConfigured()) {
+    const dataset = demoDataset();
+    const shift = dataset.shifts.find(
+      (item) => item.status === "OPEN" && (!shiftId || item.id === shiftId),
+    );
+    if (!shift) return null;
+    return buildShiftCashReference(
+      shift,
+      dataset.payments.filter((payment) => payment.shift_id === shift.id),
+    );
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const base = supabase
+    .from("shifts")
+    .select("id, cash_float, opening_cash")
+    .eq("property_id", viewer.property.id)
+    .eq("status", "OPEN");
+  const { data: shift } = shiftId
+    ? await base.eq("id", shiftId).maybeSingle()
+    : await base.order("opened_at", { ascending: false }).limit(1).maybeSingle();
+  if (!shift) return null;
+
+  const { data: payments } = await supabase
+    .from("payments")
+    .select("method, amount")
+    .eq("property_id", viewer.property.id)
+    .eq("shift_id", shift.id);
+
+  return buildShiftCashReference(
+    shift as Pick<Shift, "id" | "cash_float" | "opening_cash">,
+    (payments ?? []) as Pick<Payment, "method" | "amount">[],
+  );
 }
 
 export async function getSettings(viewer: Viewer): Promise<SettingsData> {

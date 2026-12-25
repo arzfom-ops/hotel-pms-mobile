@@ -2,9 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { addDays, detectShiftType, formatDate, formatIDR, todayInTz } from "@/lib/format";
+import { getViewer } from "@/lib/auth";
+import { getShiftCashReference } from "@/lib/data";
 import { can } from "@/lib/permissions";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
-import type { ShiftType } from "@/lib/types";
+import { buildShiftCashReference } from "@/lib/shift";
+import type { Shift, ShiftCashReference, ShiftType } from "@/lib/types";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
 
 const SHIFT_TYPES: ShiftType[] = ["MORNING", "AFTERNOON", "NIGHT", "LONG_SHIFT"];
@@ -20,6 +23,20 @@ function revalidateFinance() {
   revalidatePath("/rooms");
   revalidatePath("/reports");
   revalidatePath("/reservations", "layout");
+}
+
+export async function getShiftCashReferenceAction(shiftId: string): Promise<ShiftCashReference | null> {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  if (
+    !viewer.isDemo &&
+    !viewer.role.is_system_owner &&
+    !can(viewer.permissions, "fo.actions") &&
+    !can(viewer.permissions, "finance")
+  ) {
+    return null;
+  }
+  return getShiftCashReference(viewer, shiftId || undefined);
 }
 
 export async function runNightAudit(_prev: ActionState, _formData: FormData): Promise<ActionState> {
@@ -169,14 +186,13 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
     .select("method, amount")
     .eq("shift_id", shiftId);
 
-  const totals = { CASH: 0, QRIS: 0, TRANSFER: 0, EDC: 0 };
-  for (const payment of paymentRows ?? []) {
-    const method = payment.method as keyof typeof totals;
-    if (method in totals) totals[method] += Number(payment.amount);
-  }
+  const reference = buildShiftCashReference(
+    shift as Pick<Shift, "id" | "cash_float" | "opening_cash">,
+    (paymentRows ?? []) as { method: string; amount: number }[],
+  );
 
-  const cashFloat = Number(shift.cash_float ?? 0) || Number(shift.opening_cash ?? 0);
-  const expectedCash = roundMoney(cashFloat + totals.CASH);
+  const cashFloat = reference.cashFloat;
+  const expectedCash = reference.expectedDrawerTotal;
   const cashDrop = Math.max(0, roundMoney(actualCash - cashFloat));
   const variance = roundMoney(actualCash - expectedCash);
 
@@ -187,9 +203,9 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
       expected_cash: expectedCash,
       actual_cash: actualCash,
       cash_drop: cashDrop,
-      expected_qris: roundMoney(totals.QRIS),
-      expected_transfer: roundMoney(totals.TRANSFER),
-      expected_edc: roundMoney(totals.EDC),
+      expected_qris: reference.nonCash.QRIS,
+      expected_transfer: reference.nonCash.TRANSFER,
+      expected_edc: reference.nonCash.EDC,
       variance,
       denominations: usesDenominations ? { counts, coins, total: actualCash } : { total: actualCash },
       status: "PENDING_VERIFICATION",
