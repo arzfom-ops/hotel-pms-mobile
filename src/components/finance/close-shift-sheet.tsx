@@ -1,15 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, Calculator, ChevronDown, LockKeyhole, Wallet } from "lucide-react";
-import { closeShift } from "@/app/actions/finance";
+import {
+  AlertTriangle,
+  Calculator,
+  CheckCircle2,
+  ChevronDown,
+  LockKeyhole,
+  ReceiptText,
+} from "lucide-react";
+import { closeShift, getShiftCashReferenceAction } from "@/app/actions/finance";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Field } from "@/components/ui/primitives";
 import { inputClass, smallButton } from "@/components/styles";
 import { formatIDR, shiftTypeLabel } from "@/lib/format";
 import { shiftCashFloat } from "@/lib/shift";
-import type { Shift } from "@/lib/types";
+import type { Shift, ShiftCashReference } from "@/lib/types";
 
 const DENOMINATIONS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500];
 
@@ -22,23 +29,31 @@ function formatThousands(value: string) {
   return digits ? Number(digits).toLocaleString("id-ID") : "";
 }
 
+function signedIDR(value: number) {
+  return `${value < 0 ? "-" : "+"}${formatIDR(Math.abs(value))}`;
+}
+
 export function CloseShiftSheet({
   open,
   onClose,
   onSuccess,
   shift,
   staffName,
+  cashReference = null,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess?: () => void;
   shift: Shift;
   staffName: string;
+  cashReference?: ShiftCashReference | null;
 }) {
   const [totalInput, setTotalInput] = useState("");
   const [showCalculator, setShowCalculator] = useState(false);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [coins, setCoins] = useState("");
+  const [reference, setReference] = useState<ShiftCashReference | null>(cashReference);
+  const [referencePending, setReferencePending] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -48,7 +63,31 @@ export function CloseShiftSheet({
     setCoins("");
   }, [open, shift.id]);
 
-  const cashFloat = shiftCashFloat(shift);
+  useEffect(() => {
+    if (!open) return;
+    if (cashReference) {
+      setReference(cashReference);
+      setReferencePending(false);
+      return;
+    }
+    let cancelled = false;
+    setReferencePending(true);
+    getShiftCashReferenceAction(shift.id)
+      .then((value) => {
+        if (!cancelled) setReference(value);
+      })
+      .catch(() => {
+        if (!cancelled) setReference(null);
+      })
+      .finally(() => {
+        if (!cancelled) setReferencePending(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, shift.id, cashReference]);
+
+  const cashFloat = reference?.cashFloat ?? shiftCashFloat(shift);
   const notesTotal = DENOMINATIONS.reduce(
     (total, value) => total + value * (Number(counts[value]) || 0),
     0,
@@ -59,13 +98,18 @@ export function CloseShiftSheet({
   const cashDrop = Math.max(0, actualCash - cashFloat);
   const hasCount = calculatorActive || totalInput.trim() !== "";
   const belowFloat = hasCount && actualCash < cashFloat;
+  const variance =
+    hasCount && reference ? Math.round((actualCash - reference.expectedDrawerTotal) * 100) / 100 : null;
+  const nonCashTotal = reference
+    ? reference.nonCash.QRIS + reference.nonCash.TRANSFER + reference.nonCash.EDC
+    : 0;
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title="Tutup Shift & Serah Terima Kas"
-      subtitle="Blind count — hitung fisik laci sebelum submit"
+      subtitle="Cocokkan seluruh uang fisik di laci (modal + pemasukan tunai) sebelum setor."
     >
       <ActionForm
         action={closeShift}
@@ -96,6 +140,56 @@ export function CloseShiftSheet({
           </div>
         </div>
 
+        {reference ? (
+          <div className="space-y-2 rounded-xl bg-surface-container-low p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                <ReceiptText className="h-4 w-4 text-primary" strokeWidth={1.9} />
+                Acuan Sistem Shift Ini
+              </span>
+              <span className="rounded-full bg-primary-fixed px-2 py-0.5 text-label-sm uppercase tracking-wide text-on-primary-fixed">
+                Live
+              </span>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-label-sm text-on-surface-variant">Modal Kasir (Petty Cash)</span>
+                <span className="tnum text-label-md font-semibold text-on-surface">
+                  {formatIDR(reference.cashFloat)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-label-sm text-on-surface-variant">Pemasukan Tunai Shift Ini</span>
+                <span className="tnum text-label-md font-semibold text-on-surface">
+                  {formatIDR(reference.systemCashSales)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 rounded-lg bg-surface-container-lowest px-2.5 py-2 shadow-sm">
+                <span className="text-label-md font-semibold text-on-surface">Total Seharusnya di Laci</span>
+                <span className="tnum text-headline-sm font-bold text-primary">
+                  {formatIDR(reference.expectedDrawerTotal)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-label-sm text-on-surface-variant">Target Amplop Setoran</span>
+                <span className="tnum text-label-md font-semibold text-tertiary-container">
+                  {formatIDR(reference.targetDeposit)}
+                </span>
+              </div>
+            </div>
+            {nonCashTotal > 0 ? (
+              <p className="border-t border-outline-variant/40 pt-2 text-label-sm text-outline">
+                Non-cash shift ini: QRIS {formatIDR(reference.nonCash.QRIS)} • Transfer{" "}
+                {formatIDR(reference.nonCash.TRANSFER)} • EDC {formatIDR(reference.nonCash.EDC)}
+              </p>
+            ) : null}
+          </div>
+        ) : referencePending ? (
+          <p className="rounded-xl bg-surface-container-low px-3 py-2.5 text-label-sm text-outline">
+            Memuat acuan sistem shift ini…
+          </p>
+        ) : null}
+
         <label className="block rounded-xl bg-surface-container-low px-3.5 py-3 transition focus-within:ring-2 focus-within:ring-primary">
           <span className="block text-label-md text-on-surface-variant">Total Uang Fisik di Laci</span>
           <span className="mt-1 flex items-baseline gap-1.5">
@@ -115,9 +209,24 @@ export function CloseShiftSheet({
           <span className="mt-1 block text-label-sm text-outline">
             {calculatorActive
               ? "Otomatis dari kalkulator pecahan di bawah."
-              : "Ketik total hasil hitung laci, atau pakai kalkulator pecahan."}
+              : "Hitung semua uang fisik di laci, lalu ketik totalnya di sini."}
           </span>
         </label>
+
+        {variance === 0 ? (
+          <div className="flex items-center gap-2 rounded-full bg-tertiary-fixed px-3 py-2 text-label-md font-semibold text-on-tertiary-fixed">
+            <CheckCircle2 className="h-4 w-4 flex-shrink-0" strokeWidth={2.2} />
+            Pas dengan catatan sistem (Selisih Rp 0)
+          </div>
+        ) : variance !== null ? (
+          <div className="flex items-start gap-2 rounded-xl bg-error-container p-3 text-on-error-container">
+            <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" strokeWidth={1.9} />
+            <p className="text-label-sm leading-relaxed">
+              Selisih <span className="tnum font-bold">{signedIDR(variance)}</span> — pastikan uang
+              penjualan tunai ikut dihitung bersama modal laci.
+            </p>
+          </div>
+        ) : null}
 
         <button
           type="button"
@@ -193,11 +302,6 @@ export function CloseShiftSheet({
           </div>
         ) : null}
 
-        <p className="flex items-start gap-1.5 rounded-lg bg-surface-container-low p-2.5 text-label-sm text-on-surface-variant">
-          <Wallet className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-primary" strokeWidth={1.9} />
-          Blind count aktif. Penjualan tunai sistem tidak ditampilkan sampai kasir mengirim handover.
-        </p>
-
         <Field label="Catatan serah terima kasir (opsional)">
           <textarea
             className={inputClass}
@@ -223,7 +327,7 @@ export function CloseShiftSheet({
           </div>
         </div>
 
-        {belowFloat ? (
+        {belowFloat && variance === null ? (
           <div className="flex items-start gap-2 rounded-xl bg-error-container p-3 text-on-error-container">
             <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" strokeWidth={1.9} />
             <p className="text-label-sm leading-relaxed">

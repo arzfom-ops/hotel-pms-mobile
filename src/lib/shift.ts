@@ -1,5 +1,5 @@
 import { formatDate, formatIDR, shiftTypeLabel } from "./format";
-import type { Shift, ShiftType } from "./types";
+import type { Shift, ShiftCashReference, ShiftType } from "./types";
 
 export interface ShiftQuickAccess {
   activeShift: Shift | null;
@@ -17,12 +17,48 @@ export function shortShiftLabel(type: ShiftType): string {
   return SHORT_SHIFT_LABELS[type];
 }
 
-export function shiftCashFloat(shift: Shift): number {
+export type ShiftCashFloat = Pick<Shift, "cash_float" | "opening_cash">;
+
+export function shiftCashFloat(shift: ShiftCashFloat): number {
   return Number(shift.cash_float) || Number(shift.opening_cash) || 0;
 }
 
 export function shiftCashSales(shift: Shift): number {
   return Math.max(0, Number(shift.expected_cash ?? 0) - shiftCashFloat(shift));
+}
+
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+// Mirrors the reconciliation in `closeShift()` so the cashier sees exactly the
+// numbers the server will persist: the drawer must hold float + cash sales.
+export function buildShiftCashReference(
+  shift: Pick<Shift, "id"> & ShiftCashFloat,
+  payments: { method: string; amount: number }[],
+): ShiftCashReference {
+  const totals = { CASH: 0, QRIS: 0, TRANSFER: 0, EDC: 0 };
+  for (const payment of payments) {
+    const method = payment.method as keyof typeof totals;
+    if (method in totals) totals[method] += Number(payment.amount) || 0;
+  }
+
+  const cashFloat = shiftCashFloat(shift);
+  const systemCashSales = roundMoney(totals.CASH);
+
+  return {
+    shiftId: shift.id,
+    cashFloat,
+    systemCashSales,
+    expectedDrawerTotal: roundMoney(cashFloat + systemCashSales),
+    targetDeposit: systemCashSales,
+    nonCash: {
+      QRIS: roundMoney(totals.QRIS),
+      TRANSFER: roundMoney(totals.TRANSFER),
+      EDC: roundMoney(totals.EDC),
+    },
+    paymentCount: payments.length,
+  };
 }
 
 export function shiftSummaryText(shift: Shift, propertyName: string, staffName: string): string {

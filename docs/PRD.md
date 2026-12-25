@@ -15,7 +15,7 @@ management for 10–80 room budget hotels, with a desktop-adaptive layout at `>=
 | Tenancy & access | Multi-tenant properties, custom roles, permission builder, protected system Owner role. |
 | Today | Today Dashboard: arrivals, in-house, departures, dirty rooms, occupancy, one-tap check-in / check-out / folio. |
 | Rooms | Room Grid with floor/type/status filters and Housekeeping Timer (start / finish cleaning, OOO). |
-| Cashier | Blind Count Shift Handover (`OPEN` → `PENDING_VERIFICATION` → `VERIFIED`). |
+| Cashier | Transparent Cash Shift Handover (`OPEN` → `PENDING_VERIFICATION` → `VERIFIED`) with a live system reference (petty cash, cash sales, expected drawer total). |
 | OTA | OTA Receivables ledger (`UNSETTLED` → `SETTLED` with bank reference). |
 | Tax | Toggleable PB1 (default 10%) and Service Charge, `INCLUSIVE` / `EXCLUSIVE` tax mode snapshotted per reservation. |
 | Reports | 5 core reports (Occupancy, Revenue, Receivables, Tax, Housekeeping) + CSV export. |
@@ -332,8 +332,9 @@ expected_edc    = Σ payments.amount WHERE shift_id = shift AND method = 'EDC'
 total_revenue   = cash_sales + expected_qris + expected_transfer + expected_edc
 ```
 
-- **Blind Count is preserved**: the close-shift modal never renders `expected_cash` or `cash_sales`
-  before the cashier submits. The cashier only sees the physical count, petty cash, and cash drop.
+- **Blind Count rule (v1.5 – v1.9.1, superseded by v1.9.2)**: the close-shift modal never rendered
+  `expected_cash` or `cash_sales` before the cashier submitted. Release v1.9.2 replaces that rule
+  with the transparent **Acuan Sistem Shift Ini** card; the money formulas above are unchanged.
 - If `actual_cash < cash_float`, the modal shows a red warning, the cash drop is `Rp 0`, and the
   shortfall is recorded in `variance`.
 - On submit the shift becomes `PENDING_VERIFICATION` with `actual_cash`, `cash_drop`,
@@ -629,7 +630,7 @@ expected_qris / expected_transfer / expected_edc                          (uncha
 - The calculator's sum is authoritative while it holds values; emptying every denomination returns the
   total field to direct typing.
 
-### v1.9 — Guest Address & Paperless Hybrid Check-In Signature (Current Release)
+### v1.9 — Guest Address & Paperless Hybrid Check-In Signature (Previous Release)
 
 Release v1.9 closes the registration-card loop: the e-KTP address is captured and stored, and every
 check-in now requires a guest signature. The signature is **paperless and hybrid** — the guest signs on
@@ -691,6 +692,47 @@ checkIn(reservationId)
   expiry, PNG magic bytes, and the 200 KB cap before writing.
 - The QR token is single-use: a successful signature burns both `signature_token` and
   `signature_token_expires_at`, so the link cannot be replayed.
+
+### v1.9.2 — Transparent Cashier Shift Reconciliation (Current Release)
+
+Release v1.9.2 replaces the cashier **Blind Count** screen with a transparent reconciliation sheet.
+The cashier now sees the system reference for the shift — petty-cash float, cash sales recorded in
+`public.payments` for this shift, the drawer total that should be there, and the deposit envelope
+target — while the physical drawer total stays a manual count. Typing the counted total produces an
+instant variance verdict before submit. There is **no database migration**: the `shifts` schema, the
+`OPEN` → `PENDING_VERIFICATION` → `VERIFIED` supervisor flow, the Posting Date Lock, the manual petty
+cash input on **Buka Shift**, the optional denomination calculator, the header quick-access shift
+badge, and the **Salin Ringkasan WA** copy are unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 64 | **Live Shift Cash Reference** | `getShiftCashReference(viewer, shiftId)` derives `system_cash_sales` from `public.payments` (`shift_id = activeShift.id`, `method = 'CASH'`), then `expected_drawer_total = cash_float + system_cash_sales` and `target_deposit = system_cash_sales`, plus the compact `QRIS` / `TRANSFER` / `EDC` totals for the same shift. The builder (`buildShiftCashReference()` in `src/lib/shift.ts`) is shared with `closeShift()`, so the on-screen figure is exactly the `expected_cash` persisted at submit. |
+| 65 | **Acuan Sistem Shift Ini Card** | The old *"Blind count aktif. Penjualan tunai sistem tidak ditampilkan…"* banner is gone. The sheet subtitle reads *"Cocokkan seluruh uang fisik di laci (modal + pemasukan tunai) sebelum setor."* and a scannable card above **Total Uang Fisik di Laci** lists **Modal Kasir (Petty Cash)**, **Pemasukan Tunai Shift Ini**, **Total Seharusnya di Laci** (highlighted) and **Target Amplop Setoran**, with a one-line non-cash summary when QRIS / Transfer / EDC exist. |
+| 66 | **Live Variance Indicator** | `variance = actual_cash - expected_drawer_total` recalculates on every keystroke. `0` renders the green pill **✓ Pas dengan catatan sistem (Selisih Rp 0)**; any other value renders a red banner with the signed difference, e.g. **Selisih -Rp 1.215.000 — pastikan uang penjualan tunai ikut dihitung bersama modal laci.** |
+| 67 | **Transparent Active Shift Card on /finance** | The mobile and desktop Active Shift cards replace *"Prosedur Blind Count Kasir"* / *"Mode Blind Count Aktif"* with **Rekonsiliasi Kas Transparan** guidance and show **Pemasukan Tunai Shift Ini** and **Total Seharusnya di Laci** next to **Modal Kasir**. `FinanceData.activeShiftCashReference` carries the same numbers, so the sheet opened from `/finance` never refetches. |
+| 68 | **Same Reference from the Header Badge** | When `CloseShiftSheet` opens from the `ShiftStatusPill` (mobile header or `DesktopTopbar`) the `/finance` payload is not loaded, so the sheet calls the lightweight `getShiftCashReferenceAction(shiftId)` Server Action on open and shows a **Memuat acuan sistem shift ini…** placeholder until it resolves. Access is gated to the system owner, `fo.actions`, or `finance`. |
+
+#### Live reference — exact rules
+
+```
+system_cash_sales     = Σ payments.amount WHERE shift_id = activeShift.id AND method = 'CASH'
+expected_drawer_total = cash_float + system_cash_sales
+target_deposit        = system_cash_sales
+non_cash              = QRIS / TRANSFER / EDC totals for the same shift_id   (display only)
+
+actual_cash           = typed Total Uang Fisik di Laci (manual, never pre-filled)
+                      | the denomination calculator sum while it holds values
+variance              = actual_cash - expected_drawer_total
+cash_drop             = max(0, actual_cash - cash_float)
+```
+
+- The reference is display-only: it never auto-fills **Total Uang Fisik di Laci**, so staff still
+  physically count the drawer before typing the total.
+- The **Hitung per Pecahan** calculator still mirrors its sum into the total field, and the
+  3-number summary card (**Uang Fisik di Laci**, **Tinggal di Laci (Modal)**,
+  **Masuk Amplop Setoran**) plus **Tutup Shift & Setor ke Finance** are unchanged.
+- The below-float warning remains as the fallback for the rare case where the live reference cannot
+  be loaded, so an envelope of `Rp 0` is still explained.
 
 ## 2. Roles & Permissions
 
@@ -1234,6 +1276,27 @@ Cashier ergonomics only. No schema change, no new permission, and no change to t
   + shift pill); the main content top offset moved from `4.5rem` to `6.5rem` to match.
 - **Revalidation** — shift actions now also revalidate the folio routes (`/reservations` layout), so a
   handover started from Folio updates on return.
+
+### 4.14 Release v1.9.2 (Transparent Cashier Shift Reconciliation)
+
+Cashier visibility only. No schema change, no new permission, and no change to the money maths.
+
+- **Shared builder** — `buildShiftCashReference(shift, payments)` in `src/lib/shift.ts` returns
+  `{ shiftId, cashFloat, systemCashSales, expectedDrawerTotal, targetDeposit, nonCash, paymentCount }`.
+  `buildFinance()` calls it once for the active shift (`FinanceData.activeShiftCashReference`),
+  `getShiftCashReference()` in `src/lib/data.ts` calls it for the header sheet, and `closeShift()`
+  calls it to persist `expected_cash`, `variance`, and the non-cash totals, so the three paths cannot
+  drift apart.
+- **Sheet layout** — `CloseShiftSheet` renders the **Acuan Sistem Shift Ini** card, then the single
+  manual **Total Uang Fisik di Laci** input, then the variance pill/banner, then the collapsed
+  **Hitung per Pecahan** calculator, the notes field, the 3-number summary, and the submit button.
+- **Reference loading** — the `cashReference` prop is used when `/finance` already has the numbers;
+  otherwise the sheet awaits `getShiftCashReferenceAction(shift.id)` on open. Form state
+  (`totalInput`, calculator, notes) still resets on open and on `shift.id` change.
+- **Variance copy** — exact match is `Pas dengan catatan sistem (Selisih Rp 0)`; a mismatch reads
+  `Selisih ±Rp … — pastikan uang penjualan tunai ikut dihitung bersama modal laci.`
+- **`/finance` copy** — the Active Shift cards (mobile + desktop) now lead with **Rekonsiliasi Kas
+  Transparan**, and the desktop subtitle no longer mentions blind count.
 
 ---
 

@@ -274,6 +274,20 @@ export interface Shift {
   denominations: ShiftDenominations;
 }
 
+export interface ShiftCashReference {
+  shiftId: string;
+  cashFloat: number;
+  systemCashSales: number;
+  expectedDrawerTotal: number;
+  targetDeposit: number;
+  nonCash: {
+    QRIS: number;
+    TRANSFER: number;
+    EDC: number;
+  };
+  paymentCount: number;
+}
+
 export interface OtaReceivable {
   id: string;
   property_id: string;
@@ -585,6 +599,7 @@ export interface FolioData {
 
 export interface FinanceData {
   activeShift: Shift | null;
+  activeShiftCashReference: ShiftCashReference | null;
   activeShiftPaymentCount: number;
   shifts: Shift[];
   staffNames: Record<string, string>;

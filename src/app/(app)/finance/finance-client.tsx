@@ -44,6 +44,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
 
   const canVerify = can(data.permissions, "finance.verify");
+  const activeReference = data.activeShiftCashReference;
   const closedShifts = data.shifts.filter((shift) => shift.id !== data.activeShift?.id);
   const pendingShifts = closedShifts.filter((shift) => shift.status === "PENDING_VERIFICATION");
   const verifiedShifts = closedShifts.filter((shift) => shift.status === "VERIFIED");
@@ -67,7 +68,8 @@ export function FinanceClient({ data }: { data: FinanceData }) {
             <span className="text-label-sm uppercase tracking-wider text-outline">Front Office Ledger</span>
             <h1 className="text-headline-lg tracking-tight text-on-surface">Finance &amp; Kasir Hotel</h1>
             <p className="mt-0.5 text-body-md text-on-surface-variant">
-              Blind count handover, verifikasi supervisor, dan piutang OTA dalam satu console kasir.
+              Blind count handover diganti rekonsiliasi kas transparan: modal, pemasukan tunai
+              shift, dan selisih tampil langsung — verifikasi supervisor dan piutang OTA tetap satu console.
             </p>
           </div>
           <div className="flex items-center gap-1 rounded-xl bg-surface-container-high p-1">
@@ -174,10 +176,11 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                   <div className="flex items-start gap-space-sm rounded-xl bg-surface-container-low p-space-md shadow-sm">
                     <ShieldCheck className="mt-0.5 h-[22px] w-[22px] flex-shrink-0 text-primary" strokeWidth={1.9} />
                     <div>
-                      <p className="text-label-lg text-primary">Prosedur Blind Count Kasir</p>
+                      <p className="text-label-lg text-primary">Rekonsiliasi Kas Transparan</p>
                       <p className="text-body-sm leading-relaxed text-on-surface-variant">
-                        Hitung seluruh uang tunai fisik di laci. Sistem membandingkan kalkulasi fisik
-                        terhadap saldo buku folio setelah shift ditutup.
+                        Cocokkan seluruh uang fisik di laci (modal + pemasukan tunai shift ini) sebelum
+                        setor. Selisih terhadap catatan sistem langsung tampil saat kasir mengetik total
+                        laci.
                       </p>
                     </div>
                   </div>
@@ -189,6 +192,22 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                       </span>
                       <span className="tnum mt-0.5 block text-label-lg font-semibold text-on-surface">
                         {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-surface-container-low p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Pemasukan Tunai Shift Ini
+                      </span>
+                      <span className="tnum mt-0.5 block text-label-lg font-semibold text-on-surface">
+                        {activeReference ? formatIDR(activeReference.systemCashSales) : "—"}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-surface-container p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Total Seharusnya di Laci
+                      </span>
+                      <span className="tnum mt-0.5 block text-label-lg font-bold text-primary">
+                        {activeReference ? formatIDR(activeReference.expectedDrawerTotal) : "—"}
                       </span>
                     </div>
                     <div className="rounded-xl bg-surface-container-low p-space-sm">
@@ -573,10 +592,10 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                   <ShieldCheck className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} />
                 </div>
                 <div className="space-y-0.5">
-                  <p className="text-label-md text-on-surface">Mode Blind Count Aktif</p>
+                  <p className="text-label-md text-on-surface">Rekonsiliasi Kas Transparan</p>
                   <p className="text-body-sm leading-relaxed text-on-surface-variant">
-                    Hitung uang tunai fisik di laci secara independen sebelum sistem menampilkan rekonsiliasi
-                    transaksi folio.
+                    Cocokkan seluruh uang fisik di laci (modal + pemasukan tunai shift ini) sebelum
+                    setor. Selisih tampil langsung saat Anda mengetik total laci.
                   </p>
                 </div>
               </div>
@@ -588,6 +607,22 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                   </span>
                   <span className="tnum mt-0.5 block text-label-md font-semibold text-on-surface">
                     {formatIDR(data.activeShift.cash_float ?? data.activeShift.opening_cash)}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Pemasukan Tunai Shift Ini
+                  </span>
+                  <span className="tnum mt-0.5 block text-label-md font-semibold text-on-surface">
+                    {activeReference ? formatIDR(activeReference.systemCashSales) : "—"}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Total Seharusnya di Laci
+                  </span>
+                  <span className="tnum mt-0.5 block text-label-md font-bold text-primary">
+                    {activeReference ? formatIDR(activeReference.expectedDrawerTotal) : "—"}
                   </span>
                 </div>
                 <div className="rounded-lg bg-surface-container-low p-2.5">
@@ -838,6 +873,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
           onClose={() => setCloseShiftOpen(false)}
           shift={data.activeShift}
           staffName={activeStaffName}
+          cashReference={data.activeShiftCashReference}
         />
       ) : null}
 

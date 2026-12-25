@@ -2,6 +2,7 @@ import { addDays, detectShiftType, eachDate, formatIDR, formatNumber, localDateO
 import { sum, taxBreakdown } from "./charges";
 import { balanceDueOf, chargesTotalOfRows, creditTotals as creditTotalsOf, type CreditTotals } from "./folio";
 import { segmentLabel } from "./segments";
+import { buildShiftCashReference } from "./shift";
 import type {
   DashboardData,
   Dataset,
@@ -557,12 +558,17 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
   const businessDate = dataset.property.current_business_date;
   const isSystemOwner =
     dataset.roles.find((role) => role.id === dataset.currentStaff.role_id)?.is_system_owner ?? false;
+  const activeShiftCashReference = activeShift
+    ? buildShiftCashReference(
+        activeShift,
+        dataset.payments.filter((payment) => payment.shift_id === activeShift.id),
+      )
+    : null;
 
   return {
     activeShift,
-    activeShiftPaymentCount: activeShift
-      ? dataset.payments.filter((payment) => payment.shift_id === activeShift.id).length
-      : 0,
+    activeShiftCashReference,
+    activeShiftPaymentCount: activeShiftCashReference?.paymentCount ?? 0,
     shifts: [...dataset.shifts].sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
     staffNames: Object.fromEntries(dataset.staff.map((member) => [member.id, member.full_name])),
     receivables,

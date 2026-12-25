@@ -16,7 +16,7 @@ action, and a compact room board that fits 4 rooms per row.
 | `/dashboard` | Today board: occupancy bar, filter pills (Arrivals, In-House, Departures, Dirty), one-tap check-in / folio / check-out, walk-in + OTA booking drawer. |
 | `/rooms` | Compact room grid with floor, room type and status filters. Bottom sheet drives housekeeping (start/finish cleaning, report OOO) and front-office links. |
 | `/reservations/[id]` | Guest folio: balance summary, add-on drawer, payment drawer (cash, transfer, QRIS, OTA collect, deposit, deposit refund), checkout guard, WhatsApp receipt. |
-| `/finance` | Blind shift handover (actual cash only, expected computed server-side) and OTA receivables with bank-reference settlement. |
+| `/finance` | Transparent shift handover — live petty cash + cash-sales reference, manual drawer count, instant variance — and OTA receivables with bank-reference settlement. |
 | `/reports` | Five report modules with date range and CSV export at `/api/reports/export`. |
 | `/settings` | Tax configuration, room types, physical rooms, rate plans, custom role builder and team list. |
 | `/sign/[token]` | Public, login-free guest signature page opened from the check-in QR code. |
@@ -92,7 +92,7 @@ write passes through the same RLS policies as a direct API call. The actions:
 | `checkOut` | Refuses while a balance is open unless an OTA receivable covers it; room → `DIRTY` |
 | `addCharge` | Applies the property service charge + PB1 rules to the posted amount |
 | `recordPayment` | Validates the method, links the active shift, opens an OTA receivable for `OTA_COLLECT` |
-| `openShift` / `closeShift` / `verifyShift` | Blind count: expected cash is derived from in-shift `CASH` payments only at close time |
+| `openShift` / `closeShift` / `verifyShift` / `getShiftCashReferenceAction` | Transparent reconciliation: `expected_cash = cash_float + in-shift CASH payments`, shown live to the cashier and reused by `closeShift` at submit |
 | `startCleaning` / `finishCleaning` / `reportOutOfOrder` | Writes `housekeeping_logs` and flips room status |
 | `settleReceivable` | Marks a receivable settled with a bank reference |
 
