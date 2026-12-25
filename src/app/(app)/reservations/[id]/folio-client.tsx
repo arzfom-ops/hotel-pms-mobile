@@ -37,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
+import type { ActionState } from "@/app/actions/_context";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
@@ -71,6 +72,7 @@ import {
   checkOut,
   forceCheckOut,
   moveCharge,
+  movePayment,
   postRoomNightAndCheckOut,
   recordPayment,
   toggleGuestBlacklist,
@@ -147,8 +149,13 @@ const METHOD_LABEL: Record<string, string> = {
 };
 
 const WINDOW_LABEL: Record<FolioWindow, string> = {
-  A: "Folio A · Utama / Kamar & Sponsor",
-  B: "Folio B · Pribadi / Add-on",
+  A: "Folio Utama · Kamar & Sponsor",
+  B: "Folio Kedua · Pribadi / Add-on",
+};
+
+const WINDOW_NAME: Record<FolioWindow, string> = {
+  A: "Folio Utama",
+  B: "Folio Kedua",
 };
 
 export function FolioClient({
@@ -175,6 +182,7 @@ export function FolioClient({
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [receiptSequence, setReceiptSequence] = useState(0);
   const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
+  const [folioBRevealed, setFolioBRevealed] = useState(false);
   const [ktpOpen, setKtpOpen] = useState(false);
   const [ktpUrl, setKtpUrl] = useState<string | null>(null);
   const [ktpLoading, setKtpLoading] = useState(false);
@@ -193,6 +201,19 @@ export function FolioClient({
   const canCashier = can(permissions, "fo.actions");
   const canForceCheckout = isOwner || can(permissions, "settings.manage");
   const isCheckedOut = reservation.status === "CHECKED_OUT";
+  const canMoveFolio = canCashier && !isCheckedOut;
+  const folioBItemCount = summary.folioB.chargeCount + summary.folioB.paymentCount;
+  const folioBEmpty = folioBItemCount === 0;
+  // Folio Kedua stays hidden until it holds an item or the cashier asks for it.
+  const showFolioB = folioBItemCount > 0 || folioBRevealed;
+  const revealFolioB = () => {
+    setFolioBRevealed(true);
+    setActiveWindow("B");
+  };
+  const closeFolioB = () => {
+    setFolioBRevealed(false);
+    setActiveWindow("A");
+  };
   const totalRemaining = Math.round((summary.folioA.balanceDue + summary.folioB.balanceDue) * 100) / 100;
   const checkoutBlocked = totalRemaining > 0;
   const canCheckout = canCashier && reservation.status === "IN_HOUSE";
@@ -265,6 +286,10 @@ export function FolioClient({
     }
     setSignatureUrl(result.url);
   };
+
+  useEffect(() => {
+    if (!showFolioB && activeWindow === "B") setActiveWindow("A");
+  }, [showFolioB, activeWindow]);
 
   useEffect(() => {
     if (!checkin) return;
@@ -416,9 +441,36 @@ export function FolioClient({
         ) : null}
 
         {/* Split bill summary */}
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-space-md">
-          <WindowKpi window="A" data={summary.folioA} active={activeWindow === "A"} onSelect={setActiveWindow} />
-          <WindowKpi window="B" data={summary.folioB} active={activeWindow === "B"} onSelect={setActiveWindow} />
+        <div
+          className={`grid grid-cols-2 gap-2.5 lg:gap-space-md ${showFolioB ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}
+        >
+          <div className="flex flex-col gap-1.5">
+            <WindowKpi
+              window="A"
+              data={summary.folioA}
+              active={activeWindow === "A"}
+              onSelect={() => setActiveWindow("A")}
+            />
+            {showFolioB ? null : (
+              <button
+                type="button"
+                onClick={revealFolioB}
+                disabled={isCheckedOut}
+                title={isCheckedOut ? "Reservasi sudah check-out" : "Aktifkan Folio Kedua"}
+                className="flex h-7 items-center justify-center gap-1 rounded-lg border border-dashed border-outline-variant bg-surface-container-lowest text-[10px] font-bold uppercase tracking-wide text-primary transition hover:bg-surface-container-low disabled:opacity-50"
+              >
+                <Plus className="h-3 w-3" /> Folio Kedua
+              </button>
+            )}
+          </div>
+          {showFolioB ? (
+            <WindowKpi
+              window="B"
+              data={summary.folioB}
+              active={activeWindow === "B"}
+              onSelect={() => setActiveWindow("B")}
+            />
+          ) : null}
           <div className="rounded-xl bg-surface-container-lowest p-3 shadow-sm lg:p-space-md">
             <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Total Sisa</span>
             <p
@@ -428,7 +480,7 @@ export function FolioClient({
             >
               {formatIDR(totalRemaining)}
             </p>
-            <p className="mt-0.5 text-label-sm text-outline">Folio A + Folio B</p>
+            <p className="mt-0.5 text-label-sm text-outline">Folio Utama + Folio Kedua</p>
           </div>
           <div className="rounded-xl bg-surface-container-lowest p-3 shadow-sm lg:p-space-md">
             <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Terbayar</span>
@@ -444,30 +496,35 @@ export function FolioClient({
             {/* Split bill detail */}
             <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-md">
               <div className="flex gap-1 border-b border-surface-container bg-surface-container-low p-1.5">
-                {(["A", "B"] as FolioWindow[]).map((window) => {
-                  const data = window === "A" ? summary.folioA : summary.folioB;
-                  const active = activeWindow === window;
-                  return (
-                    <button
-                      key={window}
-                      type="button"
-                      onClick={() => setActiveWindow(window)}
-                      aria-pressed={active}
-                      className={`flex flex-1 flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition ${
-                        active
-                          ? "bg-surface-container-lowest shadow-sm"
-                          : "text-on-surface-variant hover:text-on-surface"
-                      }`}
-                    >
-                      <span className={`text-label-md font-bold ${active ? "text-primary" : ""}`}>
-                        Folio {window}
-                      </span>
-                      <span className="truncate text-label-sm">
-                        {data.chargeCount} tagihan • {formatIDR(data.balanceDue)}
-                      </span>
-                    </button>
-                  );
-                })}
+                <FolioWindowTab
+                  window="A"
+                  data={summary.folioA}
+                  active={activeWindow === "A"}
+                  onSelect={() => setActiveWindow("A")}
+                />
+                {showFolioB ? (
+                  <FolioWindowTab
+                    window="B"
+                    data={summary.folioB}
+                    active={activeWindow === "B"}
+                    onSelect={() => setActiveWindow("B")}
+                    onClose={closeFolioB}
+                    closeDisabled={!folioBEmpty}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={revealFolioB}
+                    disabled={isCheckedOut}
+                    title={isCheckedOut ? "Reservasi sudah check-out" : "Aktifkan Folio Kedua"}
+                    className="flex w-[104px] flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-outline-variant px-2 text-label-sm font-bold text-primary transition hover:bg-surface-container-lowest disabled:opacity-50"
+                  >
+                    <span className="flex items-center gap-1">
+                      <Plus className="h-3.5 w-3.5" /> Folio Kedua
+                    </span>
+                    <span className="text-[10px] font-normal text-on-surface-variant">Opsional</span>
+                  </button>
+                )}
               </div>
 
               <header className="flex flex-wrap items-center justify-between gap-2 px-space-md py-3">
@@ -476,6 +533,11 @@ export function FolioClient({
                   <p className="text-label-sm text-on-surface-variant">
                     {activeSummary.chargeCount} tagihan • {activeSummary.paymentCount} pembayaran
                   </p>
+                  {activeWindow === "B" && folioBEmpty ? (
+                    <p className="mt-1 text-label-sm text-on-surface-variant">
+                      Folio Kedua kosong — pindahkan tagihan atau pembayaran ke sini, atau tutup dengan ×.
+                    </p>
+                  ) : null}
                 </div>
                 {canCashier && !isCheckedOut ? (
                   <button
@@ -515,21 +577,20 @@ export function FolioClient({
                       </div>
                       <div className="flex w-full flex-shrink-0 items-center justify-end gap-1.5 lg:w-auto">
                         {locked ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
+                          <span
+                            title="Posting hari lalu — hanya pemindahan folio yang diizinkan"
+                            className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant"
+                          >
                             <Lock className="h-3 w-3" /> Terkunci
                           </span>
-                        ) : canCashier && !isCheckedOut ? (
-                          <ActionForm
+                        ) : null}
+                        {canMoveFolio ? (
+                          <FolioMoveButton
                             action={moveCharge}
-                            className=""
-                            submitLabel={target === "B" ? "Pindah ke Folio B" : "Pindah ke Folio A"}
-                            submitIcon={<ArrowLeftRight className="h-3.5 w-3.5" />}
-                            submitClassName="inline-flex h-7 items-center gap-1 rounded-lg bg-surface-container-low px-2 text-[10px] font-bold text-primary transition hover:bg-surface-container"
-                          >
-                            <input type="hidden" name="chargeId" value={charge.id} />
-                            <input type="hidden" name="reservationId" value={reservation.id} />
-                            <input type="hidden" name="folioWindow" value={target} />
-                          </ActionForm>
+                            field="chargeId"
+                            id={charge.id}
+                            target={target}
+                          />
                         ) : null}
                       </div>
                     </div>
@@ -537,13 +598,13 @@ export function FolioClient({
                 })}
                 {windowCharges.length === 0 ? (
                   <p className="px-space-md py-8 text-center text-body-sm text-on-surface-variant">
-                    Belum ada tagihan di Folio {activeWindow}.
+                    Belum ada tagihan di {WINDOW_NAME[activeWindow]}.
                   </p>
                 ) : null}
               </div>
 
               <div className="flex items-center justify-between border-t border-surface-container bg-surface-container-low px-space-md py-3">
-                <span className="text-label-md text-on-surface">Subtotal Folio {activeWindow}</span>
+                <span className="text-label-md text-on-surface">Subtotal {WINDOW_NAME[activeWindow]}</span>
                 <span className="tnum text-headline-sm font-bold text-on-surface">
                   {formatIDR(activeSummary.chargesTotal)}
                 </span>
@@ -554,7 +615,7 @@ export function FolioClient({
             <section className="rounded-xl bg-surface-container-lowest p-space-md shadow-md">
               <div className="mb-space-sm flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-headline-sm text-on-surface">Pembayaran Folio {activeWindow}</h2>
+                  <h2 className="text-headline-sm text-on-surface">Pembayaran {WINDOW_NAME[activeWindow]}</h2>
                   <span className="rounded-full bg-surface-container px-2 py-0.5 text-label-sm text-on-surface-variant">
                     {windowPayments.length} transaksi
                   </span>
@@ -568,6 +629,8 @@ export function FolioClient({
                   const Icon = METHOD_ICON[payment.method] ?? CreditCard;
                   const refund = payment.method === "DEPOSIT_REFUND";
                   const locked = paymentLocked(payment);
+                  const movable = payment.method !== "OTA_COLLECT";
+                  const target: FolioWindow = payment.folio_window === "A" ? "B" : "A";
                   const sequence = payments.findIndex((item) => item.id === payment.id) + 1;
                   return (
                     <div
@@ -597,6 +660,22 @@ export function FolioClient({
                         <span className={`tnum text-body-lg font-bold ${refund ? "text-error" : "text-tertiary"}`}>
                           -{formatIDR(payment.amount)}
                         </span>
+                        {canMoveFolio && movable ? (
+                          <FolioMoveButton
+                            action={movePayment}
+                            field="paymentId"
+                            id={payment.id}
+                            target={target}
+                          />
+                        ) : null}
+                        {canMoveFolio && !movable ? (
+                          <span
+                            title="Pembayaran OTA Collect terkunci di Folio Utama"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-container px-2 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant"
+                          >
+                            <Lock className="h-3 w-3" /> OTA
+                          </span>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => {
@@ -615,12 +694,12 @@ export function FolioClient({
                 })}
                 {windowPayments.length === 0 ? (
                   <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
-                    Belum ada pembayaran di Folio {activeWindow}.
+                    Belum ada pembayaran di {WINDOW_NAME[activeWindow]}.
                   </p>
                 ) : null}
               </div>
               <div className="mt-3 flex items-center justify-between rounded-lg bg-surface-container-low p-2.5">
-                <span className="text-label-md text-on-surface">Sisa Folio {activeWindow}</span>
+                <span className="text-label-md text-on-surface">Sisa {WINDOW_NAME[activeWindow]}</span>
                 <span
                   className={`tnum text-body-lg font-bold ${
                     activeSummary.balanceDue > 0 ? "text-error" : "text-tertiary"
@@ -1045,6 +1124,8 @@ export function FolioClient({
         onClose={() => setAddOnOpen(false)}
         reservationId={reservation.id}
         defaultWindow={activeWindow}
+        showSecondWindow={showFolioB}
+        onRevealSecondWindow={revealFolioB}
         addonItems={folio.addonItems}
         presetAddonId={addOnPreset}
         taxConfig={{
@@ -1090,6 +1171,8 @@ export function FolioClient({
         reservationId={reservation.id}
         otaName={reservation.ota_name}
         defaultWindow={activeWindow}
+        showSecondWindow={showFolioB}
+        onRevealSecondWindow={revealFolioB}
         folioA={summary.folioA}
         folioB={summary.folioB}
       />
@@ -1104,6 +1187,7 @@ export function FolioClient({
         onClose={() => setInvoiceOpen(false)}
         folio={folio}
         signatureUrl={invoiceSignatureUrl}
+        showSecondWindow={showFolioB}
       />
       <PaymentReceiptSheet
         open={receiptPayment !== null}
@@ -1272,11 +1356,11 @@ function WindowKpi({
       type="button"
       onClick={() => onSelect(window)}
       aria-pressed={active}
-      className={`rounded-xl p-3 text-left shadow-sm transition lg:p-space-md ${
+      className={`flex-1 rounded-xl p-3 text-left shadow-sm transition lg:p-space-md ${
         active ? "bg-primary-fixed ring-1 ring-primary-container" : "bg-surface-container-lowest hover:bg-surface-container-low"
       }`}
     >
-      <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">Folio {window}</span>
+      <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">{WINDOW_NAME[window]}</span>
       <p className={`tnum mt-1 text-headline-sm font-bold lg:text-headline-md ${data.balanceDue > 0 ? "text-error" : "text-tertiary"}`}>
         {formatIDR(data.balanceDue)}
       </p>
@@ -1285,18 +1369,101 @@ function WindowKpi({
   );
 }
 
+function FolioWindowTab({
+  window,
+  data,
+  active,
+  onSelect,
+  onClose,
+  closeDisabled = false,
+}: {
+  window: FolioWindow;
+  data: FolioWindowSummary;
+  active: boolean;
+  onSelect: () => void;
+  onClose?: () => void;
+  closeDisabled?: boolean;
+}) {
+  const closeHint = closeDisabled
+    ? "Pindahkan semua item ke Folio Utama terlebih dahulu"
+    : "Tutup Folio Kedua";
+  return (
+    <div
+      className={`flex flex-1 items-center rounded-lg transition ${
+        active ? "bg-surface-container-lowest shadow-sm" : "text-on-surface-variant hover:text-on-surface"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={active}
+        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 px-3 py-2 text-left"
+      >
+        <span className={`text-label-md font-bold ${active ? "text-primary" : ""}`}>{WINDOW_NAME[window]}</span>
+        <span className="w-full truncate text-label-sm">
+          {data.chargeCount} tagihan • {formatIDR(data.balanceDue)}
+        </span>
+      </button>
+      {onClose ? (
+        <span title={closeHint} className="mr-1.5 flex-shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={closeDisabled}
+            aria-label={closeHint}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-on-surface-variant transition hover:bg-surface-container hover:text-error disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-on-surface-variant"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function FolioMoveButton({
+  action,
+  field,
+  id,
+  target,
+}: {
+  action: (state: Awaited<ActionState>, formData: FormData) => Promise<ActionState>;
+  field: "chargeId" | "paymentId";
+  id: string;
+  target: FolioWindow;
+}) {
+  return (
+    <ActionForm
+      action={action}
+      className="contents"
+      submitLabel={`Pindah ke ${WINDOW_NAME[target]}`}
+      pendingLabel="Memindah…"
+      submitIcon={<ArrowLeftRight className="h-3.5 w-3.5" />}
+      submitClassName="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-container-lowest px-2 text-[10px] font-bold text-primary shadow-sm transition hover:bg-surface-container"
+    >
+      <input type="hidden" name={field} value={id} />
+      <input type="hidden" name="folioWindow" value={target} />
+    </ActionForm>
+  );
+}
+
 function WindowSelector({
   value,
   onChange,
+  showSecondWindow = true,
+  onRevealSecondWindow,
 }: {
   value: FolioWindow;
   onChange: (window: FolioWindow) => void;
+  showSecondWindow?: boolean;
+  onRevealSecondWindow?: () => void;
 }) {
+  const options: FolioWindow[] = showSecondWindow ? ["A", "B"] : ["A"];
   return (
     <div>
       <span className={labelClass}>Target folio</span>
-      <div className="grid grid-cols-2 gap-1.5">
-        {(["A", "B"] as FolioWindow[]).map((window) => (
+      <div className={`grid gap-1.5 ${showSecondWindow ? "grid-cols-2" : "grid-cols-1"}`}>
+        {options.map((window) => (
           <button
             key={window}
             type="button"
@@ -1307,10 +1474,22 @@ function WindowSelector({
                 : "bg-surface-container-low text-on-surface-variant"
             }`}
           >
-            Folio {window} {window === "A" ? "(Kamar)" : "(Pribadi)"}
+            {WINDOW_NAME[window]}
           </button>
         ))}
       </div>
+      {showSecondWindow ? null : onRevealSecondWindow ? (
+        <button
+          type="button"
+          onClick={() => {
+            onRevealSecondWindow();
+            onChange("B");
+          }}
+          className="mt-1.5 flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-outline-variant text-label-sm text-primary transition hover:bg-surface-container-low"
+        >
+          <Plus className="h-3.5 w-3.5" /> Folio Kedua
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1320,6 +1499,8 @@ function AddOnSheet({
   onClose,
   reservationId,
   defaultWindow,
+  showSecondWindow,
+  onRevealSecondWindow,
   addonItems,
   presetAddonId,
   taxConfig,
@@ -1328,6 +1509,8 @@ function AddOnSheet({
   onClose: () => void;
   reservationId: string;
   defaultWindow: FolioWindow;
+  showSecondWindow: boolean;
+  onRevealSecondWindow: () => void;
   addonItems: AddonItem[];
   presetAddonId: string | null;
   taxConfig: ChargeConfig;
@@ -1400,7 +1583,12 @@ function AddOnSheet({
         <input type="hidden" name="category" value={selectedItem?.category ?? category} />
         <input type="hidden" name="taxBehavior" value={selectedItem?.tax_behavior ?? taxBehavior} />
 
-        <WindowSelector value={window} onChange={setWindow} />
+        <WindowSelector
+          value={window}
+          onChange={setWindow}
+          showSecondWindow={showSecondWindow}
+          onRevealSecondWindow={onRevealSecondWindow}
+        />
 
         <Field
           label="Pilih dari Katalog Add-On"
@@ -1555,6 +1743,8 @@ function PaymentSheet({
   reservationId,
   otaName,
   defaultWindow,
+  showSecondWindow,
+  onRevealSecondWindow,
   folioA,
   folioB,
 }: {
@@ -1563,6 +1753,8 @@ function PaymentSheet({
   reservationId: string;
   otaName: string | null;
   defaultWindow: FolioWindow;
+  showSecondWindow: boolean;
+  onRevealSecondWindow: () => void;
   folioA: FolioWindowSummary;
   folioB: FolioWindowSummary;
 }) {
@@ -1586,7 +1778,12 @@ function PaymentSheet({
         <input type="hidden" name="method" value={method} />
         <input type="hidden" name="folioWindow" value={window} />
 
-        <WindowSelector value={window} onChange={setWindow} />
+        <WindowSelector
+          value={window}
+          onChange={setWindow}
+          showSecondWindow={showSecondWindow}
+          onRevealSecondWindow={onRevealSecondWindow}
+        />
 
         <div>
           <span className={labelClass}>Metode</span>
@@ -1641,7 +1838,7 @@ function PaymentSheet({
           <input className={inputClass} name="notes" placeholder="Opsional" />
         </Field>
         <div className="rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
-          Sisa Folio {window} {formatIDR(balanceDue)} • pembayaran tunai terhubung ke shift aktif.
+          Sisa {WINDOW_NAME[window]} {formatIDR(balanceDue)} • pembayaran tunai terhubung ke shift aktif.
         </div>
       </ActionForm>
     </BottomSheet>

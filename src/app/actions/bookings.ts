@@ -9,7 +9,6 @@ import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { saveGuestIdCard } from "@/lib/guest-id";
 import { can } from "@/lib/permissions";
-import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
@@ -48,9 +47,44 @@ function readFolioWindow(formData: FormData): FolioWindow {
   return readText(formData, "folioWindow") === "B" ? "B" : "A";
 }
 
+const FOLIO_WINDOW_LABEL: Record<FolioWindow, string> = {
+  A: "Folio Utama",
+  B: "Folio Kedua",
+};
+
 function postingErrorMessage(message: string): string {
   return message.includes("POSTING_DATE_LOCKED")
     ? "POSTING_DATE_LOCKED: posting tanggal lalu atau shift terverifikasi tidak dapat diubah."
+    : message;
+}
+
+type ServerSupabase = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+// Folio Utama/Kedua moves only flip folio_window, which the v1.9.3 triggers
+// exempt from the posting-date and verified-shift locks. Check-out still locks
+// the whole folio, so both move actions share this guard.
+async function folioMoveBlockedReason(
+  supabase: ServerSupabase,
+  propertyId: string,
+  reservationId: string | null,
+): Promise<string | null> {
+  if (!reservationId) return "Reservasi tidak ditemukan.";
+  const { data } = await supabase
+    .from("reservations")
+    .select("status")
+    .eq("id", reservationId)
+    .eq("property_id", propertyId)
+    .maybeSingle();
+  if (!data) return "Reservasi tidak ditemukan.";
+  if (data.status === "CHECKED_OUT") {
+    return "Reservasi sudah check-out. Tagihan dan pembayaran tidak dapat dipindah antar folio.";
+  }
+  return null;
+}
+
+function folioMoveError(message: string): string {
+  return message.includes("POSTING_DATE_LOCKED")
+    ? "POSTING_DATE_LOCKED: pemindahan folio ditolak. Pastikan reservasi belum check-out dan hanya folio yang berubah."
     : message;
 }
 
@@ -486,7 +520,7 @@ export async function checkOut(_prev: ActionState, formData: FormData): Promise<
   if (balanceDue > 0) {
     return {
       ok: false,
-      message: `Sisa tagihan ${formatIDR(balanceDue)} belum lunas. Lunasi Folio A & Folio B, atau gunakan Force Check-Out (Tagihan Gantung).`,
+      message: `Sisa tagihan ${formatIDR(balanceDue)} belum lunas. Lunasi Folio Utama & Folio Kedua, atau gunakan Force Check-Out (Tagihan Gantung).`,
     };
   }
 
@@ -786,7 +820,7 @@ export async function addCharge(_prev: ActionState, formData: FormData): Promise
   if (error) return { ok: false, message: postingErrorMessage(error.message) };
 
   revalidateStay(reservationId);
-  return { ok: true, message: `${description} posted to Folio ${folioWindow}.` };
+  return { ok: true, message: `${description} diposting ke ${FOLIO_WINDOW_LABEL[folioWindow]}.` };
 }
 
 export async function recordPayment(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -949,47 +983,94 @@ export async function searchGuests(rawQuery: string): Promise<GuestMatch[]> {
   }));
 }
 
-export async function moveCharge(_prev: ActionState, formData: FormData): Promise<ActionState> {
+export async function moveFolioCharge(
+  chargeId: string,
+  targetWindow: FolioWindow,
+): Promise<ActionState> {
   const ctx = await actionContext("fo.actions");
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
-  const chargeId = readText(formData, "chargeId");
-  const reservationId = readText(formData, "reservationId");
-  const target: FolioWindow = readText(formData, "folioWindow") === "B" ? "B" : "A";
-  if (!chargeId) return { ok: false, message: "Charge not found." };
+  if (!chargeId) return { ok: false, message: "Tagihan tidak ditemukan." };
 
   const { data: charge } = await supabase
     .from("folio_charges")
-    .select("id, reservation_id, business_date, created_at, folio_window")
+    .select("id, reservation_id, folio_window")
     .eq("id", chargeId)
     .eq("property_id", viewer.property.id)
     .maybeSingle();
-  if (!charge) return { ok: false, message: "Charge not found." };
-
-  const businessDate =
-    viewer.property.current_business_date || todayInTz(viewer.property.timezone);
-  const chargeBusinessDate =
-    (charge.business_date as string | null) ??
-    postingDateOf(charge.created_at as string, viewer.property.timezone);
-  if (isPostingLocked(chargeBusinessDate, businessDate)) {
-    return { ok: false, message: "POSTING_DATE_LOCKED: tagihan hari lalu atau shift terverifikasi tidak dapat dipindah." };
+  if (!charge) return { ok: false, message: "Tagihan tidak ditemukan." };
+  if (charge.folio_window === targetWindow) {
+    return { ok: true, message: `Tagihan sudah berada di ${FOLIO_WINDOW_LABEL[targetWindow]}.` };
   }
+
+  const blocked = await folioMoveBlockedReason(
+    supabase,
+    viewer.property.id,
+    charge.reservation_id as string | null,
+  );
+  if (blocked) return { ok: false, message: blocked };
 
   const { error } = await supabase
     .from("folio_charges")
-    .update({ folio_window: target })
+    .update({ folio_window: targetWindow })
     .eq("id", chargeId)
     .eq("property_id", viewer.property.id);
-  if (error) {
-    if (error.message.includes("POSTING_DATE_LOCKED")) {
-      return { ok: false, message: "POSTING_DATE_LOCKED: tagihan terkunci oleh Posting Date Lock." };
-    }
-    return { ok: false, message: error.message };
+
+  revalidateStay(charge.reservation_id as string);
+  if (error) return { ok: false, message: folioMoveError(error.message) };
+  return { ok: true, message: `Tagihan dipindah ke ${FOLIO_WINDOW_LABEL[targetWindow]}.` };
+}
+
+export async function moveFolioPayment(
+  paymentId: string,
+  targetWindow: FolioWindow,
+): Promise<ActionState> {
+  const ctx = await actionContext("fo.actions");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  if (!paymentId) return { ok: false, message: "Pembayaran tidak ditemukan." };
+
+  const { data: payment } = await supabase
+    .from("payments")
+    .select("id, reservation_id, folio_window, method")
+    .eq("id", paymentId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!payment) return { ok: false, message: "Pembayaran tidak ditemukan." };
+  if (payment.method === "OTA_COLLECT") {
+    return { ok: false, message: "Pembayaran OTA Collect terkunci di Folio Utama." };
+  }
+  if (payment.folio_window === targetWindow) {
+    return { ok: true, message: `Pembayaran sudah berada di ${FOLIO_WINDOW_LABEL[targetWindow]}.` };
   }
 
-  revalidateStay((charge.reservation_id as string) || reservationId);
-  return { ok: true, message: `Tagihan dipindah ke Folio ${target}.` };
+  const blocked = await folioMoveBlockedReason(
+    supabase,
+    viewer.property.id,
+    payment.reservation_id as string | null,
+  );
+  if (blocked) return { ok: false, message: blocked };
+
+  const { error } = await supabase
+    .from("payments")
+    .update({ folio_window: targetWindow })
+    .eq("id", paymentId)
+    .eq("property_id", viewer.property.id);
+
+  revalidateStay(payment.reservation_id as string);
+  if (error) return { ok: false, message: folioMoveError(error.message) };
+  return { ok: true, message: `Pembayaran dipindah ke ${FOLIO_WINDOW_LABEL[targetWindow]}.` };
+}
+
+// FormData wrappers so the folio rows can submit the move as a one-click form.
+export async function moveCharge(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return moveFolioCharge(readText(formData, "chargeId"), readFolioWindow(formData));
+}
+
+export async function movePayment(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return moveFolioPayment(readText(formData, "paymentId"), readFolioWindow(formData));
 }
 
 export async function forceCheckOut(_prev: ActionState, formData: FormData): Promise<ActionState> {
