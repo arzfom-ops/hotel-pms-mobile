@@ -19,6 +19,7 @@ function revalidateFinance() {
   revalidatePath("/dashboard");
   revalidatePath("/rooms");
   revalidatePath("/reports");
+  revalidatePath("/reservations", "layout");
 }
 
 export async function runNightAudit(_prev: ActionState, _formData: FormData): Promise<ActionState> {
@@ -148,19 +149,20 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
 
   const counts: Record<string, number> = {};
   let countedTotal = 0;
-  let hasDenominationInput = formData.has("coins");
   for (const value of DENOMINATION_VALUES) {
-    const field = `denom_${value}`;
-    if (formData.has(field)) hasDenominationInput = true;
-    const quantity = Math.max(0, Math.floor(readNumber(formData, field, 0)));
+    const quantity = Math.max(0, Math.floor(readNumber(formData, `denom_${value}`, 0)));
     counts[String(value)] = quantity;
     countedTotal += value * quantity;
   }
   const coins = Math.max(0, readNumber(formData, "coins", 0));
   const countedCash = roundMoney(countedTotal + coins);
-  const actualCash = hasDenominationInput
-    ? countedCash
-    : Math.max(0, readNumber(formData, "actualCash", 0));
+  // Fast count mode posts the drawer total directly; the optional denomination
+  // calculator only refines the same number, so neither path is required.
+  const postedCash = formData.has("actualCash")
+    ? Math.max(0, roundMoney(readNumber(formData, "actualCash", 0)))
+    : 0;
+  const actualCash = postedCash > 0 ? postedCash : countedCash;
+  const usesDenominations = countedCash > 0;
 
   const { data: paymentRows } = await supabase
     .from("payments")
@@ -189,7 +191,7 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
       expected_transfer: roundMoney(totals.TRANSFER),
       expected_edc: roundMoney(totals.EDC),
       variance,
-      denominations: { counts, coins, total: actualCash },
+      denominations: usesDenominations ? { counts, coins, total: actualCash } : { total: actualCash },
       status: "PENDING_VERIFICATION",
       closing_notes: closingNotes || null,
     })

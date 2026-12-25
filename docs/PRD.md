@@ -522,7 +522,7 @@ availability(room_type, new_check_in, new_check_out) =
 `action_type = 'RATE_OVERRIDE'` when `room_rate` changed, otherwise `'EDIT_RESERVATION'`.
 `ROOM_MOVE` is written by the room-move RPC. Logs are append-only: there is no update or delete path.
 
-### v1.8 — e-KTP Scanner, Local OCR Auto-Fill & Compressed Private KTP Storage (Current Release)
+### v1.8 — e-KTP Scanner, Local OCR Auto-Fill & Compressed Private KTP Storage (Previous Release)
 
 Release v1.8 turns the front-desk camera into a data-entry device. Reception scans an Indonesian
 e-KTP (or a passport) with a phone camera, a desktop webcam, or a photo from the gallery — including
@@ -587,6 +587,47 @@ Rules:
 - Guest de-duplication from a scan uses the same `searchGuests()` path as manual GCF search.
 
 ---
+
+### v1.8.3 — Simplified Cashier Shift UX & Header Quick Access (Current Release)
+
+Release v1.8.3 removes the ceremony from the two daily cashier actions. Opening a shift now needs only
+the physical petty-cash count; closing a shift accepts one large **Total Uang Fisik di Laci** number,
+with the denomination calculator demoted to an optional accordion. The shift state is also reachable
+from every screen through a status pill in the mobile header and the desktop topbar. There is **no
+database migration**: the `shifts` schema, the Blind Count rule, the `OPEN` → `PENDING_VERIFICATION` →
+`VERIFIED` verification flow, the Posting Date Lock, and the v1.7.1 QRIS / Transfer / EDC
+reconciliation are unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 53 | **Manual Petty Cash on Open Shift** | **Buka Shift Kasir** keeps one required field, **Modal Kasir / Petty Cash Float**, always empty when the sheet opens so the incoming cashier must count the drawer (never pre-filled from the previous shift). The shift type is still auto-detected from the property timezone (`MORNING` 06:00–14:59, `AFTERNOON` 15:00–22:59, `NIGHT` 23:00–05:59, with a `LONG_SHIFT` override), and a single tap on **Mulai Shift** opens the shift. |
+| 54 | **One-Field Close Shift (Fast Mode)** | **Tutup Shift & Serah Terima Kas** opens in fast mode: a single large, focused numeric field **Total Uang Fisik di Laci** accepting `1.250.000` style input. Staff type the counted total, answer nothing else, and submit in seconds. |
+| 55 | **Optional Denomination Calculator** | The eight note rows (100000…500) plus **Uang Koin / Receh Lainnya** now live behind the collapsed **Hitung per Pecahan** toggle. When it holds values, its sum auto-fills the total field (`Otomatis dari kalkulator pecahan di bawah`) and the `denominations` JSONB snapshot is written; when it stays collapsed, the typed total posts alone with `denominations = { total }`. |
+| 56 | **3-Number Handover Summary** | Immediately above the submit button: **Uang Fisik di Laci** (`actual_cash`), **Tinggal di Laci (Modal)** (`cash_float`), **Masuk Amplop Setoran** (`cash_drop = max(0, actual_cash - cash_float)`). Blind Count still hides `expected_cash` and cash sales until submission, the red warning replaces the envelope with Rp 0 when counted cash is below the float, and **Salin Ringkasan WA** is unchanged. |
+| 57 | **Shift Badge in Header & Desktop Topbar** | Staff with `fo.actions` or `finance` see a compact status pill — green **Shift Pagi / Shift Sore / Shift Malam** when a shift is `OPEN`, red **Belum Buka Shift** when none is. Tapping it opens **Tutup Shift** or **Buka Shift** directly, from Today, Rooms, or Folio, and the pill refreshes as soon as the action succeeds. |
+
+#### Close shift payload — exact rules
+
+```
+fast mode (calculator collapsed)
+  actual_cash   = typed Total Uang Fisik di Laci
+  denominations = { total: actual_cash }
+
+count mode (calculator expanded with values)
+  actual_cash   = Σ(nominal × qty) for 100000…500 + Uang Koin / Receh Lainnya
+                  (mirrored into the Total Uang Fisik di Laci field)
+  denominations = { counts: { "100000": 20, "50000": 12, … }, coins, total: actual_cash }
+
+cash_drop       = max(0, actual_cash - cash_float)
+expected_cash   = cash_float + Σ payments.amount WHERE method = 'CASH'   (server-side, after submit)
+variance        = actual_cash - expected_cash
+expected_qris / expected_transfer / expected_edc                          (unchanged)
+```
+
+- Both modes are valid submissions: the denomination fields are optional and are never required to
+  close a shift.
+- The calculator's sum is authoritative while it holds values; emptying every denomination returns the
+  total field to direct typing.
 
 ## 2. Roles & Permissions
 
@@ -1084,6 +1125,34 @@ inside **Informasi Tamu** (new reservation) and **Profil Tamu** (edit reservatio
 - **Graceful degradation** — an unreadable photo or an OCR failure never blocks the reservation: the
   photo is still attached and uploaded, and staff completes the fields manually.
 
+### 4.13 Release v1.8.3 (Simplified Cashier Shift UX & Header Quick Access)
+
+Cashier ergonomics only. No schema change, no new permission, and no change to the money maths.
+
+- **Components** — the shift sheets moved to `src/components/finance/` (`open-shift-sheet.tsx`,
+  `close-shift-sheet.tsx`, `shift-summary-button.tsx`) so the app shell can reuse them, and
+  `src/lib/shift.ts` holds the shared float / cash-drop / WhatsApp summary helpers.
+- **Open shift** — one required `cashFloat` input, cleared every time the sheet opens. The detected
+  `shiftType` travels as a hidden field together with the manual `LONG_SHIFT` override.
+- **Close shift** — `totalInput` is the single source of truth. The calculator's sum mirrors into it
+  while at least one denomination is filled and the field turns read-only with the hint
+  **Otomatis dari kalkulator pecahan di bawah**; clearing every denomination returns control to the
+  keyboard. The sheet resets its state on open and on `shift.id` change.
+- **Server action** — `closeShift()` prefers the posted `actualCash` and falls back to the
+  denomination sum, so fast mode and count mode both persist the same `actual_cash`, `cash_drop`,
+  `variance`, and non-cash totals. `denominations` is written as `{ total }` when no notes were
+  counted, keeping the column shape valid.
+- **Header quick access** — `AppHeader` (mobile `< 1024px`) and `DesktopTopbar` (`>= 1024px`) render
+  `ShiftStatusPill` when the viewer has `fo.actions` or `finance`. The sheets are mounted through
+  `createPortal(document.body)` so the fixed header's `backdrop-blur` cannot clip them, and
+  `router.refresh()` re-reads the shift state after a successful open or close.
+- **Layout data** — `getShiftQuickAccess(viewer)` reads the single `OPEN` shift of the property (plus
+  the opener's name) with one lightweight query instead of loading the whole dataset.
+- **Mobile header** — two compact rows (property/title with notification + avatar, then business date
+  + shift pill); the main content top offset moved from `4.5rem` to `6.5rem` to match.
+- **Revalidation** — shift actions now also revalidate the folio routes (`/reservations` layout), so a
+  handover started from Folio updates on return.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1137,7 +1206,7 @@ inside **Informasi Tamu** (new reservation) and **Profil Tamu** (edit reservatio
 
 ---
 
-## 7. Out of Scope for v1.7 – v1.8
+## 7. Out of Scope for v1.7 – v1.8.3
 
 - Automatic WhatsApp delivery through the WhatsApp Business API. v1.6 copies a formatted booking
   confirmation and shift summary to the clipboard; the cashier still pastes and sends it.
@@ -1178,3 +1247,9 @@ inside **Informasi Tamu** (new reservation) and **Profil Tamu** (edit reservatio
   a future release adds retention rules.
 - Public or long-lived KTP links, and any KTP data in WhatsApp messages, invoices, receipts, or CSV
   exports. Access is limited to a 5-minute signed URL inside the folio screen.
+- Automatic shift open / close on a schedule, on first payment, or on Night Audit. The header pill is a
+  shortcut to the same manual, audited actions.
+- Voice input or photo/OCR counting of the cash drawer. The total is still typed directly or counted
+  per denomination.
+- Per-denomination reconciliation for non-cash methods. QRIS, Transfer, and EDC stay captured as shift
+  totals and are verified by Finance.

@@ -41,6 +41,7 @@ import type {
 } from "./types";
 import type { DashboardFilters } from "./selectors";
 import type { Viewer } from "./auth";
+import type { ShiftQuickAccess } from "./shift";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
 
@@ -238,6 +239,42 @@ export async function getFolio(viewer: Viewer, reservationId: string): Promise<F
 export async function getFinance(viewer: Viewer): Promise<FinanceData> {
   const dataset = await loadDataset(viewer);
   return buildFinance(dataset, viewer.permissions);
+}
+
+export async function getShiftQuickAccess(viewer: Viewer): Promise<ShiftQuickAccess> {
+  if (viewer.isDemo || !isSupabaseConfigured()) {
+    const dataset = demoDataset();
+    const activeShift = dataset.shifts.find((shift) => shift.status === "OPEN") ?? null;
+    const opener = activeShift?.opened_by
+      ? dataset.staff.find((member) => member.id === activeShift.opened_by)
+      : undefined;
+    return {
+      activeShift,
+      cashierName: opener?.full_name ?? dataset.currentStaff.full_name,
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase
+    .from("shifts")
+    .select("*")
+    .eq("property_id", viewer.property.id)
+    .eq("status", "OPEN")
+    .order("opened_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const activeShift = (data as Shift | null) ?? null;
+  let cashierName = viewer.staff.full_name;
+  if (activeShift?.opened_by && activeShift.opened_by !== viewer.staff.id) {
+    const { data: opener } = await supabase
+      .from("staff")
+      .select("full_name")
+      .eq("id", activeShift.opened_by)
+      .maybeSingle();
+    if (opener?.full_name) cashierName = opener.full_name as string;
+  }
+  return { activeShift, cashierName };
 }
 
 export async function getSettings(viewer: Viewer): Promise<SettingsData> {
