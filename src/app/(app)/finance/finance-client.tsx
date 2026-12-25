@@ -27,7 +27,9 @@ import { formatDate, formatDateTime, formatIDR, formatTime, shiftTypeLabel } fro
 import type { FinanceData, Shift } from "@/lib/types";
 import { recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
 import { NightAuditPanel } from "./night-audit-panel";
-import { CloseShiftSheet, OpenShiftSheet, ShiftSummaryButton } from "./shift-handover";
+import { CloseShiftSheet } from "@/components/finance/close-shift-sheet";
+import { OpenShiftSheet } from "@/components/finance/open-shift-sheet";
+import { ShiftSummaryButton } from "@/components/finance/shift-summary-button";
 
 type Tab = "shift" | "ota" | "hanging" | "night";
 
@@ -828,7 +830,6 @@ export function FinanceClient({ data }: { data: FinanceData }) {
         staffName={data.currentStaffName}
         businessDate={data.currentBusinessDate}
         timezone={data.propertyTimezone}
-        autoShiftType={data.autoShiftType}
       />
 
       {data.activeShift ? (

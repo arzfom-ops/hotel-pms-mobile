@@ -4,7 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
 import { initials } from "@/lib/format";
+import type { ShiftQuickAccess } from "@/lib/shift";
 import { BusinessDateBadge } from "@/components/shell/business-date-badge";
+import { ShiftStatusPill } from "@/components/shell/shift-status-pill";
 
 const TITLES: { match: string; title: string }[] = [
   { match: "/rooms", title: "Rooms" },
@@ -20,12 +22,16 @@ export function AppHeader({
   staffName,
   businessDate,
   wallClockDate,
+  timezone,
+  shiftAccess = null,
   unread = true,
 }: {
   propertyName: string;
   staffName: string;
   businessDate: string;
   wallClockDate: string;
+  timezone: string;
+  shiftAccess?: ShiftQuickAccess | null;
   unread?: boolean;
 }) {
   const pathname = usePathname();
@@ -33,15 +39,12 @@ export function AppHeader({
 
   return (
     <header className="fixed left-1/2 top-0 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/90 pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:hidden">
-      <div className="flex h-16 items-center justify-between px-margin-mobile">
-        <div className="flex min-w-0 flex-col pr-space-sm">
+      <div className="flex h-14 items-center justify-between gap-space-sm px-margin-mobile">
+        <div className="flex min-w-0 flex-col justify-center">
           <span className="truncate text-label-sm uppercase tracking-wider text-on-surface-variant">
             {propertyName}
           </span>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h1 className="truncate text-headline-sm text-on-surface">{title}</h1>
-            <BusinessDateBadge businessDate={businessDate} wallClockDate={wallClockDate} />
-          </div>
+          <h1 className="truncate text-headline-sm text-on-surface">{title}</h1>
         </div>
         <div className="flex flex-shrink-0 items-center gap-space-xs">
           <Link
@@ -61,6 +64,18 @@ export function AppHeader({
             {initials(staffName)}
           </div>
         </div>
+      </div>
+      <div className="flex items-center justify-between gap-space-xs px-margin-mobile pb-2">
+        <BusinessDateBadge businessDate={businessDate} wallClockDate={wallClockDate} />
+        {shiftAccess ? (
+          <ShiftStatusPill
+            access={shiftAccess}
+            staffName={staffName}
+            businessDate={businessDate}
+            timezone={timezone}
+            variant="mobile"
+          />
+        ) : null}
       </div>
     </header>
   );
