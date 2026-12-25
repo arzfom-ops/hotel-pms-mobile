@@ -10,9 +10,9 @@ import type { FolioData, FolioWindow, Payment } from "@/lib/types";
 export type InvoiceScope = FolioWindow | "ALL";
 
 const SCOPE_LABEL: Record<InvoiceScope, string> = {
-  A: "Folio A (Utama / Perusahaan)",
-  B: "Folio B (Pribadi)",
-  ALL: "Gabungan (Folio A + B)",
+  A: "Folio Utama",
+  B: "Folio Kedua",
+  ALL: "Gabungan (Utama + Kedua)",
 };
 
 const METHOD_LABEL: Record<string, string> = {
@@ -354,11 +354,14 @@ export function InvoiceSheet({
   onClose,
   folio,
   signatureUrl,
+  showSecondWindow = true,
 }: {
   open: boolean;
   onClose: () => void;
   folio: FolioData;
   signatureUrl?: string | null;
+  /** Folio Kedua is only printable once it exists on screen. */
+  showSecondWindow?: boolean;
 }) {
   const [scope, setScope] = useState<InvoiceScope>("A");
   const [includeProforma, setIncludeProforma] = useState(false);
@@ -418,7 +421,10 @@ export function InvoiceSheet({
             <div className="mb-space-sm space-y-2">
               <span className="block text-label-md text-on-surface-variant">Scope invoice</span>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                {(["A", "B", "ALL"] as InvoiceScope[]).map((option) => (
+                {(showSecondWindow
+                  ? (["A", "B", "ALL"] as InvoiceScope[])
+                  : (["A", "ALL"] as InvoiceScope[])
+                ).map((option) => (
                   <button
                     key={option}
                     type="button"
@@ -452,7 +458,7 @@ export function InvoiceSheet({
                   Sertakan Estimasi Malam Belum Terposting (Pro-Forma / SPPD)
                   <span className="block text-label-sm text-on-surface-variant">
                     {scope === "B"
-                      ? "Malam kamar berada di Folio A, jadi pro-forma tidak berlaku untuk Folio B."
+                      ? "Malam kamar berada di Folio Utama, jadi pro-forma tidak berlaku untuk Folio Kedua."
                       : "Hanya untuk dokumen cetak. Tidak membuat baris folio_charges dan tidak mengganggu Night Audit."}
                   </span>
                 </span>

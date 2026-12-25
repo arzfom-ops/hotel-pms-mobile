@@ -693,7 +693,7 @@ checkIn(reservationId)
 - The QR token is single-use: a successful signature burns both `signature_token` and
   `signature_token_expires_at`, so the link cannot be replayed.
 
-### v1.9.2 — Transparent Cashier Shift Reconciliation (Current Release)
+### v1.9.2 — Transparent Cashier Shift Reconciliation (Previous Release)
 
 Release v1.9.2 replaces the cashier **Blind Count** screen with a transparent reconciliation sheet.
 The cashier now sees the system reference for the shift — petty-cash float, cash sales recorded in
@@ -733,6 +733,58 @@ cash_drop             = max(0, actual_cash - cash_float)
   **Masuk Amplop Setoran**) plus **Tutup Shift & Setor ke Finance** are unchanged.
 - The below-float warning remains as the fallback for the rare case where the live reference cannot
   be loaded, so an envelope of `Rp 0` is still explained.
+
+### v1.9.3 — Folio Utama & Folio Kedua Dynamic UX + Move Charges & Payments (Current Release)
+
+Release v1.9.3 keeps the split-bill engine exactly as it is — the database still stores
+`folio_window = 'A'` and `'B'`, so Night Audit, reports, and existing rows stay 100% compatible — and
+fixes the cashier experience around it. The stored values `'A'` and `'B'` are now labelled **Folio
+Utama** and **Folio Kedua** everywhere. **Folio Kedua is created on demand**: a reservation without
+any `'B'` charge or payment shows only **Folio Utama** plus a compact **+ Folio Kedua** button, and a
+subtle **×** closes Folio Kedua again once it is empty. Both **tagihan** (`folio_charges`) and
+**pembayaran** (`payments`) can be moved between the two folios with one click, which needed a
+migration that separates the verified-shift lock from the posting-date lock.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 69 | **Folio Utama / Folio Kedua labels** | `FOLIO_WINDOW_LABEL` (`'A'` → *Folio Utama*, `'B'` → *Folio Kedua*) lives in `src/app/actions/bookings.ts` and `WINDOW_NAME` in `folio-client.tsx`. The folio tab strip, KPI cards, `AddOnSheet`, `PaymentSheet`, `PaymentReceiptSheet`, the invoice scope picker (`SCOPE_LABEL`: *Folio Utama* / *Folio Kedua* / *Gabungan (Utama + Kedua)*), and the printed document header all use the same two names. |
+| 70 | **Dynamic Folio Kedua visibility** | `showFolioB = folioBChargeCount + folioBPaymentCount > 0 || revealed`. While hidden, the KPI row renders **Folio Utama** + a dashed **+ Folio Kedua** button and the tab strip renders **Folio Utama** + a dashed **+ Folio Kedua / Opsional** button. Clicking either one sets local state, switches the active window to *Folio Kedua*, and instantly enables the *Folio Kedua* target inside **Tambah Tagihan** and **Catat Bayar**. A reservation that already has any `'B'` row always shows the tab. |
+| 71 | **Close Folio Kedua (×)** | The *Folio Kedua* tab carries a **×** button. It is enabled only when Folio Kedua holds 0 charges and 0 payments; clicking it hides the folio and returns focus to *Folio Utama*. With any item inside, the button is disabled and its tooltip reads *Pindahkan semua item ke Folio Utama terlebih dahulu*. If the last item is moved out, an effect drops the active window back to *Folio Utama*. |
+| 72 | **Move charges & payments both ways** | `moveFolioCharge(chargeId, targetWindow)` and the new `moveFolioPayment(paymentId, targetWindow)` in `src/app/actions/bookings.ts` both require `fo.actions`, verify `property_id = current_property_id()`, and refuse a `CHECKED_OUT` reservation with *Reservasi sudah check-out, item folio tidak bisa dipindah.* `moveFolioPayment` rejects `OTA_COLLECT` with *Pembayaran OTA Collect terkunci di Folio Utama.* Every charge row and every movable payment row renders a compact `↔ Pindah ke Folio Kedua` / `↔ Pindah ke Folio Utama` button; `OTA_COLLECT` rows show a locked **OTA** chip instead, and all move buttons disappear for `CHECKED_OUT`. |
+| 73 | **Per-folio balances & invoices** | Totals stay per window (`Total Tagihan`, `Total Bayar`, `Sisa Tagihan` for Utama and Kedua) with **Total Sisa** = Utama + Kedua. The invoice scope picker only offers *Folio Kedua* once the folio exists (`showSecondWindow`), and a `'B'` invoice prints `INV-…-B` with only the `'B'` lines. |
+
+Schema changes shipped with v1.9.3 (`supabase/migrations/0014_folio_window_move_and_lock_fix.sql`):
+
+- `public.enforce_verified_shift_lock()` becomes its own trigger function, attached to `public.payments`
+  only, so `folio_charges` never references `new.shift_id` / `old.shift_id`.
+  `public.enforce_posting_date_lock()` stays on both `folio_charges` and `payments`.
+- `public.payments.folio_window` is added idempotently as `TEXT NOT NULL DEFAULT 'A'` with
+  `CHECK (folio_window IN ('A', 'B'))` plus `payments_window_idx (reservation_id, folio_window)`.
+- The migration ends with `NOTIFY pgrst, 'reload schema';`.
+
+#### Folio-window-only move exemption — exact rules
+
+```
+UPDATE folio_charges
+  if property_id, reservation_id, category, description, quantity, unit_price, amount,
+     tax_amount, business_date, is_room_night_charge are all IS NOT DISTINCT FROM OLD
+     (i.e. only folio_window changed)
+    and parent reservation.status <> 'CHECKED_OUT'
+  then allow, even when business_date < current_business_date
+
+UPDATE payments
+  if property_id, reservation_id, method, amount, shift_id, business_date, reference
+     are all IS NOT DISTINCT FROM OLD (i.e. only folio_window changed)
+    and old.method <> 'OTA_COLLECT'
+    and parent reservation.status <> 'CHECKED_OUT'
+  then allow, even when business_date < current_business_date or the shift is 'VERIFIED'
+```
+
+- Any other edit to a locked row still returns `POSTING_DATE_LOCKED`, which the server actions map to
+  the Indonesian message shown in the UI.
+- `OTA_COLLECT` rows are therefore locked to Folio Utama at both layers (action message + trigger).
+- The checked-out reservation guard is enforced twice: the server action returns an Indonesian error
+  and the UI removes the move buttons entirely.
 
 ## 2. Roles & Permissions
 
@@ -785,17 +837,20 @@ current_business_date ──▶ Night Audit ──▶ room night charges ──�
 
 ### 3.2 Reservation → folio (split bill)
 
-1. A booking creates the `ROOM` charge in **Folio A** and an optional deposit payment.
-2. Add-on charges default to **Folio B** (pribadi) and can be posted to either window.
-3. Payments are recorded against a chosen window.
+1. A booking creates the `ROOM` charge in **Folio Utama** (`folio_window = 'A'`) and an optional
+   deposit payment.
+2. Add-on charges default to **Folio Kedua** (`'B'`) and can be posted to either window.
+3. Payments are recorded against a chosen window. Folio Kedua only appears once it is needed (any
+   `'B'` charge or payment, or an explicit **+ Folio Kedua** click).
 4. Each window computes its own subtotal, credits, and remaining balance; the folio header shows
-   `Folio A balance`, `Folio B balance`, and `Total Sisa = A + B`.
-5. Any charge can be moved A↔B with `Pindah ke Folio B` / `Pindah ke Folio A` while the posting is
-   not locked.
+   `Sisa Folio Utama`, `Sisa Folio Kedua`, and `Total Sisa = Utama + Kedua`.
+5. Any charge **or payment** can be moved between windows with `Pindah ke Folio Kedua` /
+   `Pindah ke Folio Utama` until Check-Out — including rows whose business date is already locked,
+   except `OTA_COLLECT` payments.
 
 ### 3.3 Check-out lock → Tagihan Gantung → housekeeping
 
-1. Standard check-out calculates `total = Folio A balance + Folio B balance`.
+1. Standard check-out calculates `total = Sisa Folio Utama + Sisa Folio Kedua`.
 2. If `total > 0`, the Check-Out button is disabled and the UI shows
    `Sisa tagihan Rp X belum lunas`.
 3. Owner / `settings.manage` may use **Force Check-Out (Tagihan Gantung)** with a mandatory reason.
@@ -954,13 +1009,21 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - Blacklist toggle is available on the Guest Folio for Owner / `settings.manage`; enabling requires
   a reason; disabling clears the reason.
 
-### 4.2 Split Bill (Folio A / Folio B)
+### 4.2 Split Bill (Folio Utama / Folio Kedua)
 
-- Two tabs/sections: **Folio A (Utama / Kamar & Sponsor)** and **Folio B (Pribadi / Add-on)**.
-- Each tab shows its own subtotal, payment list, and remaining balance.
-- One-click move per charge row, disabled when the posting is locked.
-- New charge and payment sheets include a target-window selector.
-- The top summary always shows both balances and the combined total.
+- Two windows stored as `folio_window = 'A'` and `'B'`, labelled **Folio Utama**
+  (kamar & sponsor) and **Folio Kedua** (pribadi / add-on).
+- Each window shows its own subtotal, payment list, and remaining balance; **Total Sisa** is the sum
+  of both.
+- **Folio Kedua is dynamic**: it is hidden (only a compact **+ Folio Kedua** button is rendered) while
+  the reservation has no `'B'` charge and no `'B'` payment, and it appears automatically as soon as
+  one exists. The **×** on the *Folio Kedua* tab closes an empty folio and is disabled — with the hint
+  *Pindahkan semua item ke Folio Utama terlebih dahulu* — while any item remains.
+- One-click move per charge **and** per payment row (`Pindah ke Folio Kedua` / `Pindah ke Folio
+  Utama`), hidden for `CHECKED_OUT` reservations. `OTA_COLLECT` payments are locked to Folio Utama.
+- Posting-date-locked rows may still be moved between folios before Check-Out (v1.9.3 exemption).
+- New charge and payment sheets include a target-window selector that only offers *Folio Kedua* once
+  it is visible.
 
 ### 4.3 Check-Out Lock, Force Check-Out, Posting Date Lock
 
@@ -970,7 +1033,9 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - Mandatory `force_checkout_reason`; saves actor and timestamp; room → `DIRTY`.
 - Finance **Tagihan Gantung** tab lists unpaid checked-out reservations with reason and
   **Catat Pembayaran** (partial or full, amount cannot exceed the outstanding balance).
-- Locked charges/payments show a lock icon and no edit/delete/move controls.
+- Locked charges/payments show a lock icon and no edit/delete controls. Since v1.9.3 the
+  folio-window move control stays available until Check-Out, because moving a row between
+  Folio Utama and Folio Kedua does not change any money field or the business date.
 
 ### 4.4 Meal Plan & VHP Inclusive Split
 
@@ -1298,6 +1363,28 @@ Cashier visibility only. No schema change, no new permission, and no change to t
 - **`/finance` copy** — the Active Shift cards (mobile + desktop) now lead with **Rekonsiliasi Kas
   Transparan**, and the desktop subtitle no longer mentions blind count.
 
+### 4.15 Release v1.9.3 (Folio Utama & Folio Kedua Dynamic UX + Move Charges & Payments)
+
+Split-bill usability only. The money maths, Night Audit, and reports are untouched: the database keeps
+`'A'` / `'B'`, only the labels and the move paths changed.
+
+- **Migration** — `0014_folio_window_move_and_lock_fix.sql` is idempotent: it (re)creates
+  `enforce_verified_shift_lock()` on `payments` only, keeps `enforce_posting_date_lock()` on
+  `folio_charges` and `payments`, adds `payments.folio_window` with the `A`/`B` check when missing,
+  and finishes with `NOTIFY pgrst, 'reload schema';`.
+- **Move exemption** — both lock functions compare `OLD` vs `NEW` field by field; when only
+  `folio_window` differs and the parent reservation is not `CHECKED_OUT`, the update is allowed even
+  for a past business date or a `VERIFIED` shift. `OTA_COLLECT` payments are excluded.
+- **Server actions** — `moveFolioCharge()` was kept and `moveFolioPayment()` added, both gated by
+  `fo.actions`, property-scoped, `CHECKED_OUT`-blocked, and revalidating the folio routes.
+- **Labels** — `FOLIO_WINDOW_LABEL` / `WINDOW_NAME` / `SCOPE_LABEL` use *Folio Utama* and *Folio
+  Kedua*; `postingErrorMessage()` maps `POSTING_DATE_LOCKED` to a readable Indonesian sentence.
+- **Dynamic UI** — `showFolioB` is derived from the per-window charge/payment counts plus local
+  `folioBRevealed` state, so the **+ Folio Kedua** button, the tab strip, the KPI row, the target
+  selectors in both sheets, and the invoice scope picker all appear together.
+- **Close Folio Kedua** — the `×` is enabled only when both counts are 0; otherwise it is disabled
+  with the tooltip *Pindahkan semua item ke Folio Utama terlebih dahulu*.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1337,8 +1424,8 @@ Cashier visibility only. No schema change, no new permission, and no change to t
 | `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). v1.8 adds `id_card_path` (`TEXT`, nullable) pointing at `guest-ids/{property_id}/{guest_id}.jpg`. v1.9 adds `address` (`TEXT`, nullable) filled manually or by e-KTP OCR. |
 | `storage.buckets` / `storage.objects` (v1.8) | Private `guest-ids` bucket: `public = false`, `file_size_limit = 524288`, `allowed_mime_types = ARRAY['image/jpeg', 'image/webp']`. Policies `guest_ids_select` / `guest_ids_insert` / `guest_ids_update` / `guest_ids_delete` for `authenticated`, gated by `(storage.foldername(name))[1] = public.current_property_id()::text` plus `has_permission('fo.actions')` or `has_permission('today')`. |
 | `storage.buckets` / `storage.objects` (v1.9) | Private `guest-signatures` bucket: `public = false`, `file_size_limit = 204800`, `allowed_mime_types = ARRAY['image/png']`. Policies `guest_signatures_select` / `_insert` / `_update` for `authenticated`, same property-folder and permission gate. Objects live at `guest-signatures/{property_id}/{reservation_id}.png`. |
-| `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. v1.6 keeps the same insert path for catalog quick-pick charges; only `tax_amount` changes (0 for `NETT`, property PB1 + service for `FOLLOW_PROPERTY`). |
-| `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). v1.6 adds no column; each row is printable as a Kwitansi. |
+| `folio_charges` | `folio_window` (`'A'`/`'B'`, labelled Folio Utama / Folio Kedua), posting-date lock trigger. v1.9.3 keeps `enforce_posting_date_lock()` here only and allows a folio-window-only move before Check-Out. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. v1.6 keeps the same insert path for catalog quick-pick charges; only `tax_amount` changes (0 for `NETT`, property PB1 + service for `FOLLOW_PROPERTY`). |
+| `payments` | `folio_window` (`'A'`/`'B'`, `TEXT NOT NULL DEFAULT 'A'` + `CHECK (folio_window IN ('A', 'B'))`, index `payments_window_idx (reservation_id, folio_window)`), posting-date lock trigger plus (v1.9.3) the dedicated `enforce_verified_shift_lock()` trigger; both allow a folio-window-only move before Check-Out, except for `OTA_COLLECT`. v1.3 adds `business_date` (date). v1.6 adds no column; each row is printable as a Kwitansi. |
 | `addon_items` | v1.6 catalog: `property_id`, `name`, `category` (`EXTRA_BED` / `FNB` / `LAUNDRY` / `OTHER`), `unit_price` (`NUMERIC(12,2)`, `>= 0`), `tax_behavior` (`NETT` / `FOLLOW_PROPERTY`, default `NETT`), `is_active` (default true), `created_at`, `updated_at`; `UNIQUE (property_id, name)`, `addon_items_property_active_idx (property_id, is_active)`, RLS select for staff in the property and writes guarded by `settings.manage`. |
 | `night_audits` | v1.3 snapshot: `property_id`, `business_date`, `rooms_posted`, `no_shows_marked`, `total_available_rooms`, `occupied_rooms`, `occupancy_rate`, `room_revenue_nett`, `breakfast_revenue_nett`, `arr`, `revpar`, `cashier_summary` (JSONB), `created_by`, `created_at`; `UNIQUE (property_id, business_date)`; RLS select/insert guarded by `night_audit`. |
 | `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. v1.4 widens `reservations_segment_check` to the seven segments and adds `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)`. |
