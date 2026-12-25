@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -14,12 +15,14 @@ import {
   CreditCard,
   Hotel,
   Info,
+  KeyRound,
   Landmark,
   Lock,
   LockKeyhole,
   LogOut,
   MessageCircle,
   PencilLine,
+  PenLine,
   Plus,
   Printer,
   QrCode,
@@ -57,11 +60,14 @@ import type {
 } from "@/lib/types";
 import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
 import { EditReservationSheet } from "@/components/reservations/edit-reservation-sheet";
+import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 import { ReservationTimeline } from "@/components/reservations/reservation-timeline";
 import { RoomMoveSheet } from "@/components/reservations/room-move-sheet";
 import { getGuestIdCardUrl } from "@/app/actions/guest-id";
+import { getGuestSignatureUrl } from "@/app/actions/signature";
 import {
   addCharge,
+  checkIn,
   checkOut,
   forceCheckOut,
   moveCharge,
@@ -150,11 +156,13 @@ export function FolioClient({
   permissions,
   isOwner,
   created,
+  checkin,
 }: {
   folio: FolioData;
   permissions: string[];
   isOwner: boolean;
   created: boolean;
+  checkin: boolean;
 }) {
   const [addOnOpen, setAddOnOpen] = useState(false);
   const [addOnPreset, setAddOnPreset] = useState<string | null>(null);
@@ -171,6 +179,13 @@ export function FolioClient({
   const [ktpUrl, setKtpUrl] = useState<string | null>(null);
   const [ktpLoading, setKtpLoading] = useState(false);
   const [ktpError, setKtpError] = useState<string | null>(null);
+  const [signatureOpen, setSignatureOpen] = useState(false);
+  const [signatureViewOpen, setSignatureViewOpen] = useState(false);
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
+  const [signatureLoading, setSignatureLoading] = useState(false);
+  const [signatureError, setSignatureError] = useState<string | null>(null);
+  const [invoiceSignatureUrl, setInvoiceSignatureUrl] = useState<string | null>(null);
+  const router = useRouter();
 
   const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
   const timezone = folio.property.timezone;
@@ -237,6 +252,36 @@ export function FolioClient({
     setKtpUrl(result.url);
   };
 
+  const openSignature = async () => {
+    setSignatureViewOpen(true);
+    if (signatureUrl || signatureLoading) return;
+    setSignatureError(null);
+    setSignatureLoading(true);
+    const result = await getGuestSignatureUrl(reservation.id);
+    setSignatureLoading(false);
+    if (!result.ok || !result.url) {
+      setSignatureError(result.message ?? "Tanda tangan tidak dapat dibuka.");
+      return;
+    }
+    setSignatureUrl(result.url);
+  };
+
+  useEffect(() => {
+    if (!checkin) return;
+    if (reservation.status === "CONFIRMED" && canCashier) setSignatureOpen(true);
+  }, [checkin, reservation.status, canCashier]);
+
+  useEffect(() => {
+    if (!invoiceOpen || !reservation.signature_path || invoiceSignatureUrl) return;
+    let active = true;
+    void getGuestSignatureUrl(reservation.id).then((result) => {
+      if (active && result.ok && result.url) setInvoiceSignatureUrl(result.url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [invoiceOpen, reservation.id, reservation.signature_path, invoiceSignatureUrl]);
+
   return (
     <div className="pb-32 lg:pb-12">
       <div className="mx-auto flex max-w-[1280px] flex-col gap-space-md">
@@ -259,6 +304,11 @@ export function FolioClient({
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
                   {statusLabel}
                 </span>
+                {reservation.signed_at ? (
+                  <Badge tone="emerald">
+                    TTD Tamu ✓ · {formatDateTime(reservation.signed_at, timezone)}
+                  </Badge>
+                ) : null}
               </div>
               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-body-sm text-on-surface-variant lg:text-body-md">
                 <span className="truncate">
@@ -654,6 +704,34 @@ export function FolioClient({
                 <Wallet className="h-[18px] w-[18px]" strokeWidth={1.9} /> Catat Pembayaran
               </button>
 
+              {reservation.status === "CONFIRMED" && canCashier ? (
+                reservation.signature_path ? (
+                  <ActionForm
+                    action={checkIn}
+                    submitLabel="Check-In Tamu"
+                    submitIcon={<KeyRound className="h-[18px] w-[18px]" />}
+                    pendingLabel="Check-in…"
+                    submitClassName="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-tertiary text-label-lg text-on-tertiary shadow-sm transition hover:bg-tertiary-container"
+                  >
+                    <input type="hidden" name="reservationId" value={reservation.id} />
+                  </ActionForm>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSignatureOpen(true)}
+                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-tertiary text-label-lg text-on-tertiary shadow-sm transition hover:bg-tertiary-container"
+                  >
+                    <PenLine className="h-[18px] w-[18px]" /> Tanda Tangan &amp; Check-In
+                  </button>
+                )
+              ) : null}
+
+              {reservation.status === "CONFIRMED" && canCashier && !reservation.signature_path ? (
+                <p className="rounded-lg bg-secondary-fixed/50 px-3 py-2 text-center text-label-sm text-on-secondary-fixed-variant">
+                  Tanda tangan tamu wajib diisi sebelum Check-In.
+                </p>
+              ) : null}
+
               {needsSameDayNightCharge ? (
                 <div className="rounded-xl border border-secondary/30 bg-secondary-fixed/50 p-3">
                   <p className="text-label-md font-bold text-on-secondary-fixed-variant">
@@ -731,6 +809,33 @@ export function FolioClient({
                 <div className="flex justify-between gap-2">
                   <dt className="text-on-surface-variant">Telepon</dt>
                   <dd className="text-on-surface">{guest.phone ?? "—"}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="flex-shrink-0 text-on-surface-variant">Alamat</dt>
+                  <dd className="min-w-0 text-right text-on-surface">{guest.address ?? "—"}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-on-surface-variant">TTD Tamu</dt>
+                  <dd className="flex min-w-0 items-center gap-2">
+                    {reservation.signed_at ? (
+                      <>
+                        <span className="truncate text-tertiary">
+                          ✓ {formatDateTime(reservation.signed_at, timezone)}
+                        </span>
+                        {reservation.signature_path && canCashier ? (
+                          <button
+                            type="button"
+                            onClick={() => void openSignature()}
+                            className="flex-shrink-0 rounded-md bg-surface-container-low px-2 py-0.5 text-label-sm text-primary transition hover:bg-surface-container"
+                          >
+                            Lihat TTD
+                          </button>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-on-surface-variant">Belum ditandatangani</span>
+                    )}
+                  </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-on-surface-variant">KTP / Passport</dt>
@@ -994,7 +1099,12 @@ export function FolioClient({
         reservationId={reservation.id}
         balanceDue={totalRemaining}
       />
-      <InvoiceSheet open={invoiceOpen} onClose={() => setInvoiceOpen(false)} folio={folio} />
+      <InvoiceSheet
+        open={invoiceOpen}
+        onClose={() => setInvoiceOpen(false)}
+        folio={folio}
+        signatureUrl={invoiceSignatureUrl}
+      />
       <PaymentReceiptSheet
         open={receiptPayment !== null}
         onClose={() => setReceiptPayment(null)}
@@ -1002,6 +1112,88 @@ export function FolioClient({
         payment={receiptPayment}
         sequence={receiptSequence}
       />
+
+      {reservation.status === "CONFIRMED" ? (
+        <CheckInSignatureModal
+          open={signatureOpen}
+          onClose={() => setSignatureOpen(false)}
+          reservationId={reservation.id}
+          summary={{
+            propertyName: folio.property.name,
+            guestName: guest.full_name,
+            roomNumber: room?.room_number ?? "—",
+            roomType: roomType.name,
+            checkIn: reservation.check_in,
+            checkOut: reservation.check_out,
+            nights: reservation.nights,
+            totalAmount: Number(reservation.total_amount),
+          }}
+          onCheckedIn={() => router.refresh()}
+        />
+      ) : null}
+
+      {signatureViewOpen ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center lg:items-center lg:p-space-lg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tanda tangan tamu"
+        >
+          <button
+            type="button"
+            aria-label="Tutup"
+            onClick={() => setSignatureViewOpen(false)}
+            className="fade-in absolute inset-0 bg-inverse-surface/50 backdrop-blur-[2px]"
+          />
+          <div className="sheet-in relative flex max-h-[90vh] w-full max-w-[430px] flex-col overflow-hidden rounded-t-2xl bg-surface-container-lowest p-space-md shadow-xl lg:max-w-lg lg:rounded-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-1.5 text-headline-sm text-on-surface">
+                  <PenLine className="h-5 w-5 text-primary" strokeWidth={1.9} /> Tanda Tangan Tamu
+                </h2>
+                <p className="truncate text-body-sm text-on-surface-variant">
+                  {guest.full_name}
+                  {reservation.signed_at
+                    ? ` • ${formatDateTime(reservation.signed_at, timezone)}`
+                    : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignatureViewOpen(false)}
+                aria-label="Tutup"
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-space-sm flex-1 overflow-y-auto">
+              {signatureLoading ? (
+                <p className="rounded-lg bg-surface-container-low px-3 py-6 text-center text-body-sm text-on-surface-variant">
+                  Membuka tanda tangan…
+                </p>
+              ) : signatureError ? (
+                <p className="rounded-lg bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+                  {signatureError}
+                </p>
+              ) : signatureUrl ? (
+                // Signed URL from the private bucket — next/image cannot optimise it.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={signatureUrl}
+                  alt={`Tanda tangan ${guest.full_name}`}
+                  className="w-full rounded-xl bg-white object-contain"
+                />
+              ) : null}
+            </div>
+
+            <p className="mt-2 text-label-sm text-outline">
+              Tautan privat berlaku 5 menit. Tanda tangan disimpan di bucket privat `guest-signatures`.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {ktpOpen ? (
         <div

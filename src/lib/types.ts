@@ -197,8 +197,25 @@ export interface Reservation {
   force_checkout_reason: string | null;
   force_checked_out_by: string | null;
   force_checked_out_at: string | null;
+  /** Object path of the guest signature inside the private `guest-signatures` bucket. */
+  signature_path: string | null;
+  signed_at: string | null;
+  signature_token?: string | null;
+  signature_token_expires_at?: string | null;
   created_by: string | null;
   created_at: string;
+}
+
+/** Registration-card snapshot shown to the guest before signing. */
+export interface SignatureSummary {
+  propertyName: string;
+  guestName: string;
+  roomNumber: string;
+  roomType: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  totalAmount: number;
 }
 
 export interface FolioCharge {
@@ -379,6 +396,10 @@ export interface ReservationCard {
   hasOtaCollect: boolean;
   mealPlanCode: string;
   breakfastPax: number;
+  /** Reservation total before night audit posts the room charges. */
+  totalRate: number;
+  signaturePath: string | null;
+  signedAt: string | null;
 }
 
 export interface BreakfastRow {
@@ -614,6 +635,7 @@ export interface GuestMatch {
   phone: string | null;
   email: string | null;
   id_number: string | null;
+  address: string | null;
   is_blacklisted: boolean;
   blacklist_reason: string | null;
   stayCount: number;

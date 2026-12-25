@@ -94,6 +94,9 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     hasOtaCollect,
     mealPlanCode: reservation.meal_plan_code || "RO",
     breakfastPax: reservation.breakfast_pax ?? 0,
+    totalRate: Number(reservation.total_amount ?? 0),
+    signaturePath: reservation.signature_path ?? null,
+    signedAt: reservation.signed_at ?? null,
   };
 }
 

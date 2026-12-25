@@ -62,6 +62,7 @@ export function EditReservationSheet({
   const [guestName, setGuestName] = useState(guest.full_name);
   const [guestPhone, setGuestPhone] = useState(guest.phone ?? "");
   const [guestIdNumber, setGuestIdNumber] = useState(guest.id_number ?? "");
+  const [guestAddress, setGuestAddress] = useState(guest.address ?? "");
   const [guestNationality, setGuestNationality] = useState(guest.nationality);
   const [idCardData, setIdCardData] = useState("");
   const [ktpNotice, setKtpNotice] = useState<string | null>(null);
@@ -85,6 +86,7 @@ export function EditReservationSheet({
     setGuestName(guest.full_name);
     setGuestPhone(guest.phone ?? "");
     setGuestIdNumber(guest.id_number ?? "");
+    setGuestAddress(guest.address ?? "");
     setGuestNationality(guest.nationality);
     setIdCardData("");
     setKtpNotice(null);
@@ -134,6 +136,7 @@ export function EditReservationSheet({
     setIdCardData(outcome.imageBase64);
     if (outcome.fullName) setGuestName(outcome.fullName);
     if (outcome.idNumber) setGuestIdNumber(outcome.idNumber);
+    if (outcome.address) setGuestAddress(outcome.address);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setGuestNationality(nationalityCode);
     setKtpNotice(null);
@@ -490,6 +493,16 @@ export function EditReservationSheet({
                 />
               </Field>
             </div>
+            <Field label="Alamat" hint="Opsional — terisi otomatis dari e-KTP, tetap bisa diedit.">
+              <textarea
+                className={inputClass}
+                name="guestAddress"
+                rows={2}
+                value={guestAddress}
+                onChange={(event) => setGuestAddress(event.target.value)}
+                placeholder="Jl. Kaliurang Km. 5 No. 12, Sleman, Yogyakarta"
+              />
+            </Field>
             <Field label="Kewarganegaraan" hint="Kode ISO alpha-3, contoh INA / SGP / MYS.">
               <input
                 className={inputClass}

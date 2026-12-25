@@ -588,7 +588,7 @@ Rules:
 
 ---
 
-### v1.8.3 — Simplified Cashier Shift UX & Header Quick Access (Current Release)
+### v1.8.3 — Simplified Cashier Shift UX & Header Quick Access (Previous Release)
 
 Release v1.8.3 removes the ceremony from the two daily cashier actions. Opening a shift now needs only
 the physical petty-cash count; closing a shift accepts one large **Total Uang Fisik di Laci** number,
@@ -628,6 +628,69 @@ expected_qris / expected_transfer / expected_edc                          (uncha
   close a shift.
 - The calculator's sum is authoritative while it holds values; emptying every denomination returns the
   total field to direct typing.
+
+### v1.9 — Guest Address & Paperless Hybrid Check-In Signature (Current Release)
+
+Release v1.9 closes the registration-card loop: the e-KTP address is captured and stored, and every
+check-in now requires a guest signature. The signature is **paperless and hybrid** — the guest signs on
+the receptionist tablet, or scans a 15-minute QR code and signs on their own phone. The server refuses
+`IN_HOUSE` until `reservations.signature_path` exists, so no stay can be checked in without a signature
+record, while the signature PNG stays in a private bucket scoped to the property folder.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 58 | **Guest Address + e-KTP Address Auto-Fill** | `guests.address` is added and shown in **Reservation Baru**, **Edit Reservasi**, the folio **Profil Tamu**, and the printed invoice. The local OCR parser extracts **Alamat**, **RT/RW**, **Kel/Desa**, and **Kecamatan**, composes one editable address, and never blocks a save when OCR is partial. |
+| 59 | **Registration Card Summary** | `CheckInSignatureModal` shows the property name, guest name, room number + type, check-in/check-out dates, nights, total rate, and concise terms (check-out 12:00, non-smoking, damage responsibility) before any signature is captured. |
+| 60 | **Hybrid Tab 1 — TTD di Layar Ini** | Default on mobile/tablet. A smooth HTML5 `<canvas>` pad accepts touch, pen, and mouse strokes, with **Ulangi** (clear) and **Setuju & Check-In**. The pad exports a downscaled white-background PNG (~10–25 KB), uploads it to `guest-signatures/{property_id}/{reservation_id}.png`, stamps `signature_path` + `signed_at`, then calls the normal check-in action. |
+| 61 | **Hybrid Tab 2 — Scan QR di HP Tamu** | Default on desktop `>= 1024px`. A server action creates a 15-minute `signature_token`; the modal renders a scannable QR pointing at `${origin}/sign/{token}` plus **Salin Link**. It polls every 3 seconds until `signed_at` appears, then completes check-in and closes automatically. |
+| 62 | **Public Guest Signing Page** | `/sign/[token]` is standalone (no app chrome, no login). It shows the same registration-card summary, terms, and a full-width touch canvas. **Setuju & Kirim Tanda Tangan** posts the PNG to `/api/sign/[token]`, which validates the token, uploads with the service role, calls `complete_guest_signature`, and shows **Terima kasih, tanda tangan berhasil disimpan. Silakan kembalikan ke resepsionis.** |
+| 63 | **Mandatory Check-In Gate, Signature View & Print** | `checkIn()` returns `SIGNATURE_REQUIRED: Tanda tangan tamu wajib diisi sebelum Check-In.` when `signature_path` is null. Today's `StayCard` and the folio open the signature modal instead of checking in directly. The folio and invoice show a **TTD Tamu ✓** badge with timestamp and render the signature through a 5-minute signed URL. **Simpan & Check-In ⚡** saves the booking as `CONFIRMED` first, then opens the signature gate on the folio. |
+
+Schema additions shipped with v1.9 (`supabase/migrations/0013_address_and_signature.sql`):
+
+- `guests.address` (`TEXT`, nullable).
+- `reservations.signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`),
+  `signature_token_expires_at` (`TIMESTAMPTZ`), and partial index
+  `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`.
+- Private `guest-signatures` bucket: `public = false`, `file_size_limit = 204800`, and
+  `allowed_mime_types = ARRAY['image/png']`.
+- Storage policies `guest_signatures_select` / `_insert` / `_update` for `authenticated`, gated by
+  `(storage.foldername(name))[1] = public.current_property_id()::text` and
+  `has_permission('fo.actions') OR has_permission('today')`.
+- `get_signature_request(p_token UUID)` and `complete_guest_signature(p_token UUID, p_signature_path
+  TEXT)`, both `SECURITY DEFINER`, with execute granted to `anon` and `authenticated`.
+
+#### Signature token lifecycle — exact rules
+
+```
+createSignatureToken(reservationId)
+  requires status = 'CONFIRMED' and property_id = current_property_id()
+  signature_token              = crypto.randomUUID()
+  signature_token_expires_at   = now() + 15 minutes
+  (re-requesting rotates the token and invalidates the previous QR)
+
+get_signature_request(p_token)
+  returns NULL unless token matches, expires_at > now(), and status = 'CONFIRMED'
+  returns property_name, guest_name, room_number, room_type, check_in, check_out,
+          nights, total_amount, already_signed
+
+complete_guest_signature(p_token, p_signature_path)
+  rejects an expired/used token (SIGNATURE_TOKEN_INVALID)
+  rejects a path outside `{property_id}/{reservation_id}.png` (SIGNATURE_PATH_INVALID)
+  sets signature_path + signed_at = now(), clears signature_token + expires_at
+
+checkIn(reservationId)
+  status must be CONFIRMED and check_in <= current business date
+  signature_path must be non-null, otherwise
+    SIGNATURE_REQUIRED: Tanda tangan tamu wajib diisi sebelum Check-In.
+  then sets status = IN_HOUSE, checked_in_at = now(), room status = OCCUPIED
+```
+
+- The public page never reads the `reservations` table directly: it only sees the non-sensitive RPC
+  payload. The upload route runs server-side with the service role and re-validates the token, status,
+  expiry, PNG magic bytes, and the 200 KB cap before writing.
+- The QR token is single-use: a successful signature burns both `signature_token` and
+  `signature_token_expires_at`, so the link cannot be replayed.
 
 ## 2. Roles & Permissions
 
@@ -807,16 +870,35 @@ stay only changes future nights; posted nights are never voided or duplicated.
 2. The browser compresses the capture to max 1000 px / JPEG 70%, then runs **`tesseract.js` locally**
    via `extractKtpFromImage()`. The banner shows **Membaca KTP secara lokal… 45%** while the worker
    reports progress; no image is sent anywhere.
-3. `id_number`, `full_name`, and `nationality` are written into the form as editable defaults. A green
-   banner (**Data KTP berhasil dibaca. Periksa & koreksi sebelum menyimpan.**) appears only when both
-   NIK and name were found; otherwise a neutral amber banner asks staff to complete the fields
-   manually. When the NIK already exists in the property, the GCF banner offers the existing guest
-   profile and the booking reuses that `guest_id`.
+3. `id_number`, `full_name`, `nationality`, and `address` are written into the form as editable
+   defaults. The v1.9 parser reads the **Alamat**, **RT/RW**, **Kel/Desa**, and **Kecamatan** lines and
+   composes one address string, e.g. `Jl. Kaliurang Km. 5, RT/RW 002/005, Kel/Desa Sukoharjo,
+   Kec. Ngaglik`. A green banner (**Data KTP berhasil dibaca. Periksa & koreksi sebelum
+   menyimpan.**) appears only when both NIK and name were found; otherwise a neutral amber banner
+   asks staff to complete the fields manually. When the NIK already exists in the property, the GCF
+   banner offers the existing guest profile and the booking reuses that `guest_id`.
 4. On save the compressed JPEG is uploaded to `guest-ids/{property_id}/{guest_id}.jpg` and
    `guests.id_card_path` is set. A failure blocks the save with an Indonesian message; a failed OCR
    does not — the photo is stored and the fields stay manual.
 5. On `/reservations/[id]`, **Lihat KTP** requests a 5-minute signed URL and shows the photo in a
    preview modal. No public object URL exists at any point.
+
+### 3.11 Check-in signature gate → canvas or QR → IN_HOUSE
+
+1. Reception taps **Check-in** on Today or **Tanda Tangan & Check-In** on the folio. When
+   `signature_path` is already present the existing check-in form submits directly.
+2. When the signature is missing, `CheckInSignatureModal` opens with the registration-card summary.
+   Mobile/tablet starts on **TTD di Layar Ini**; desktop starts on **Scan QR di HP Tamu**.
+3. Canvas path: the guest signs, taps **Setuju & Check-In**, the PNG is uploaded and
+   `signature_path`/`signed_at` are stamped, then `checkIn()` flips the reservation to `IN_HOUSE` and
+   the room to `OCCUPIED`.
+4. QR path: the server creates a 15-minute token, the modal shows the QR and link, and polls
+   `signed_at` every 3 seconds. The guest signs on `/sign/{token}`; `/api/sign/{token}` stores the PNG
+   and calls `complete_guest_signature`. The poll sees `signed_at`, completes check-in, and closes.
+5. **Simpan & Check-In ⚡** in Reservation Baru now saves the booking as `CONFIRMED` and redirects to
+   `/reservations/[id]?created=1&checkin=1`, which opens the same signature modal immediately.
+6. The folio shows **TTD Tamu ✓** with the timestamp, **Lihat TTD** opens a 5-minute signed URL, and
+   the printed invoice renders the signature above the guest name.
 
 ---
 
@@ -1189,8 +1271,9 @@ Cashier ergonomics only. No schema change, no new permission, and no change to t
 | Table | v1.1 → v1.8 columns & behaviour |
 | --- | --- |
 | `properties` | v1.3 adds `current_business_date` (date, property-local today, not null). Advanced only by `run_night_audit()`. v1.4 adds `active_segments` (JSONB array, default all seven) and `default_segment` (`TEXT`, default `'WALK_IN'`, `properties_default_segment_check`). |
-| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). v1.8 adds `id_card_path` (`TEXT`, nullable) pointing at `guest-ids/{property_id}/{guest_id}.jpg`. |
+| `guests` | `is_blacklisted`, `blacklist_reason`, `notes`; indexes on name, phone, ID number, blacklist. v1.2 adds `title` (`'Mr.'`/`'Mrs.'`/`'Ms.'`) and `nationality` (alpha-3, default `'INA'`). v1.8 adds `id_card_path` (`TEXT`, nullable) pointing at `guest-ids/{property_id}/{guest_id}.jpg`. v1.9 adds `address` (`TEXT`, nullable) filled manually or by e-KTP OCR. |
 | `storage.buckets` / `storage.objects` (v1.8) | Private `guest-ids` bucket: `public = false`, `file_size_limit = 524288`, `allowed_mime_types = ARRAY['image/jpeg', 'image/webp']`. Policies `guest_ids_select` / `guest_ids_insert` / `guest_ids_update` / `guest_ids_delete` for `authenticated`, gated by `(storage.foldername(name))[1] = public.current_property_id()::text` plus `has_permission('fo.actions')` or `has_permission('today')`. |
+| `storage.buckets` / `storage.objects` (v1.9) | Private `guest-signatures` bucket: `public = false`, `file_size_limit = 204800`, `allowed_mime_types = ARRAY['image/png']`. Policies `guest_signatures_select` / `_insert` / `_update` for `authenticated`, same property-folder and permission gate. Objects live at `guest-signatures/{property_id}/{reservation_id}.png`. |
 | `folio_charges` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger. v1.3 adds `business_date` (date) and `is_room_night_charge` (boolean, default false) with unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`. v1.6 keeps the same insert path for catalog quick-pick charges; only `tax_amount` changes (0 for `NETT`, property PB1 + service for `FOLLOW_PROPERTY`). |
 | `payments` | `folio_window` (`'A'`/`'B'`), posting-date lock trigger (also locks verified-shift rows). v1.3 adds `business_date` (date). v1.6 adds no column; each row is printable as a Kwitansi. |
 | `addon_items` | v1.6 catalog: `property_id`, `name`, `category` (`EXTRA_BED` / `FNB` / `LAUNDRY` / `OTHER`), `unit_price` (`NUMERIC(12,2)`, `>= 0`), `tax_behavior` (`NETT` / `FOLLOW_PROPERTY`, default `NETT`), `is_active` (default true), `created_at`, `updated_at`; `UNIQUE (property_id, name)`, `addon_items_property_active_idx (property_id, is_active)`, RLS select for staff in the property and writes guarded by `settings.manage`. |
@@ -1203,10 +1286,11 @@ Cashier ergonomics only. No schema change, no new permission, and no change to t
 | `room_moves` | v1.7 append-only audit: `property_id`, `reservation_id`, `from_room_id`, `to_room_id`, `from_room_type_id`, `to_room_type_id`, `old_room_status` (`CLEAN` / `DIRTY` / `OUT_OF_ORDER`), `rate_action` (`KEEP_OLD` / `USE_NEW` / `CUSTOM`), `old_rate`, `new_rate`, `reason`, `business_date`, `moved_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservations` (v1.7) | No new columns. `room_id`, `room_type_id`, `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount`, and `breakfast_allocation` are updated by the `move_room` RPC and the state-aware edit action; `folio_charges` are never rewritten. |
+| `reservations` (v1.9) | `signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`), `signature_token_expires_at` (`TIMESTAMPTZ`), plus partial index `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`. The token columns are single-use capability fields cleared by `complete_guest_signature`. |
 
 ---
 
-## 7. Out of Scope for v1.7 – v1.8.3
+## 7. Out of Scope for v1.7 – v1.9
 
 - Automatic WhatsApp delivery through the WhatsApp Business API. v1.6 copies a formatted booking
   confirmation and shift summary to the clipboard; the cashier still pastes and sends it.
@@ -1253,3 +1337,12 @@ Cashier ergonomics only. No schema change, no new permission, and no change to t
   per denomination.
 - Per-denomination reconciliation for non-cash methods. QRIS, Transfer, and EDC stay captured as shift
   totals and are verified by Finance.
+- Legally certified or PKI-based electronic signatures. The v1.9 PNG is an operational consent record
+  for the registration card, not a certified digital signature.
+- Biometric, face-match, or liveness verification of the signing guest.
+- Offline check-in with a deferred signature upload. Both the canvas and QR paths require a live
+  connection so the signature is stored before `IN_HOUSE`.
+- Signature editing, redaction, or deletion after check-in. A re-sign is only possible while the
+  reservation is still `CONFIRMED`.
+- SMS/WhatsApp delivery of the signing link. The link is shown as a QR and copied manually by staff.
+- Multi-guest signatures on one reservation, or a signature per accompanying guest.

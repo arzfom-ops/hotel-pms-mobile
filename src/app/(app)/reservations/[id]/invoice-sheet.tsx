@@ -119,10 +119,12 @@ function InvoiceDocument({
   folio,
   scope,
   includeProforma,
+  signatureUrl,
 }: {
   folio: FolioData;
   scope: InvoiceScope;
   includeProforma: boolean;
+  signatureUrl?: string | null;
 }) {
   const { property, reservation, guest, room, roomType } = folio;
   const totals = useMemo(
@@ -157,6 +159,7 @@ function InvoiceDocument({
         <div>
           <p className="font-semibold uppercase text-[10px]">Tamu</p>
           <p>{guest.full_name}</p>
+          {guest.address ? <p className="text-[10px] text-black/70">{guest.address}</p> : null}
         </div>
         <div>
           <p className="font-semibold uppercase text-[10px]">Booking Code</p>
@@ -320,8 +323,23 @@ function InvoiceDocument({
           <div className="mt-10 border-t border-black pt-1">(____________________)</div>
         </div>
         <div>
-          <p>Tamu</p>
-          <div className="mt-10 border-t border-black pt-1">{guest.full_name}</div>
+          <p>
+            Tamu
+            {reservation.signed_at
+              ? ` — TTD Tamu ✓ ${formatDateTime(reservation.signed_at, property.timezone)}`
+              : ""}
+          </p>
+          {signatureUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={signatureUrl}
+              alt={`Tanda tangan ${guest.full_name}`}
+              className="mx-auto mt-1 h-12 object-contain"
+            />
+          ) : (
+            <div className="mt-10" />
+          )}
+          <div className="border-t border-black pt-1">{guest.full_name}</div>
         </div>
       </footer>
       <p className="mt-4 text-center text-[9px] text-black/60">
@@ -335,10 +353,12 @@ export function InvoiceSheet({
   open,
   onClose,
   folio,
+  signatureUrl,
 }: {
   open: boolean;
   onClose: () => void;
   folio: FolioData;
+  signatureUrl?: string | null;
 }) {
   const [scope, setScope] = useState<InvoiceScope>("A");
   const [includeProforma, setIncludeProforma] = useState(false);
@@ -440,7 +460,12 @@ export function InvoiceSheet({
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-surface-container bg-white shadow-sm">
-              <InvoiceDocument folio={folio} scope={scope} includeProforma={includeProforma} />
+              <InvoiceDocument
+          folio={folio}
+          scope={scope}
+          includeProforma={includeProforma}
+          signatureUrl={signatureUrl}
+        />
             </div>
           </div>
 
@@ -464,7 +489,12 @@ export function InvoiceSheet({
       </div>
 
       <div id="folio-invoice-print" className="hidden print:block">
-        <InvoiceDocument folio={folio} scope={scope} includeProforma={includeProforma} />
+        <InvoiceDocument
+          folio={folio}
+          scope={scope}
+          includeProforma={includeProforma}
+          signatureUrl={signatureUrl}
+        />
       </div>
     </>
   );
