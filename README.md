@@ -1,5 +1,6 @@
 # Hotel PMS Mobile
 
+
 Mobile-first, multi-tenant property management system for 10–80 room budget hotels.
 Built with Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide icons and Supabase
 (`@supabase/ssr` + `supabase-js`) with row-level security per property.
