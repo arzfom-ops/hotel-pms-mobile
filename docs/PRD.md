@@ -734,7 +734,7 @@ cash_drop             = max(0, actual_cash - cash_float)
 - The below-float warning remains as the fallback for the rare case where the live reference cannot
   be loaded, so an envelope of `Rp 0` is still explained.
 
-### v1.9.3 — Folio Utama & Folio Kedua Dynamic UX + Move Charges & Payments (Current Release)
+### v1.9.3 — Folio Utama & Folio Kedua Dynamic UX + Move Charges & Payments (Previous Release)
 
 Release v1.9.3 keeps the split-bill engine exactly as it is — the database still stores
 `folio_window = 'A'` and `'B'`, so Night Audit, reports, and existing rows stay 100% compatible — and
@@ -785,6 +785,47 @@ UPDATE payments
 - `OTA_COLLECT` rows are therefore locked to Folio Utama at both layers (action message + trigger).
 - The checked-out reservation guard is enforced twice: the server action returns an Indonesian error
   and the UI removes the move buttons entirely.
+
+### v1.10 — Rate Plan vs Meal Plan vs Market Segment Alignment + Feature Guide (Current Release)
+
+Release v1.10 turns the **Rate Plan** from a write-only dropdown into a working commercial engine and
+keeps three concepts strictly separate: **Rate Plan** sets the room price, **Meal Plan** sets
+breakfast, and **Market Segment** classifies the booking. Rate Plans get full CRUD in Settings,
+ReservationModal recalculates `Tarif / Malam` from `base_rate` + modifier, Edit Reservation can change
+the plan with an audited rate override, and `rate_plan_code` becomes a snapshot that Folio, Invoice,
+Receipt, and Reports can actually display. The release also ships the long-form Indonesian
+`docs/FEATURE_GUIDE.md` covering all five operational pillars.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 74 | **Shared rate modifier helper** | `src/lib/rates.ts` exposes `applyRatePlanModifier(baseRate, plan)` (`PERCENT` = relative, `AMOUNT` = fixed delta, floored at `>= 0`), `ratePlanAppliesTo()`, `eligibleRatePlans()`, and `ratePlanSegment()`. The same pure function drives ReservationModal, EditReservationSheet, and the server-side snapshot, so the preview and the saved rate never diverge. |
+| 75 | **Rate Plan engine in New Reservation** | The Rate Plan dropdown only lists **active** plans where `room_type_id IS NULL OR room_type_id = selectedRoomTypeId`. Selecting a plan recalculates `Tarif / Malam` from `room_types.base_rate` and auto-selects its `default_segment` (still editable). The rate input stays manually overridable for negotiation. `ratePlanId` and `mealPlanId` are reset every time the modal reopens, and Meal Plan only controls the `breakfast_pax` / `breakfast_allocation` preview — independent of Rate Plan. |
+| 76 | **Edit Reservation rate plan + meal plan parity** | `EditReservationSheet` gains a Rate Plan selector (active plans for the room type, plus the reservation's historical plan marked `(nonaktif)`). Changing the plan **offers** a recalculated rate while keeping the manual override path and mandatory reason. Meal Plan lookup follows the New Reservation rule (`is_active` aware) but gracefully keeps an already-assigned inactive plan. `breakfast_pax` is clamped to `>= 0` and a non-blocking warning appears when it exceeds the room type capacity. |
+| 77 | **Settings full CRUD** | Rate Plans move from Create-only to **Tambah / Edit / Aktifkan-Nonaktifkan** with `code`, `name`, `modifier_type`, `modifier_value`, optional `room_type_id`, and optional `default_segment`. Duplicate codes return *"Kode rate plan CORP sudah dipakai. Gunakan kode lain atau edit rate plan yang sudah ada."* Tests are covered by the zero-error build; the section shows Active/Inactive badges and the bound room type/segment. |
+| 78 | **Rate plan visibility (no longer write-only)** | `RESERVATION_COLUMNS` now selects `rate_plan_id` and `rate_plan_code`. The Folio header shows a **Rate Plan** chip beside **Paket** and **Segmen**; Invoice, WhatsApp receipt, and booking confirmation print the rate plan; Revenue reports add a **Revenue by rate plan** table plus a **Rate Plan** column in the VHP Inclusive Split and reservation detail. |
+| 79 | **`docs/FEATURE_GUIDE.md`** | New official Indonesian operational + architectural reference covering **Pricing & Paket**, **Reservasi & Paperless Check-In**, **Folio Utama & Folio Kedua**, **Shift Kasir & Rekonsiliasi Transparan**, and **Night Audit & Posting Date Lock**. Every module uses the same five subsections: *Arti & Definisi*, *Kegunaan*, *Alur UX*, *Relasi Data*, *Pengaruh ke Sistem & Laporan*. Linked from `README.md`. |
+
+Schema changes shipped with v1.10 (`supabase/migrations/0015_rate_plan_alignment.sql`):
+
+- `public.rate_plans.default_segment` (`TEXT`, nullable) plus `rate_plans_default_segment_check`
+  restricted to the seven uppercase market segments.
+- `public.reservations.rate_plan_code` (`TEXT`, nullable) backfilled from `rate_plans.code` where
+  `rate_plan_id` is already set, plus partial index `reservations_rate_plan_idx (property_id,
+  rate_plan_code) WHERE rate_plan_code IS NOT NULL`.
+- Default commercial Rate Plans seeded with `ON CONFLICT (property_id, code) DO NOTHING` for every
+  existing property: `BAR` (`PERCENT 0`), `CORP` (`PERCENT -10`, `default_segment = 'CORPORATE'`),
+  `PROMO` (`PERCENT -15`). `bootstrap_property()` seeds the same three for new properties; `RO` /
+  `RB` remain meal plans only.
+- `cm_ingest_booking()` accepts optional `rate_plan_code`, `meal_plan_code`, and `breakfast_pax`
+  from the OTA payload. Unknown meal plan codes fall back to the property default instead of
+  hardcoding `RO` / `0` when breakfast is included.
+- The migration ends with `NOTIFY pgrst, 'reload schema';`.
+
+**Non-goals for v1.10**: rate plans are still a single `modifier_type` / `modifier_value` pair with
+no per-date rate calendar, no LOS/occupancy restrictions, no approval workflow for overrides (the
+actor and mandatory reason are still recorded), and no automatic channel-manager rate push.
+
+---
 
 ## 2. Roles & Permissions
 
@@ -1431,6 +1472,8 @@ Split-bill usability only. The money maths, Night Audit, and reports are untouch
 | `reservations` | `force_checkout_reason`, `force_checked_out_by`, `force_checked_out_at`; meal plan snapshot: `meal_plan_id`, `meal_plan_code`, `breakfast_pax`, `breakfast_rate_per_pax`, `breakfast_allocation`. v1.2 adds `guarantee_type`, `segment`, nullable `room_id`, and `reservations_room_window_idx (property_id, room_id, check_in, check_out)`. v1.4 widens `reservations_segment_check` to the seven segments and adds `reservations_forecast_idx (property_id, room_type_id, status, check_in, check_out)`. |
 | `payments` (v1.2) | `method` accepts `EDC` in addition to `CASH`, `TRANSFER`, `QRIS`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`. |
 | `meal_plans` | `property_id`, `code`, `name`, `includes_breakfast`, `breakfast_rate_per_pax` (Nett), `is_default`, `is_active`; unique `(property_id, code)`, one default per property; RLS select/write. |
+| `rate_plans` (v1.10) | `property_id`, `room_type_id` (nullable = all room types), `name`, `code`, `modifier_type` (`PERCENT` / `AMOUNT`), `modifier_value`, `default_segment` (`TEXT`, nullable, seven uppercase segments), `is_active`; unique `(property_id, code)`. Seeded `BAR` / `CORP` / `PROMO` per property. |
+| `reservations` (v1.10) | `rate_plan_id` (`UUID` → `rate_plans.id`, `ON DELETE SET NULL`) and `rate_plan_code` (`TEXT` snapshot of `rate_plans.code`) so Folio, Invoice, and Reports stay readable after a plan is renamed or deactivated. |
 | `shifts` | Source of the verified-shift lock for payments. v1.5 adds `shift_type` (`TEXT`, default `'MORNING'`, `shifts_shift_type_check`), `business_date` (`DATE`, backfilled from `opened_at` in the property timezone), `cash_float` and `cash_drop` (`NUMERIC(12,2)`, `>= 0`), `expected_qris` / `expected_transfer` / `expected_edc` (`NUMERIC(12,2)`), and `denominations` (`JSONB`, default `'{}'`), plus `shifts_property_business_date_idx (property_id, business_date DESC)`. |
 | `ota_receivables` | Unchanged; settled from Finance. |
 | `room_moves` | v1.7 append-only audit: `property_id`, `reservation_id`, `from_room_id`, `to_room_id`, `from_room_type_id`, `to_room_type_id`, `old_room_status` (`CLEAN` / `DIRTY` / `OUT_OF_ORDER`), `rate_action` (`KEEP_OLD` / `USE_NEW` / `CUSTOM`), `old_rate`, `new_rate`, `reason`, `business_date`, `moved_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
@@ -1496,3 +1539,11 @@ Split-bill usability only. The money maths, Night Audit, and reports are untouch
   reservation is still `CONFIRMED`.
 - SMS/WhatsApp delivery of the signing link. The link is shown as a QR and copied manually by staff.
 - Multi-guest signatures on one reservation, or a signature per accompanying guest.
+- Per-date or seasonal rate calendars inside a Rate Plan. v1.10 applies one modifier to
+  `room_types.base_rate`; day-level pricing still comes from `daily_ari`.
+- Length-of-stay, occupancy, or closed-to-arrival restrictions on Rate Plans. v1.10 aligns pricing
+  only; restrictions remain a channel-manager / ARI concern.
+- Approval workflow or second approver for Rate Plan changes and rate overrides. v1.10 records the
+  actor, reason, and old/new values in `reservation_change_logs`.
+- Automatic rate push to channel managers or OTA rate parity enforcement.
+- Room-type-specific meal plans or per-room-type breakfast pricing. Meal Plans stay property-wide.

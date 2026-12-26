@@ -47,8 +47,8 @@ import type { ShiftQuickAccess } from "./shift";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
 
-// Explicit projections keep heavy tables off the wire: write-only columns
-// (created_by, rate_plan_id, received_by) and any future DB columns are skipped.
+// Explicit projections keep heavy tables off the wire: internal columns
+// (created_by, received_by) and any future DB columns are skipped.
 const RESERVATION_COLUMNS = [
   "id",
   "property_id",
@@ -56,6 +56,8 @@ const RESERVATION_COLUMNS = [
   "guest_id",
   "room_id",
   "room_type_id",
+  "rate_plan_id",
+  "rate_plan_code",
   "meal_plan_id",
   "meal_plan_code",
   "breakfast_pax",

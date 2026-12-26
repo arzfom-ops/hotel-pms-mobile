@@ -93,6 +93,7 @@ export function cardFor(dataset: Dataset, reservation: Reservation): Reservation
     segment: reservation.segment ?? "WALK_IN",
     notes: reservation.notes,
     hasOtaCollect,
+    ratePlanCode: reservation.rate_plan_code ?? null,
     mealPlanCode: reservation.meal_plan_code || "RO",
     breakfastPax: reservation.breakfast_pax ?? 0,
     totalRate: Number(reservation.total_amount ?? 0),
@@ -428,6 +429,7 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
     addonItems: dataset.addonItems.filter((item) => item.is_active),
     rooms: dataset.rooms,
     roomTypes: dataset.roomTypes,
+    ratePlans: dataset.ratePlans,
     mealPlans: dataset.mealPlans,
     reservationBlocks,
     moveTargets,
@@ -731,13 +733,14 @@ export function buildReport(
         },
         {
           title: "Reservation detail",
-          columns: ["Code", "Guest", "Segment", "OTA", "Room", "Nights", "Total"],
+          columns: ["Code", "Guest", "Segment", "Rate Plan", "OTA", "Room", "Nights", "Total"],
           rows: reservations
             .slice(0, 40)
             .map((reservation) => [
               reservation.code,
               guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
               segmentLabel(reservation.segment ?? "WALK_IN"),
+              reservation.rate_plan_code ?? "—",
               reservation.ota_name ?? "—",
               roomOf(dataset, reservation.room_id)?.room_number ?? "—",
               formatNumber(nightsInRange(reservation.check_in, reservation.check_out, from, to)),
@@ -794,6 +797,18 @@ export function buildReport(
       ),
     );
 
+    // Rate plan breakdown keeps the commercial mix visible after the booking is
+    // closed; rate_plan_code is the snapshot taken at reservation time.
+    const byRatePlan = new Map<string, { reservations: number; package: number; breakfast: number }>();
+    for (const reservation of stayReservations) {
+      const key = reservation.rate_plan_code || "TANPA RATE PLAN";
+      const entry = byRatePlan.get(key) ?? { reservations: 0, package: 0, breakfast: 0 };
+      entry.reservations += 1;
+      entry.package += Number(reservation.total_amount) || 0;
+      entry.breakfast += Number(reservation.breakfast_allocation) || 0;
+      byRatePlan.set(key, entry);
+    }
+
     return {
       module,
       from,
@@ -824,11 +839,24 @@ export function buildReport(
             .map(([category, value]) => [category.replaceAll("_", " "), formatIDR(value)]),
         },
         {
+          title: "Revenue by rate plan",
+          columns: ["Rate Plan", "Reservations", "Total Package (Nett)", "Alokasi Sarapan (Nett)"],
+          rows: [...byRatePlan.entries()]
+            .sort((a, b) => b[1].package - a[1].package)
+            .map(([code, entry]) => [
+              code,
+              formatNumber(entry.reservations),
+              formatIDR(entry.package),
+              formatIDR(entry.breakfast),
+            ]),
+        },
+        {
           title: "VHP Inclusive Split",
           columns: [
             "Code",
             "Guest",
             "Segment",
+            "Rate Plan",
             "OTA",
             "meal_plan_code",
             "breakfast_pax",
@@ -840,6 +868,7 @@ export function buildReport(
             reservation.code,
             guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
             segmentLabel(reservation.segment ?? "WALK_IN"),
+            reservation.rate_plan_code ?? "—",
             reservation.ota_name ?? "—",
             reservation.meal_plan_code || "RO",
             reservation.breakfast_pax ?? 0,

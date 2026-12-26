@@ -43,6 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
 import { inputClass, labelClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
+import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { addOnTax, type ChargeConfig } from "@/lib/charges";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
@@ -340,9 +341,17 @@ export function FolioClient({
                   {guest.full_name} • {roomType.name} •{" "}
                   <span className="font-mono text-label-md">{reservation.code}</span>
                 </span>
+                {reservation.rate_plan_code ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary-fixed px-2 py-0.5 text-label-sm font-semibold text-on-primary-fixed">
+                    Rate Plan {reservation.rate_plan_code}
+                  </span>
+                ) : null}
                 <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2 py-0.5 text-label-sm font-semibold text-on-surface">
                   Paket {reservation.meal_plan_code}
                   {reservation.breakfast_pax > 0 ? ` · ${reservation.breakfast_pax} pax` : ""}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2 py-0.5 text-label-sm font-semibold text-on-surface">
+                  Segmen {segmentLabel(reservation.segment)}
                 </span>
               </p>
             </div>
@@ -1157,6 +1166,7 @@ export function FolioClient({
         guest={guest}
         rooms={folio.rooms}
         roomTypes={folio.roomTypes}
+        ratePlans={folio.ratePlans}
         mealPlans={folio.mealPlans}
         property={folio.property}
         reservationBlocks={folio.reservationBlocks}

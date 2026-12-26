@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { normalisePermissions } from "@/lib/permissions";
 import { isGuestSegment } from "@/lib/segments";
-import type { AddonCategory, AddonTaxBehavior, TaxMode } from "@/lib/types";
+import type { AddonCategory, AddonTaxBehavior, GuestSegment, TaxMode } from "@/lib/types";
 import {
   actionContext,
   readList,
@@ -150,31 +150,127 @@ export async function createRoom(_prev: ActionState, formData: FormData): Promis
   return { ok: true, message: `Room ${roomNumber} added.` };
 }
 
+type RatePlanInput = {
+  code: string;
+  name: string;
+  modifierType: "PERCENT" | "AMOUNT";
+  modifierValue: number;
+  roomTypeId: string | null;
+  defaultSegment: GuestSegment | null;
+};
+
+function readRatePlanForm(formData: FormData): RatePlanInput {
+  const defaultSegmentInput = readText(formData, "defaultSegment");
+  return {
+    code: readText(formData, "code").toUpperCase(),
+    name: readText(formData, "name"),
+    modifierType: readText(formData, "modifierType") === "AMOUNT" ? "AMOUNT" : "PERCENT",
+    modifierValue: readNumber(formData, "modifierValue", 0),
+    roomTypeId: readText(formData, "roomTypeId") || null,
+    defaultSegment: isGuestSegment(defaultSegmentInput) ? defaultSegmentInput : null,
+  };
+}
+
+function validateRatePlan(input: RatePlanInput): string | null {
+  if (!input.code) return "Kode rate plan wajib diisi (contoh: BAR, CORP, PROMO).";
+  if (!/^[A-Z0-9]{2,10}$/.test(input.code)) {
+    return "Kode rate plan 2–10 karakter (huruf/angka).";
+  }
+  if (!input.name) return "Nama rate plan wajib diisi.";
+  if (!Number.isFinite(input.modifierValue)) return "Nilai modifier harus berupa angka.";
+  if (input.modifierType === "PERCENT" && Math.abs(input.modifierValue) > 100) {
+    return "Modifier persen tidak boleh melebihi 100%.";
+  }
+  return null;
+}
+
+function ratePlanErrorMessage(message: string, code: string): string {
+  return message.includes("duplicate")
+    ? `Kode rate plan ${code} sudah dipakai. Gunakan kode lain atau edit rate plan yang sudah ada.`
+    : message;
+}
+
 export async function createRatePlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const ctx = await actionContext("settings.manage");
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
-  const name = readText(formData, "name");
-  const code = readText(formData, "code").toUpperCase();
-  const modifierType = readText(formData, "modifierType") === "AMOUNT" ? "AMOUNT" : "PERCENT";
-  const modifierValue = readNumber(formData, "modifierValue", 0);
-  const roomTypeId = readText(formData, "roomTypeId") || null;
-
-  if (!name || !code) return { ok: false, message: "Rate plan name and code are required." };
+  const input = readRatePlanForm(formData);
+  const invalid = validateRatePlan(input);
+  if (invalid) return { ok: false, message: invalid };
 
   const { error } = await supabase.from("rate_plans").insert({
     property_id: viewer.property.id,
-    name,
-    code,
-    modifier_type: modifierType,
-    modifier_value: modifierValue,
-    room_type_id: roomTypeId,
+    name: input.name,
+    code: input.code,
+    modifier_type: input.modifierType,
+    modifier_value: input.modifierValue,
+    room_type_id: input.roomTypeId,
+    default_segment: input.defaultSegment,
+    is_active: true,
   });
+  if (error) return { ok: false, message: ratePlanErrorMessage(error.message, input.code) };
+
+  revalidateSettings();
+  return { ok: true, message: `Rate plan ${input.name} dibuat.` };
+}
+
+export async function updateRatePlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const ratePlanId = readText(formData, "ratePlanId");
+  if (!ratePlanId) return { ok: false, message: "Rate plan tidak ditemukan." };
+
+  const input = readRatePlanForm(formData);
+  const invalid = validateRatePlan(input);
+  if (invalid) return { ok: false, message: invalid };
+
+  const { error } = await supabase
+    .from("rate_plans")
+    .update({
+      name: input.name,
+      code: input.code,
+      modifier_type: input.modifierType,
+      modifier_value: input.modifierValue,
+      room_type_id: input.roomTypeId,
+      default_segment: input.defaultSegment,
+    })
+    .eq("id", ratePlanId)
+    .eq("property_id", viewer.property.id);
+  if (error) return { ok: false, message: ratePlanErrorMessage(error.message, input.code) };
+
+  revalidateSettings();
+  return { ok: true, message: `Rate plan ${input.name} diperbarui.` };
+}
+
+export async function toggleRatePlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const ratePlanId = readText(formData, "ratePlanId");
+  const active = readText(formData, "active") === "1";
+  if (!ratePlanId) return { ok: false, message: "Rate plan tidak ditemukan." };
+
+  const { data: plan } = await supabase
+    .from("rate_plans")
+    .select("id, code")
+    .eq("id", ratePlanId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!plan) return { ok: false, message: "Rate plan tidak ditemukan." };
+
+  const { error } = await supabase
+    .from("rate_plans")
+    .update({ is_active: active })
+    .eq("id", ratePlanId)
+    .eq("property_id", viewer.property.id);
   if (error) return { ok: false, message: error.message };
 
   revalidateSettings();
-  return { ok: true, message: `Rate plan ${name} created.` };
+  return { ok: true, message: `${plan.code} ${active ? "diaktifkan" : "dinonaktifkan"}.` };
 }
 
 function readMealPlanForm(formData: FormData) {

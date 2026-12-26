@@ -197,6 +197,7 @@ const ratePlans: RatePlan[] = [
     code: "RACK",
     modifier_type: "PERCENT",
     modifier_value: 0,
+    default_segment: null,
     is_active: true,
   },
   {
@@ -207,6 +208,7 @@ const ratePlans: RatePlan[] = [
     code: "WI",
     modifier_type: "PERCENT",
     modifier_value: -5,
+    default_segment: "WALK_IN",
     is_active: true,
   },
   {
@@ -217,6 +219,7 @@ const ratePlans: RatePlan[] = [
     code: "CORP",
     modifier_type: "PERCENT",
     modifier_value: -12,
+    default_segment: "CORPORATE",
     is_active: true,
   },
   {
@@ -227,6 +230,7 @@ const ratePlans: RatePlan[] = [
     code: "OTA",
     modifier_type: "AMOUNT",
     modifier_value: -25000,
+    default_segment: "OTA",
     is_active: true,
   },
 ];
@@ -443,6 +447,7 @@ function reservationFromSeed(seed: Seed): Reservation {
     room_id: seed.roomId,
     room_type_id: seed.roomTypeId,
     rate_plan_id: seed.source === "OTA" ? "rp-ota" : seed.source === "WALK_IN" ? "rp-walkin" : "rp-rack",
+    rate_plan_code: seed.source === "OTA" ? "OTA" : seed.source === "WALK_IN" ? "WI" : "RACK",
     meal_plan_id: mealPlan.id,
     meal_plan_code: mealPlan.code,
     breakfast_pax: breakfastPax,
