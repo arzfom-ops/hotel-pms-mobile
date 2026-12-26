@@ -10,7 +10,8 @@ import { inputClass } from "@/components/styles";
 import { addDays, formatDate, formatIDR } from "@/lib/format";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, segmentLabel } from "@/lib/segments";
-import type { FolioData, GuestSegment, MealPlan, Room, RoomType } from "@/lib/types";
+import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
+import type { FolioData, GuestSegment, MealPlan, RatePlan, Room, RoomType } from "@/lib/types";
 import { searchGuests } from "@/app/actions/bookings";
 import { updateReservation } from "@/app/actions/reservation-admin";
 
@@ -21,6 +22,7 @@ export function EditReservationSheet({
   guest,
   rooms,
   roomTypes,
+  ratePlans,
   mealPlans,
   property,
   reservationBlocks,
@@ -32,6 +34,7 @@ export function EditReservationSheet({
   guest: FolioData["guest"];
   rooms: Room[];
   roomTypes: RoomType[];
+  ratePlans: RatePlan[];
   mealPlans: MealPlan[];
   property: FolioData["property"];
   reservationBlocks: FolioData["reservationBlocks"];
@@ -49,6 +52,7 @@ export function EditReservationSheet({
   const [checkOut, setCheckOut] = useState(reservation.check_out);
   const [roomTypeId, setRoomTypeId] = useState(reservation.room_type_id);
   const [roomId, setRoomId] = useState(reservation.room_id ?? "");
+  const [ratePlanId, setRatePlanId] = useState(reservation.rate_plan_id ?? "");
   const [mealPlanCode, setMealPlanCode] = useState(reservation.meal_plan_code);
   const [breakfastPax, setBreakfastPax] = useState(String(reservation.breakfast_pax));
   const [roomRate, setRoomRate] = useState(String(reservation.room_rate));
@@ -73,6 +77,7 @@ export function EditReservationSheet({
     setCheckOut(reservation.check_out);
     setRoomTypeId(reservation.room_type_id);
     setRoomId(reservation.room_id ?? "");
+    setRatePlanId(reservation.rate_plan_id ?? "");
     setMealPlanCode(reservation.meal_plan_code);
     setBreakfastPax(String(reservation.breakfast_pax));
     setRoomRate(String(reservation.room_rate));
@@ -92,9 +97,26 @@ export function EditReservationSheet({
     setKtpNotice(null);
   }, [open, reservation, guest]);
 
+  // Active plans for new assignments, plus the historical plan already stored on
+  // this reservation so an inactive plan never silently disappears.
+  const ratePlanChoices = useMemo(
+    () => eligibleRatePlans(ratePlans, roomTypeId, { keepPlanId: reservation.rate_plan_id }),
+    [ratePlans, roomTypeId, reservation.rate_plan_id],
+  );
+  const mealPlanChoices = useMemo(
+    () =>
+      mealPlans.filter(
+        (plan) => plan.is_active || plan.code === reservation.meal_plan_code,
+      ),
+    [mealPlans, reservation.meal_plan_code],
+  );
   const selectedMealPlan = mealPlans.find((plan) => plan.code === mealPlanCode) ?? null;
   const includesBreakfast = Boolean(selectedMealPlan?.includes_breakfast);
   const selectedRoomType = roomTypes.find((type) => type.id === roomTypeId) ?? null;
+  const breakfastPaxNumber = Math.max(0, Math.round(Number(breakfastPax) || 0));
+  const breakfastOverCapacity = Boolean(
+    includesBreakfast && selectedRoomType && breakfastPaxNumber > selectedRoomType.capacity,
+  );
   const currentRoomNumber = rooms.find((room) => room.id === roomId)?.room_number ?? null;
   const rateChanged =
     Math.round((Number(roomRate) || 0) * 100) !== Math.round(Number(reservation.room_rate) * 100);
@@ -122,6 +144,26 @@ export function EditReservationSheet({
     setRoomTypeId(value);
     const current = rooms.find((room) => room.id === roomId);
     if (current && current.room_type_id !== value) setRoomId("");
+    const plan = ratePlans.find((item) => item.id === ratePlanId) ?? null;
+    if (plan && plan.room_type_id && plan.room_type_id !== value) {
+      setRatePlanId("");
+      return;
+    }
+    const nextType = roomTypes.find((type) => type.id === value) ?? null;
+    if (plan && nextType) {
+      setRoomRate(String(applyRatePlanModifier(nextType.base_rate, plan)));
+    }
+  };
+
+  const changeRatePlan = (value: string) => {
+    setRatePlanId(value);
+    const plan = ratePlans.find((item) => item.id === value) ?? null;
+    if (!plan) return;
+    // Offer the recalculated rate; the field stays editable and a changed rate
+    // still requires the optional override reason below.
+    setRoomRate(String(applyRatePlanModifier(selectedRoomType?.base_rate ?? 0, plan)));
+    const suggested = ratePlanSegment(plan, activeSegments);
+    if (suggested) setSegment(suggested);
   };
 
   const changeMealPlan = (value: string) => {
@@ -345,9 +387,10 @@ export function EditReservationSheet({
               value={mealPlanCode}
               onChange={(event) => changeMealPlan(event.target.value)}
             >
-              {mealPlans.map((plan) => (
+              {mealPlanChoices.map((plan) => (
                 <option key={plan.code} value={plan.code}>
                   {plan.code} · {plan.name}
+                  {plan.is_active ? "" : " (nonaktif)"}
                 </option>
               ))}
             </select>
@@ -365,6 +408,34 @@ export function EditReservationSheet({
             />
           </Field>
         </div>
+
+        {breakfastOverCapacity ? (
+          <p className="rounded-lg bg-tertiary-fixed/60 px-3 py-2 text-body-sm text-on-tertiary-fixed">
+            Perhatian: {breakfastPaxNumber} pax sarapan melebihi kapasitas kategori{" "}
+            {selectedRoomType?.name} ({selectedRoomType?.capacity} pax). Nilai tetap disimpan — pastikan
+            operasional F&B mengetahui tambahan ini.
+          </p>
+        ) : null}
+
+        <Field
+          label="Rate Plan"
+          hint="Mengubah rate plan menawarkan tarif hasil modifier; tetap bisa diubah manual."
+        >
+          <select
+            className={inputClass}
+            name="ratePlanId"
+            value={ratePlanId}
+            onChange={(event) => changeRatePlan(event.target.value)}
+          >
+            <option value="">Tanpa rate plan</option>
+            {ratePlanChoices.map((plan) => (
+              <option key={plan.id} value={plan.id}>
+                {plan.code} · {plan.name}
+                {plan.is_active ? "" : " (nonaktif)"}
+              </option>
+            ))}
+          </select>
+        </Field>
 
         <Field label="Tarif per Malam (Rp)" hint={`Tarif saat ini ${formatIDR(reservation.room_rate)}.`}>
           <input

@@ -18,8 +18,13 @@ action, and a compact room board that fits 4 rooms per row.
 | `/reservations/[id]` | Guest folio: balance summary, add-on drawer, payment drawer (cash, transfer, QRIS, OTA collect, deposit, deposit refund), checkout guard, WhatsApp receipt. |
 | `/finance` | Transparent shift handover — live petty cash + cash-sales reference, manual drawer count, instant variance — and OTA receivables with bank-reference settlement. |
 | `/reports` | Five report modules with date range and CSV export at `/api/reports/export`. |
-| `/settings` | Tax configuration, room types, physical rooms, rate plans, custom role builder and team list. |
+| `/settings` | Tax configuration, room types, physical rooms, full Rate Plan CRUD (modifier + default segment + activate/deactivate), meal plans, segments, custom role builder and team list. |
 | `/sign/[token]` | Public, login-free guest signature page opened from the check-in QR code. |
+
+Panduan operasional & arsitektural lengkap (Bahasa Indonesia) untuk kelima pilar — Pricing & Paket,
+Reservasi & Paperless Check-In, Folio Utama/Kedua, Shift Kasir, dan Night Audit — ada di
+[`docs/FEATURE_GUIDE.md`](docs/FEATURE_GUIDE.md). Riwayat rilis dan keputusan produk ada di
+[`docs/PRD.md`](docs/PRD.md).
 
 ## Stack
 
@@ -36,7 +41,7 @@ cp .env.example .env.local    # fill in the Supabase values
 npm run dev
 ```
 
-Then apply every file in `supabase/migrations/` in order (0001 → 0013) in the Supabase SQL editor.
+Then apply every file in `supabase/migrations/` in order (0001 → 0015) in the Supabase SQL editor.
 
 The first script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger
 and the RPCs used by the app and the channel manager API. Later migrations are idempotent and can be
@@ -66,10 +71,14 @@ message instead of writing. `isSupabaseConfigured()` is the single switch.
 - `roles` — custom roles with a `permissions` text array; `is_system_owner` roles are protected from
   edit and delete by a trigger, so an owner can never be locked out.
 - `staff` — auth user ↔ property ↔ role.
-- `room_types`, `rooms`, `rate_plans` — master data. Room status enum:
-  `CLEAN`, `OCCUPIED`, `DIRTY`, `CLEANING`, `OUT_OF_ORDER`.
+- `room_types`, `rooms`, `rate_plans` — master data. Rate plans store a
+  `modifier_type` / `modifier_value` applied to `room_types.base_rate`, an optional
+  `default_segment`, and `is_active`; `BAR` / `CORP` / `PROMO` are seeded per property and `RO` /
+  `RB` only exist as meal plans. Room status enum: `CLEAN`, `OCCUPIED`, `DIRTY`, `CLEANING`,
+  `OUT_OF_ORDER`.
 - `guests`, `reservations`, `folio_charges`, `payments` — the folio. Reservations snapshot
-  `pb1_rate`, `service_charge_rate` and `tax_mode` at booking time. Guests store an optional
+  `rate_plan_id` / `rate_plan_code`, meal plan fields, `pb1_rate`, `service_charge_rate` and
+  `tax_mode` at booking time. Guests store an optional
   `address`; reservations store the check-in signature path, signed timestamp, and single-use QR
   token. Signature PNGs live in the private `guest-signatures` bucket.
 - `ota_receivables` — one row per OTA collect payment, `UNSETTLED` → `SETTLED` with a bank reference.

@@ -1,0 +1,503 @@
+# Panduan Fitur Hotel PMS Mobile
+
+Dokumen ini adalah referensi resmi operasional dan arsitektural untuk Hotel PMS Mobile.
+Isinya menjelaskan **apa** setiap modul, **mengapa** dipakai, **bagaimana** alur kerjanya di layar,
+**data apa** yang menyimpan kebenaran, dan **apa dampaknya** ke sistem serta laporan.
+
+Panduan ini ditulis untuk dua pembaca sekaligus:
+
+- **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
+- **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
+
+Versi aplikasi: **v1.10**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
+
+---
+
+## Peta Cepat Lima Pilar
+
+| # | Pilar | Halaman utama | Tabel inti |
+| --- | --- | --- | --- |
+| 1 | Pricing & Paket (Rate Plan vs Meal Plan vs Market Segment) | `/settings`, modal Reservasi Baru, Edit Reservasi | `rate_plans`, `meal_plans`, `reservations` |
+| 2 | Reservasi & Paperless Check-In (KTP OCR lokal, alamat, TTD hybrid) | `/dashboard`, `/reservations/[id]`, `/sign/[token]` | `guests`, `reservations`, storage `guest-ids`, `guest-signatures` |
+| 3 | Folio Utama & Folio Kedua (dynamic folio, move charges/payments) | `/reservations/[id]` | `folio_charges`, `payments` (`folio_window`) |
+| 4 | Shift Kasir & Rekonsiliasi Transparan | `/finance`, header shift pill | `shifts`, `payments` |
+| 5 | Night Audit & Posting Date Lock | `/finance` tab Night Audit | `night_audits`, `properties.current_business_date`, trigger posting |
+
+Aturan besar yang selalu berlaku:
+
+1. **Uang dan stok** tidak pernah ditulis langsung dari browser. Semua lewat server action
+   (`src/app/actions/`) dengan JWT pengguna dan RLS per properti.
+2. **Snapshot** mengalahkan konfigurasi terkini. Reservasi menyimpan tarif, pajak, meal plan, dan
+   rate plan pada saat booking, sehingga perubahan konfigurasi tidak menulis ulang tagihan historis.
+3. **Audit** tidak boleh hilang. Perubahan tarif, pindah kamar, edit reservasi, force check-out, dan
+   pemisahan folio meninggalkan jejak aktor, alasan, dan waktu.
+
+---
+
+## 1. Pricing & Paket (Rate Plan vs Meal Plan vs Market Segment)
+
+### 1.1 Arti & Definisi
+
+- **Rate Plan** = paket harga komersial. Menentukan **bagaimana tarif kamar dihitung** dari
+  `room_types.base_rate`. Contoh: `BAR` (publish/normal), `CORP` (diskon korporat), `PROMO`
+  (diskon promo).
+- **Meal Plan** = paket konsumsi, khususnya sarapan. Menentukan **apakah sarapan termasuk** dan
+  berapa **breakfast pax** serta **alokasi sarapan (Nett)** yang dipakai untuk split laporan.
+  Contoh: `RO` (Room Only), `RB` (Room Breakfast).
+- **Market Segment** = asal/segmen tamu. Menentukan **klasifikasi komersial** booking.
+  Nilai yang dipakai: `WALK_IN`, `INDIVIDUAL`, `CORPORATE`, `GOVERNMENT`, `OTA`, `TRAVEL_AGENT`,
+  `VIP`.
+
+Ketiganya **berdiri sendiri**:
+
+| Dimensi | Menjawab pertanyaan | Tidak menjawab |
+| --- | --- | --- |
+| Rate Plan | Berapa harga kamar per malam? | Sarapan |
+| Meal Plan | Sarapan termasuk atau tidak? Berapa pax? | Harga kamar |
+| Market Segment | Booking ini masuk segmen apa? | Harga kamar atau sarapan |
+
+### 1.2 Kegunaan
+
+- **Konsistensi harga**: front desk tidak lagi mengetik tarif dari nol untuk setiap booking.
+  Pilih `CORP`, sistem menawarkan base rate −10%.
+- **Negosiasi tetap mungkin**: tarif hasil hitungan rate plan muncul di kolom `Tarif / Malam` dan
+  tetap bisa diubah manual. Perubahan manual dicatat sebagai `RATE_OVERRIDE` dengan alasan.
+- **Sarapan tidak mengubah total tagihan tamu**: alokasi sarapan adalah **split internal** untuk
+  laporan, bukan biaya tambahan. Total paket (`reservations.total_amount`) tidak berubah.
+- **Segmentasi laporan**: rate plan yang punya `default_segment` otomatis menyarankan segmen pasar
+  (misal `CORP` → `CORPORATE`), sehingga laporan segmen dan revenue mix lebih rapi.
+- **Audit komersial**: `rate_plan_code` disimpan sebagai snapshot sehingga invoice dan laporan lama
+  tetap terbaca walaupun rate plan kemudian diganti nama atau dinonaktifkan.
+
+Rumus modifier (fungsi murni `applyRatePlanModifier` di `src/lib/rates.ts`):
+
+```
+PERCENT : tarif = base_rate × (1 + modifier_value / 100)
+AMOUNT  : tarif = base_rate + modifier_value
+Hasil   : max(0, dibulatkan 2 desimal)
+```
+
+Contoh: base rate `Rp 600.000`, `CORP` `PERCENT -10` → `Rp 540.000`.
+Contoh: base rate `Rp 600.000`, modifier `AMOUNT -25.000` → `Rp 575.000`.
+
+### 1.3 Alur UX
+
+**Settings → Kamar & Kategori → Rate plans** (butuh `settings.manage`):
+
+1. **Tambah** (`+ Add`) membuka bottom sheet: `code`, `name`, `modifier_type` (`PERCENT`/`AMOUNT`),
+   `modifier_value`, `room_type_id` opsional, dan `default_segment` opsional.
+2. **Edit** membuka sheet yang sama dengan nilai terisi. Perubahan tidak mengubah reservasi lama.
+3. **Aktifkan / Nonaktifkan** memakai tombol toggle. Rate plan nonaktif tidak muncul untuk booking
+   baru, tetapi tetap valid untuk reservasi yang sudah memakainya.
+4. Kode duplikat menghasilkan pesan ramah: *"Kode rate plan CORP sudah dipakai. Gunakan kode lain
+   atau edit rate plan yang sudah ada."*
+
+**Reservasi Baru (`ReservationModal`)**:
+
+1. Pilih **Kategori Kamar** terlebih dahulu.
+2. Dropdown **Rate Plan** hanya berisi rate plan **aktif** yang berlaku untuk kategori tersebut
+   (`room_type_id IS NULL` atau sama dengan kategori terpilih).
+3. Memilih rate plan langsung menghitung ulang `Tarif / Malam` dari `base_rate` + modifier.
+4. Jika rate plan punya `default_segment` dan segmen itu aktif di properti, **Segmen Pasar**
+   otomatis terpilih. Front desk masih bisa menggantinya.
+5. Front desk boleh menimpa tarif secara manual untuk negosiasi; nilai itu yang dikirim ke server.
+6. Dropdown **Meal Plan** hanya berisi meal plan aktif. Memilih `RB` menampilkan preview
+   `Sarapan N pax` dan `Alokasi sarapan (Nett)`. Memilih `RO` menampilkan `Room only`.
+7. Setiap kali modal dibuka ulang, `ratePlanId` dan `mealPlanId` direset ke kondisi awal sehingga
+   tidak ada sisa pilihan dari transaksi sebelumnya.
+
+**Edit Reservasi (`EditReservationSheet`)**:
+
+1. Dropdown **Rate Plan** menampilkan rate plan aktif yang berlaku untuk kategori kamar, ditambah
+   rate plan historis reservasi tersebut (ditandai `(nonaktif)` bila sudah dimatikan).
+2. Mengubah rate plan **menawarkan** tarif hasil hitungan; kolom tarif tetap bisa diedit manual.
+3. Bila tarif berubah, alasan perubahan tarif wajib diisi dan dicatat sebagai `RATE_OVERRIDE`.
+4. Meal plan mengikuti aturan yang sama dengan Reservasi Baru: hanya yang aktif yang bisa dipilih,
+   kecuali meal plan yang sudah menempel di reservasi tersebut.
+
+### 1.4 Relasi Data
+
+```
+room_types.base_rate
+      │
+      ▼
+rate_plans (modifier_type, modifier_value, room_type_id, default_segment, is_active)
+      │  1..n
+      ▼
+reservations.rate_plan_id  ──▶  rate_plans.id
+reservations.rate_plan_code ─▶  snapshot rate_plans.code
+
+meal_plans (code, includes_breakfast, breakfast_rate_per_pax, is_default, is_active)
+      │  1..n
+      ▼
+reservations.meal_plan_id, meal_plan_code, breakfast_pax,
+             breakfast_rate_per_pax, breakfast_allocation
+
+properties.active_segments / default_segment
+      │
+      ▼
+reservations.segment
+```
+
+- `rate_plans.default_segment` memakai kosakata **huruf besar** yang sama dengan
+  `reservations.segment` dan `properties.default_segment` (`'CORPORATE'`, `'VIP'`, dst).
+- `reservations.rate_plan_code` di-backfill dari `rate_plans.code` untuk data lama yang sudah punya
+  `rate_plan_id`, sehingga Folio dan Invoice lama langsung ikut terbaca.
+- Seed default per properti: `BAR` (`PERCENT 0`, segmen `null`), `CORP` (`PERCENT -10`, segmen
+  `CORPORATE`), `PROMO` (`PERCENT -15`). Properti baru mendapatkannya lewat `bootstrap_property()`.
+- **Room Only / Room Breakfast tidak pernah masuk `rate_plans`**; keduanya hanya ada di
+  `meal_plans`.
+
+### 1.5 Pengaruh ke Sistem & Laporan
+
+- **Total tagihan tamu** dihitung dari `room_rate` yang dipakai (hasil rate plan atau override),
+  lalu `computeCharges()` menambahkan service charge dan PB1 sesuai konfigurasi properti.
+- **Alokasi sarapan** dibatasi `≤ reservations.total_amount`. Nilai ini hanya memecah paket di
+  laporan: `alokasi kamar = total_amount − breakfast_allocation`.
+- **Laporan Revenue** menampilkan tabel **Revenue by rate plan** dan kolom **Rate Plan** di VHP
+  Inclusive Split serta detail reservasi. Dengan begitu komposisi komersial tetap terlihat setelah
+  booking ditutup.
+- **Folio, Invoice, dan Kwitansi/WhatsApp** menampilkan `Rate Plan` di samping `Meal Plan` dan
+  `Segmen`.
+- **Night Audit** tetap memakai formula revenue split v1.3: pendapatan kamar Nett dan pendapatan
+  sarapan Nett dipisah dari `total_amount`, bukan ditambahkan.
+- **Channel Manager**: payload OTA boleh mengirim `rate_plan_code`, `meal_plan_code`, dan
+  `breakfast_pax`. Bila meal plan tidak dikenal, `cm_ingest_booking()` jatuh ke default properti
+  (perilaku lama `RO`/`0` tetap aman untuk integrasi yang belum diperbarui).
+
+---
+
+## 2. Reservasi & Paperless Check-In (KTP OCR Lokal, Alamat, & TTD Digital Hybrid)
+
+### 2.1 Arti & Definisi
+
+- **Reservasi** = komitmen menginap untuk satu tamu, satu kategori kamar, dan satu rentang tanggal.
+  Kamar fisik boleh belum ditentukan (`room_id` NULL) untuk *advance booking*.
+- **KTP OCR lokal** = pembacaan e-KTP memakai `tesseract.js` **di browser**. Tidak ada endpoint OCR
+  dan tidak ada penyedia AI eksternal; foto tidak keluar dari perangkat sebelum reservasi disimpan.
+- **Pendinginan gambar** = capture dikompresi maksimal 1000 px / JPEG 70% sebelum upload.
+- **TTD digital hybrid** = tamu menandatangani di kanvas perangkat front desk **atau** memindai QR
+  dan menandatangani di ponselnya sendiri melalui halaman publik `/sign/[token]`.
+- **Paperless** = tidak ada kertas registrasi; ringkasan kartu registrasi, tanda tangan, dan bukti
+  check-in tersimpan digital pada reservasi.
+
+### 2.2 Kegunaan
+
+- **Cepat di depan tamu**: NIK, nama, alamat, dan kewarganegaraan terisi otomatis dari KTP; petugas
+  hanya mengoreksi bila perlu.
+- **Tidak ada duplikat tamu**: pencarian GCF (Guest Card File) mencocokkan nama, telepon, dan NIK.
+  Bila NIK hasil scan sudah terdaftar, profil lama dipakai ulang.
+- **Alamat lengkap**: alamat e-KTP (jalan, RT/RW, kelurahan, kecamatan) disimpan di
+  `guests.address` dan tetap bisa diedit manual.
+- **Kepatuhan & bukti**: tanda tangan tamu tersimpan sebagai PNG privat, dengan waktu tanda tangan
+  dan token QR sekali pakai.
+- **Check-in tetap aman**: reservasi menjadi `IN_HOUSE` hanya setelah tanda tangan tersedia (kanvas)
+  atau setelah tamu menyelesaikan halaman tanda tangan (QR).
+
+### 2.3 Alur UX
+
+**Reservasi Baru (`/dashboard` → Reservasi Baru)**:
+
+1. Cari tamu lewat kolom GCF. Hasil menampilkan jumlah menginap dan badge **BLACKLIST** bila ada.
+   Memilih hasil memakai `guest_id` lama.
+2. Scan KTP. OCR mengisi **Nama**, **NIK**, **Alamat**, dan **Kewarganegaraan**.
+3. Lengkapi tanggal, kategori kamar, nomor kamar (opsional), dewasa/anak, rate plan, meal plan,
+   segmen, jaminan, deposit, dan catatan.
+4. Dua tombol:
+   - **Simpan Reservasi** → status `CONFIRMED`.
+   - **Simpan & Check-In ⚡** → hanya aktif untuk kamar `CLEAN` hari ini; setelah tersimpan, folio
+     membuka gerbang tanda tangan.
+5. Setelah tersimpan, pengguna diarahkan ke `/reservations/[id]`.
+
+**Check-In & Tanda Tangan (`/reservations/[id]`)**:
+
+1. Petugas menekan **Check-In**.
+2. Bila belum ada tanda tangan, muncul modal tanda tangan:
+   - **Kanvas**: tamu menandatangani langsung di perangkat front desk (hybrid baseline).
+   - **QR**: tamu memindai QR, membuka `/sign/[token]` tanpa login, melihat ringkasan kartu
+     registrasi, lalu menandatangani di ponselnya.
+3. Status reservasi berubah menjadi `IN_HOUSE`, kamar menjadi `OCCUPIED`.
+4. Tanda tangan dapat dilihat kembali dari folio lewat signed URL berumur pendek.
+
+### 2.4 Relasi Data
+
+```
+guests (title, nationality, full_name, phone, email, id_number, address,
+        is_blacklisted, blacklist_reason, id_card_path)
+   │ 1..n
+   ▼
+reservations (code, guest_id, room_id, room_type_id, rate_plan_id, meal_plan_id,
+              check_in, check_out, nights, adults, children, source, ota_name,
+              status, guarantee_type, segment, room_rate, room_total,
+              service_charge, pb1, total_amount, deposit_amount,
+              signature_path, signed_at, signature_token, signature_token_expires_at)
+```
+
+- **Storage privat `guest-ids`**: objek `{property_id}/{guest_id}.jpg`, batas 500 KB, hanya
+  `image/jpeg`/`image/webp`. Dibaca lewat signed URL 300 detik.
+- **Storage privat `guest-signatures`**: objek `{property_id}/{reservation_id}.png`, batas 200 KB,
+  hanya `image/png`, ditulis lewat RPC `SECURITY DEFINER` untuk alur publik.
+- **RLS Storage** memakai folder pertama = `current_property_id()`, sehingga satu properti tidak
+  bisa membaca dokumen properti lain.
+- Token QR (`signature_token`) bersifat **sekali pakai**: setelah ditandatangani, token dan masa
+  berlakunya dikosongkan.
+
+### 2.5 Pengaruh ke Sistem & Laporan
+
+- Reservasi tanpa tanda tangan tidak boleh menjadi `IN_HOUSE` lewat alur normal; ini menjaga bukti
+  check-in tetap ada.
+- `guests.address` dan `guests.id_number` ikut tercetak di invoice dan ringkasan registrasi.
+- Data identitas **tidak pernah** dikirim ke WhatsApp, invoice publik, atau ekspor CSV. Akses foto
+  KTP dibatasi petugas dengan izin `fo.actions`/`today`.
+- Reservasi yang dibuat dari channel manager tetap masuk sebagai `CONFIRMED` dan mengikuti alur
+  check-in yang sama.
+- Laporan Housekeeping dan Occupancy memakai status reservasi, bukan status tanda tangan; tanda
+  tangan adalah kontrol kepatuhan, bukan metrik operasional harian.
+
+---
+
+## 3. Folio Utama & Folio Kedua (Dynamic Folio & Move Charges/Payments)
+
+### 3.1 Arti & Definisi
+
+- **Folio** = kumpulan tagihan (`folio_charges`) dan pembayaran (`payments`) milik satu reservasi.
+- **Folio Utama** = nilai tersimpan `folio_window = 'A'`. Biasanya kamar, pajak, dan pembayaran
+  utama/sponsor.
+- **Folio Kedua** = nilai tersimpan `folio_window = 'B'`. Biasanya add-on pribadi, tamu pendamping,
+  atau tagihan yang ditanggung pihak lain.
+- **Dynamic folio** = Folio Kedua **dibuat saat dibutuhkan**, bukan selalu tampil.
+- **Move** = memindahkan satu baris tagihan atau pembayaran antar folio tanpa mengubah nilai uang.
+
+### 3.2 Kegunaan
+
+- **Split bill tanpa mengubah data historis**: nilai `'A'`/`'B'` di database tidak berubah, hanya
+  label UI yang menjadi *Folio Utama* dan *Folio Kedua*.
+- **Invoice terpisah**: tamu/korporat bisa menerima invoice hanya untuk Folio Utama, sementara
+  add-on pribadi ada di Folio Kedua.
+- **Koreksi cepat**: salah menaruh charge atau pembayaran bisa dipindah dengan satu klik sebelum
+  check-out.
+- **Layar tetap ringkas**: reservasi tanpa Folio Kedua tidak menampilkan tab kosong.
+
+### 3.3 Alur UX
+
+1. Buka `/reservations/[id]`. Bila belum ada baris `'B'`, layar hanya menampilkan **Folio Utama**
+   plus tombol **+ Folio Kedua**.
+2. Menekan **+ Folio Kedua** membuka tab kedua dan mengaktifkan target *Folio Kedua* di sheet
+   **Tambah Tagihan** dan **Catat Bayar**.
+3. Setiap baris charge/pembayaran memiliki tombol **↔ Pindah ke Folio Kedua** atau
+   **↔ Pindah ke Folio Utama** selama reservasi belum `CHECKED_OUT`.
+4. Tab **Folio Kedua** memiliki tombol **×**. Tombol ini hanya aktif bila Folio Kedua kosong
+   (0 charge, 0 payment). Bila masih ada isi, tombol dinonaktifkan dengan pesan *"Pindahkan semua
+   item ke Folio Utama terlebih dahulu"*.
+5. Ringkasan menampilkan **Total Tagihan**, **Total Bayar**, dan **Sisa Tagihan** per folio, lalu
+   **Total Sisa = Utama + Kedua**.
+6. Invoice memiliki pemilih scope: *Folio Utama*, *Folio Kedua* (hanya muncul bila folio ada), atau
+   *Gabungan*.
+
+### 3.4 Relasi Data
+
+```
+reservations 1 ──▶ n folio_charges (folio_window 'A'|'B', business_date, is_room_night_charge)
+reservations 1 ──▶ n payments      (folio_window 'A'|'B', method, shift_id, business_date)
+```
+
+- `folio_window` adalah `TEXT NOT NULL DEFAULT 'A'` dengan `CHECK (folio_window IN ('A','B'))`.
+- Index `payments_window_idx (reservation_id, folio_window)` mempercepat ringkasan per folio.
+- Pindah folio hanya mengubah kolom `folio_window`. Trigger `enforce_posting_date_lock()` dan
+  `enforce_verified_shift_lock()` memberi pengecualian khusus untuk perubahan itu, kecuali:
+  - reservasi sudah `CHECKED_OUT`, atau
+  - baris pembayaran ber-metode `OTA_COLLECT` (terkunci di Folio Utama).
+- Semua nilai uang, tanggal bisnis, kategori, dan deskripsi **tidak berubah** saat move.
+
+### 3.5 Pengaruh ke Sistem & Laporan
+
+- **Check-out lock** memakai `Total Sisa = Sisa Folio Utama + Sisa Folio Kedua`. Bila > 0, check-out
+  standar diblokir; hanya **Force Check-Out (Tagihan Gantung)** dengan alasan yang bisa melewati.
+- **Invoice/PDF** mengikuti scope yang dipilih; nomor invoice `'B'` memakai sufiks `-B`.
+- **Night Audit** dan laporan revenue membaca `folio_charges` tanpa peduli folio, jadi pemisahan
+  folio tidak mengubah total pendapatan properti.
+- **Audit** mencatat aktor dan waktu pada baris yang dipindah; perubahan lain pada baris terkunci
+  tetap ditolak dengan `POSTING_DATE_LOCKED`.
+
+---
+
+## 4. Shift Kasir & Rekonsiliasi Transparan
+
+### 4.1 Arti & Definisi
+
+- **Shift kasir** = satu periode kasir bertanggung jawab atas uang tunai di drawer. Status:
+  `OPEN` → `PENDING_VERIFICATION` → `VERIFIED`.
+- **Petty cash float** = modal awal di laci yang **tinggal di laci**, bukan setoran.
+- **Cash sales** = total pembayaran `CASH` yang masuk selama shift.
+- **Expected drawer total** = `cash_float + cash sales` (referensi sistem).
+- **Cash drop / setoran** = uang fisik yang dimasukkan ke amplop untuk Finance.
+- **Variance** = `actual_cash − expected_cash`. Positif = lebih, negatif = kurang.
+- **Rekonsiliasi transparan (v1.9.2)** = angka referensi sistem ditampilkan **sebelum** kasir
+  menghitung, bukan disembunyikan (blind count sudah digantikan).
+
+### 4.2 Kegunaan
+
+- **Kasir tahu target**: kasir melihat modal, penjualan tunai, dan target setoran secara langsung.
+- **Finance bisa memverifikasi**: selisih tidak bisa "dihilangkan" tanpa jejak; catatan wajib.
+- **Non-cash tetap terpantau**: QRIS, Transfer, dan EDC dihitung per shift walau tidak masuk laci.
+- **Hitung per pecahan** mengurangi salah hitung manual.
+- **Bukti setoran**: ringkasan shift dapat disalin ke WhatsApp untuk handover.
+
+### 4.3 Alur UX
+
+1. **Buka Shift** dari header atau `/finance`: isi `opening_cash` (petty cash float) dan tipe shift
+   (`MORNING`/`AFTERNOON`/`NIGHT`/`LONG_SHIFT`).
+2. Selama shift, setiap pembayaran `CASH`/`QRIS`/`TRANSFER`/`EDC` yang dicatat dari folio otomatis
+   terhubung ke `shift_id` aktif.
+3. Tombol **Shift Summary** di header membuka sheet rekonsiliasi:
+   - Uang fisik di laci
+   - Tinggal di laci (modal)
+   - Masuk amplop setoran
+4. Kasir dapat memakai **Hitung per Pecahan**; hasilnya tercermin ke total.
+5. **Tutup Shift & Setor ke Finance**: sistem menyimpan `actual_cash`, `expected_cash`,
+   `variance`, `cash_drop`, `denominations`, dan catatan. Status menjadi
+   `PENDING_VERIFICATION`.
+6. Finance membuka `/finance` → **Verifikasi**: memeriksa selisih, menulis catatan audit, lalu
+   status menjadi `VERIFIED`.
+
+### 4.4 Relasi Data
+
+```
+shifts (opened_by, opened_at, closed_at, opening_cash, cash_float, cash_drop,
+        expected_cash, actual_cash, variance, expected_qris, expected_transfer,
+        expected_edc, denominations, status, verified_by, verified_at, audit_notes,
+        shift_type, business_date)
+   │ 1..n
+   ▼
+payments (shift_id, method, amount, business_date, folio_window)
+```
+
+- Hanya boleh ada **satu shift `OPEN` per properti**, dijaga unique partial index.
+- `expected_cash = cash_float + Σ payments(CASH) pada shift tersebut`.
+- `payments.shift_id` dan `payments.business_date` menjadi dasar lock verified-shift: pembayaran
+  pada shift `VERIFIED` tidak dapat diubah atau dipindah kecuali hanya `folio_window` (dan bukan
+  `OTA_COLLECT`).
+
+### 4.5 Pengaruh ke Sistem & Laporan
+
+- **Folio** hanya boleh mencatat pembayaran bila ada shift aktif atau kebijakan properti
+  mengizinkannya; pembayaran tetap tercatat walau shift sudah ditutup, tetapi terikat pada
+  `shift_id` yang sesuai.
+- **Finance** menampilkan riwayat shift, variance, dan status verifikasi.
+- **Laporan Revenue** menampilkan tabel **Shift handover history** (opened, closed, expected,
+  actual, variance, status).
+- **Night Audit** menyimpan `cashier_summary` per metode pembayaran untuk hari bisnis tersebut.
+- **Posting Date Lock** melindungi baris pembayaran yang sudah masuk shift terverifikasi.
+
+---
+
+## 5. Night Audit & Posting Date Lock
+
+### 5.1 Arti & Definisi
+
+- **Night Audit** = proses menutup satu **hari bisnis** hotel: memposting kamar malam ini, menandai
+  no-show, menghitung KPI, lalu memajukan tanggal bisnis.
+- **Business date** = tanggal operasional hotel (`properties.current_business_date`), bukan tanggal
+  jam dinding server.
+- **Posting date lock** = aturan yang menolak penulisan/perubahan baris keuangan yang tanggal
+  bisnisnya sudah lewat atau berada di shift `VERIFIED`.
+- **Revenue split (v1.3)** = pemisahan pendapatan paket menjadi **kamar Nett** dan **sarapan Nett**,
+  bukan penambahan.
+
+### 5.2 Kegunaan
+
+- **Satu sumber kebenaran tanggal**: laporan harian, shift, dan posting tidak bergantung pada jam
+  server atau zona waktu browser.
+- **Tidak ada backdating**: setelah hari ditutup, baris lama terkunci. Koreksi harus lewat prosedur
+  baru yang tercatat.
+- **Pendapatan sarapan terpisah**: manajemen bisa melihat kontribusi breakfast tanpa mengubah total
+  tagihan tamu.
+- **Checklist sebelum tutup hari**: booking menggantung, no-show, tarif nol, dan kamar belum
+  ditentukan terlihat sebelum audit dijalankan.
+- **KPI konsisten**: occupancy, ARR, RevPAR, dan revenue Nett dihitung dari snapshot yang sama.
+
+### 5.3 Alur UX
+
+1. Buka `/finance` → tab **Night Audit**.
+2. **Pre-Audit Checklist** menampilkan:
+   - **Pending Check-Out** (in-house yang seharusnya keluar)
+   - **Pending Arrival** (confirmed yang belum check-in)
+   - **Zero Rate** (reservasi dengan tarif 0)
+   - **Unassigned** (reservasi tanpa kamar)
+3. Petugas menyelesaikan item checklist (check-in, check-out, atau perbaikan tarif) lebih dulu.
+4. Tekan **Jalankan Night Audit / Tutup Hari** (butuh izin `night_audit`).
+5. RPC `run_night_audit()` berjalan atomik:
+   - memposting `folio_charges` kamar per malam untuk tanggal bisnis,
+   - menandai no-show,
+   - menghitung `night_audits` (rooms posted, occupancy, revenue Nett, ARR, RevPAR,
+     `cashier_summary`),
+   - memajukan `current_business_date` sebesar 1 hari.
+6. Setelah selesai, tombol komentar dan salin ringkasan WhatsApp tersedia; export PDF memakai
+   **Print → Save as PDF**.
+
+### 5.4 Relasi Data
+
+```
+properties.current_business_date
+      │
+      ├──▶ folio_charges.business_date
+      ├──▶ payments.business_date
+      ├──▶ shifts.business_date
+      └──▶ night_audits.business_date (unique per properti)
+
+reservations (check_in, check_out, nights, room_rate, total_amount,
+              breakfast_allocation, status)
+      │
+      ▼
+night_audits (rooms_posted, no_shows_marked, total_available_rooms,
+              occupied_rooms, occupancy_rate, room_revenue_nett,
+              breakfast_revenue_nett, arr, revpar, cashier_summary)
+```
+
+- Trigger `enforce_posting_date_lock()` terpasang pada `folio_charges` dan `payments`.
+- Trigger `enforce_verified_shift_lock()` hanya pada `payments`.
+- Trigger `protect_business_date()` memastikan hanya `run_night_audit()` yang boleh memajukan
+  `current_business_date`.
+- Unique partial index `(reservation_id, business_date) WHERE is_room_night_charge = TRUE`
+  mencegah satu malam diposting dua kali.
+
+### 5.5 Pengaruh ke Sistem & Laporan
+
+- **Folio**: biaya kamar muncul per malam setelah audit. Sebelum audit, invoice memakai baris
+  **pro-forma** untuk malam yang belum diposting.
+- **Check-out**: bila semua malam sudah diposting, tarif tidak bisa diubah lagi.
+- **Laporan**: semua modul memakai rentang tanggal bisnis untuk charges/payments, sehingga angka
+  harian cocok dengan `night_audits`.
+- **Revenue split**: `room_revenue_nett + breakfast_revenue_nett` berasal dari `total_amount`
+  reservasi yang menginap, dan alokasi sarapan dibatasi agar tidak melebihi total paket.
+- **Keamanan data**: baris lama tidak bisa dihapus atau diubah untuk "merapikan" laporan; koreksi
+  harus berupa entri baru yang tercatat aktor dan alasannya.
+
+---
+
+## Lampiran A — Matriks Izin yang Sering Dipakai
+
+| Aksi | Izin |
+| --- | --- |
+| Buat reservasi, check-in/out, folio cashiering, pindah kamar, edit reservasi, move folio | `fo.actions` (atau `today`) |
+| Tambah tagihan / catat pembayaran | `fo.actions` atau `finance` |
+| Verifikasi shift, settle OTA receivable | `finance.verify` atau `finance` |
+| Jalankan Night Audit | `night_audit` |
+| Kelola rate plan, meal plan, segmen, pajak, kamar, role | `settings.manage` |
+| Force Check-Out & blacklist | `is_system_owner` atau `settings.manage` |
+
+## Lampiran B — Berkas Kunci
+
+| Kebutuhan | Berkas |
+| --- | --- |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0015_rate_plan_alignment.sql` |
+| Helper modifier rate plan | `src/lib/rates.ts` |
+| Perhitungan pajak & service | `src/lib/charges.ts` |
+| Selector laporan & folio | `src/lib/selectors.ts` |
+| Server action booking | `src/app/actions/bookings.ts` |
+| Server action edit reservasi & pindah kamar | `src/app/actions/reservation-admin.ts` |
+| Server action settings | `src/app/actions/settings.ts` |
+| Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
+| Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
+| Folio & invoice | `src/app/(app)/reservations/[id]/` |

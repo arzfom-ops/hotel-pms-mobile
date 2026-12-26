@@ -12,6 +12,8 @@ export function buildReceiptText(folio: FolioData): string {
   lines.push(`Nota: ${reservation.code}`);
   lines.push(`Tamu: ${guest.full_name}`);
   lines.push(`Kamar: ${room?.room_number ?? "—"} (${roomType.name})`);
+  if (reservation.rate_plan_code) lines.push(`Rate Plan: ${reservation.rate_plan_code}`);
+  lines.push(`Paket: ${reservation.meal_plan_code}`);
   lines.push(
     `Menginap: ${reservation.nights} malam (${formatDate(reservation.check_in)} – ${formatDate(reservation.check_out)})`,
   );
@@ -79,6 +81,7 @@ export function buildBookingConfirmationText(input: {
   lines.push(`Lama Menginap: ${reservation.nights} malam`);
   lines.push(`Kategori Kamar: ${roomTypeName ?? "Sesuai ketersediaan"}`);
   lines.push(`Meal Plan: ${reservation.meal_plan_code}`);
+  if (reservation.rate_plan_code) lines.push(`Rate Plan: ${reservation.rate_plan_code}`);
   lines.push("");
   lines.push(`Total Estimasi: ${formatIDR(reservation.total_amount)}`);
   lines.push(`Deposit Diterima: ${formatIDR(deposit)}`);

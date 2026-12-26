@@ -210,6 +210,25 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     .maybeSingle();
   if (!roomTypeRow) return { ok: false, message: "Kategori kamar tidak ditemukan." };
 
+  // Rate plans are property-scoped; a plan bound to a room type may only be
+  // attached to a reservation of that same room type.
+  const ratePlanInput = readText(formData, "ratePlanId");
+  let ratePlanRow: { id: string; code: string } | null = null;
+  if (ratePlanInput) {
+    const { data: plan } = await supabase
+      .from("rate_plans")
+      .select("id, code, room_type_id, is_active")
+      .eq("id", ratePlanInput)
+      .eq("property_id", viewer.property.id)
+      .maybeSingle();
+    if (!plan) return { ok: false, message: "Rate plan tidak ditemukan untuk properti ini." };
+    if (!plan.is_active) return { ok: false, message: "Rate plan sudah nonaktif." };
+    if (plan.room_type_id && plan.room_type_id !== roomTypeId) {
+      return { ok: false, message: "Rate plan tidak berlaku untuk kategori kamar ini." };
+    }
+    ratePlanRow = { id: plan.id as string, code: plan.code as string };
+  }
+
   if (intent === "checkin") {
     if (!roomRow) {
       return { ok: false, message: "Check-in langsung membutuhkan nomor kamar." };
@@ -372,7 +391,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       guest_id: guestId,
       room_id: roomRow?.id ?? null,
       room_type_id: roomTypeRow.id,
-      rate_plan_id: readText(formData, "ratePlanId") || null,
+      rate_plan_id: ratePlanRow?.id ?? null,
+      rate_plan_code: ratePlanRow?.code ?? null,
       meal_plan_id: (mealPlan?.id as string | undefined) ?? null,
       meal_plan_code: mealPlanCode,
       breakfast_pax: breakfastPax,

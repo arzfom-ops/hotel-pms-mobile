@@ -26,7 +26,7 @@ import { cardClass, inputClass, labelClass, secondaryButton } from "@/components
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
-import type { AddonItem, GuestSegment, MealPlan, Role, SettingsData } from "@/lib/types";
+import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
   createAddonItem,
@@ -41,8 +41,10 @@ import {
   setDefaultMealPlan,
   toggleAddonItem,
   toggleMealPlan,
+  toggleRatePlan,
   updateAddonItem,
   updateMealPlan,
+  updateRatePlan,
   updatePropertyProfile,
   updateRole,
   updateSegments,
@@ -86,6 +88,7 @@ export function SettingsClient({
   const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role" | "addonItem">(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
+  const [editingRatePlan, setEditingRatePlan] = useState<RatePlan | null>(null);
   const [editingAddonItem, setEditingAddonItem] = useState<AddonItem | null>(null);
 
   const canManage = can(permissions, "settings.manage");
@@ -123,7 +126,12 @@ export function SettingsClient({
         <>
           <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
           <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
-          <RatePlanSection data={data} canManage={canManage} onAdd={() => setSheet("ratePlan")} />
+          <RatePlanSection
+            data={data}
+            canManage={canManage}
+            onAdd={() => setSheet("ratePlan")}
+            onEdit={(plan) => setEditingRatePlan(plan)}
+          />
         </>
       ) : null}
       {tab === "addons" ? (
@@ -284,38 +292,33 @@ export function SettingsClient({
         </ActionForm>
       </BottomSheet>
 
-      <BottomSheet open={sheet === "ratePlan"} onClose={() => setSheet(null)} title="New rate plan">
-        <ActionForm action={createRatePlan} submitLabel="Create rate plan" onSuccess={() => setSheet(null)}>
-          <Field label="Name">
-            <input className={inputClass} name="name" placeholder="Corporate Rate" required />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Code">
-              <input className={inputClass} name="code" placeholder="CORP" required />
-            </Field>
-            <Field label="Room type (optional)">
-              <select className={inputClass} name="roomTypeId">
-                <option value="">All room types</option>
-                {data.roomTypes.map((type) => (
-                  <option key={type.id} value={type.id}>
-                    {type.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Modifier">
-              <select className={inputClass} name="modifierType">
-                <option value="PERCENT">Percent</option>
-                <option value="AMOUNT">Amount</option>
-              </select>
-            </Field>
-            <Field label="Value" hint="Use negative numbers for discounts.">
-              <input className={inputClass} name="modifierValue" inputMode="numeric" placeholder="-10" />
-            </Field>
-          </div>
+      <BottomSheet
+        open={sheet === "ratePlan"}
+        onClose={() => setSheet(null)}
+        title="Rate Plan Baru"
+        subtitle="Kode, nama, dan modifier tarif untuk paket komersial."
+      >
+        <ActionForm action={createRatePlan} submitLabel="Simpan Rate Plan" onSuccess={() => setSheet(null)}>
+          <RatePlanFields data={data} />
         </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editingRatePlan !== null}
+        onClose={() => setEditingRatePlan(null)}
+        title={editingRatePlan ? `Edit ${editingRatePlan.code}` : "Edit rate plan"}
+        subtitle="Perubahan tidak mengubah snapshot reservasi yang sudah dibuat."
+      >
+        {editingRatePlan ? (
+          <ActionForm
+            action={updateRatePlan}
+            submitLabel="Simpan Perubahan"
+            onSuccess={() => setEditingRatePlan(null)}
+          >
+            <input type="hidden" name="ratePlanId" value={editingRatePlan.id} />
+            <RatePlanFields data={data} plan={editingRatePlan} />
+          </ActionForm>
+        ) : null}
       </BottomSheet>
 
       <BottomSheet open={sheet === "mealPlan"} onClose={() => setSheet(null)} title="New meal plan">
@@ -844,44 +847,172 @@ function RoomSection({
   );
 }
 
+function RatePlanFields({ data, plan }: { data: SettingsData; plan?: RatePlan }) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Kode" hint="Contoh: BAR, CORP, PROMO.">
+          <input
+            className={inputClass}
+            name="code"
+            defaultValue={plan?.code ?? ""}
+            placeholder="CORP"
+            required
+          />
+        </Field>
+        <Field label="Nama">
+          <input
+            className={inputClass}
+            name="name"
+            defaultValue={plan?.name ?? ""}
+            placeholder="Corporate — Diskon 10%"
+            required
+          />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Modifier">
+          <select className={inputClass} name="modifierType" defaultValue={plan?.modifier_type ?? "PERCENT"}>
+            <option value="PERCENT">Persen (%)</option>
+            <option value="AMOUNT">Nominal (Rp)</option>
+          </select>
+        </Field>
+        <Field label="Nilai" hint="Negatif = diskon, positif = kenaikan.">
+          <input
+            className={inputClass}
+            name="modifierValue"
+            inputMode="numeric"
+            defaultValue={plan ? String(plan.modifier_value) : ""}
+            placeholder="-10"
+          />
+        </Field>
+      </div>
+      <Field label="Kategori Kamar (opsional)" hint="Kosongkan agar berlaku untuk semua kategori.">
+        <select className={inputClass} name="roomTypeId" defaultValue={plan?.room_type_id ?? ""}>
+          <option value="">Semua kategori kamar</option>
+          {data.roomTypes.map((type) => (
+            <option key={type.id} value={type.id}>
+              {type.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field
+        label="Segmen Pasar Default (opsional)"
+        hint="Otomatis dipilih saat rate plan ini dipakai di reservasi baru."
+      >
+        <select className={inputClass} name="defaultSegment" defaultValue={plan?.default_segment ?? ""}>
+          <option value="">Tanpa segmen default</option>
+          {SEGMENT_OPTIONS.filter(
+            (option) =>
+              activeSegmentsOf(data.property).includes(option.key) ||
+              option.key === plan?.default_segment,
+          ).map((option) => (
+            <option key={option.key} value={option.key}>
+              {option.label}
+              {activeSegmentsOf(data.property).includes(option.key) ? "" : " (nonaktif)"}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </>
+  );
+}
+
 function RatePlanSection({
   data,
   canManage,
   onAdd,
+  onEdit,
 }: {
   data: SettingsData;
   canManage: boolean;
   onAdd: () => void;
+  onEdit: (plan: RatePlan) => void;
 }) {
   return (
     <section className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Rate plans</h2>
+      <div className="flex items-start justify-between gap-2 px-1">
+        <div className="min-w-0">
+          <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Rate plans</h2>
+          <p className="mt-0.5 text-[10px] text-on-surface-variant">
+            Paket tarif komersial. Modifier dihitung dari base rate kategori kamar; segmen default
+            membantu front desk memilih market segment.
+          </p>
+        </div>
         {canManage ? (
-          <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-8 flex-shrink-0 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+          >
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
         ) : null}
       </div>
-      {data.ratePlans.map((plan) => (
-        <article key={plan.id} className={`${cardClass} flex items-center justify-between p-3`}>
-          <div>
-            <p className="text-xs font-bold text-on-surface">
-              {plan.name} <span className="font-mono text-[10px] text-on-surface-variant">{plan.code}</span>
-            </p>
-            <p className="text-[10px] text-on-surface-variant">
-              {plan.room_type_id
-                ? data.roomTypes.find((type) => type.id === plan.room_type_id)?.name ?? "Room type"
-                : "All room types"}
-            </p>
-          </div>
-          <Badge tone={plan.is_active ? "emerald" : "slate"}>
-            {plan.modifier_type === "PERCENT"
-              ? `${plan.modifier_value > 0 ? "+" : ""}${plan.modifier_value}%`
-              : formatIDR(plan.modifier_value)}
-          </Badge>
-        </article>
-      ))}
+
+      {data.ratePlans.length === 0 ? (
+        <EmptyState title="Belum ada rate plan" hint="Tambahkan BAR, CORP, atau PROMO." />
+      ) : (
+        data.ratePlans.map((plan) => (
+          <article key={plan.id} className={`${cardClass} p-3`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
+                  {plan.name}
+                  <span className="font-mono text-[10px] text-on-surface-variant">{plan.code}</span>
+                  <Badge tone={plan.is_active ? "emerald" : "slate"}>
+                    {plan.is_active ? "Active" : "Inactive"}
+                  </Badge>
+                </p>
+                <p className="mt-0.5 truncate text-[10px] text-on-surface-variant">
+                  {plan.room_type_id
+                    ? data.roomTypes.find((type) => type.id === plan.room_type_id)?.name ?? "Room type"
+                    : "Semua kategori kamar"}
+                  {plan.default_segment
+                    ? ` • Segmen ${SEGMENT_OPTIONS.find((option) => option.key === plan.default_segment)?.short ?? plan.default_segment}`
+                    : ""}
+                </p>
+              </div>
+              <Badge tone={plan.is_active ? "indigo" : "slate"}>
+                {plan.modifier_type === "PERCENT"
+                  ? `${plan.modifier_value > 0 ? "+" : ""}${plan.modifier_value}%`
+                  : formatIDR(plan.modifier_value)}
+              </Badge>
+            </div>
+
+            {canManage ? (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onEdit(plan)}
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-surface-container-low px-2.5 text-label-sm text-on-surface"
+                >
+                  <Pencil className="h-3 w-3" /> Edit
+                </button>
+                <ActionForm
+                  action={toggleRatePlan}
+                  className="flex-1"
+                  submitLabel={plan.is_active ? "Nonaktifkan" : "Aktifkan"}
+                  pendingLabel="Saving…"
+                  submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg px-2.5 text-label-sm ${
+                    plan.is_active
+                      ? "bg-error-container text-on-error-container"
+                      : "bg-tertiary-fixed text-on-tertiary-fixed"
+                  }`}
+                >
+                  <input type="hidden" name="ratePlanId" value={plan.id} />
+                  <input type="hidden" name="active" value={plan.is_active ? "0" : "1"} />
+                </ActionForm>
+              </div>
+            ) : null}
+          </article>
+        ))
+      )}
+
+      <p className="px-1 text-[10px] text-on-surface-variant">
+        Rate plan dan meal plan berdiri sendiri: rate plan mengatur harga, meal plan mengatur sarapan.
+      </p>
     </section>
   );
 }

@@ -349,15 +349,51 @@ export async function updateReservation(
     }
   }
 
-  const { data: mealPlanRow } = await supabase
-    .from("meal_plans")
-    .select("id, code, includes_breakfast, breakfast_rate_per_pax")
-    .eq("property_id", viewer.property.id)
-    .eq("code", mealPlanCode)
-    .maybeSingle();
-  if (!mealPlanRow) {
-    return { ok: false, message: "Paket meal plan tidak ditemukan." };
+  // Same rule as New Reservation: only active plans can be assigned, but a plan
+  // already attached to this reservation stays valid when it is deactivated.
+  const mealPlanColumns = "id, code, includes_breakfast, breakfast_rate_per_pax";
+  let mealPlanRow = (
+    await supabase
+      .from("meal_plans")
+      .select(mealPlanColumns)
+      .eq("property_id", viewer.property.id)
+      .eq("code", mealPlanCode)
+      .eq("is_active", true)
+      .maybeSingle()
+  ).data;
+  if (!mealPlanRow && reservation.meal_plan_code === mealPlanCode) {
+    mealPlanRow = (
+      await supabase
+        .from("meal_plans")
+        .select(mealPlanColumns)
+        .eq("property_id", viewer.property.id)
+        .eq("code", mealPlanCode)
+        .maybeSingle()
+    ).data;
   }
+  if (!mealPlanRow) {
+    return { ok: false, message: "Paket meal plan tidak aktif atau tidak ditemukan." };
+  }
+
+  const ratePlanInput = readText(formData, "ratePlanId");
+  let ratePlanRow: { id: string; code: string } | null = null;
+  if (ratePlanInput) {
+    const { data: plan } = await supabase
+      .from("rate_plans")
+      .select("id, code, room_type_id, is_active")
+      .eq("id", ratePlanInput)
+      .eq("property_id", viewer.property.id)
+      .maybeSingle();
+    if (!plan) return { ok: false, message: "Rate plan tidak ditemukan untuk properti ini." };
+    if (plan.room_type_id && plan.room_type_id !== roomTypeId) {
+      return { ok: false, message: "Rate plan tidak berlaku untuk kategori kamar ini." };
+    }
+    if (!plan.is_active && plan.id !== reservation.rate_plan_id) {
+      return { ok: false, message: "Rate plan sudah nonaktif." };
+    }
+    ratePlanRow = { id: plan.id as string, code: plan.code as string };
+  }
+
   const includesBreakfast = Boolean(mealPlanRow.includes_breakfast);
   const effectiveBreakfastPax = includesBreakfast ? breakfastPax : 0;
   const breakfastRatePerPax = includesBreakfast
@@ -393,6 +429,7 @@ export async function updateReservation(
   pushChange(changes, "service_charge", Number(reservation.service_charge), breakdown.serviceCharge);
   pushChange(changes, "pb1", Number(reservation.pb1), breakdown.pb1);
   pushChange(changes, "total_amount", Number(reservation.total_amount), breakdown.total);
+  pushChange(changes, "rate_plan", reservation.rate_plan_code ?? null, ratePlanRow?.code ?? null);
   pushChange(changes, "meal_plan", reservation.meal_plan_code, mealPlanCode);
   pushChange(changes, "breakfast_pax", reservation.breakfast_pax, effectiveBreakfastPax);
   pushChange(changes, "breakfast_allocation", Number(reservation.breakfast_allocation), breakfastAllocation);
@@ -452,6 +489,8 @@ export async function updateReservation(
     .update({
       room_id: nextRoomId,
       room_type_id: roomTypeId,
+      rate_plan_id: ratePlanRow?.id ?? null,
+      rate_plan_code: ratePlanRow?.code ?? null,
       meal_plan_id: mealPlanRow.id,
       meal_plan_code: mealPlanCode,
       breakfast_pax: effectiveBreakfastPax,

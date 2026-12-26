@@ -118,6 +118,8 @@ export interface RatePlan {
   code: string;
   modifier_type: "PERCENT" | "AMOUNT";
   modifier_value: number;
+  /** Optional Market Segment suggested when this plan is selected. */
+  default_segment: GuestSegment | null;
   is_active: boolean;
 }
 
@@ -169,6 +171,8 @@ export interface Reservation {
   room_id: string | null;
   room_type_id: string;
   rate_plan_id: string | null;
+  /** Snapshot of rate_plans.code so Folio, Invoice and Reports stay readable. */
+  rate_plan_code: string | null;
   meal_plan_id: string | null;
   meal_plan_code: string;
   breakfast_pax: number;
@@ -408,6 +412,7 @@ export interface ReservationCard {
   segment: GuestSegment;
   notes: string | null;
   hasOtaCollect: boolean;
+  ratePlanCode: string | null;
   mealPlanCode: string;
   breakfastPax: number;
   /** Reservation total before night audit posts the room charges. */
@@ -586,6 +591,7 @@ export interface FolioData {
   addonItems: AddonItem[];
   rooms: Room[];
   roomTypes: RoomType[];
+  ratePlans: RatePlan[];
   mealPlans: MealPlan[];
   reservationBlocks: ReservationBlock[];
   moveTargets: MoveTargetRoom[];

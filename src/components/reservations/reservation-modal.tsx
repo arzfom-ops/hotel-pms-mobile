@@ -27,12 +27,14 @@ import { computeCharges } from "@/lib/charges";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
+import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
 import type {
   DashboardData,
   GuestMatch,
   GuestSegment,
   GuestTitle,
   GuaranteeType,
+  MealPlan,
   PaymentMethod,
   RoomWithType,
 } from "@/lib/types";
@@ -118,7 +120,11 @@ export function ReservationModal({
   const [rateOverride, setRateOverride] = useState<{ scope: string; value: string } | null>(null);
   const [adults, setAdults] = useState(2);
   const [ratePlanId, setRatePlanId] = useState("");
-  const defaultMealPlan = data.mealPlans.find((plan) => plan.is_default) ?? data.mealPlans[0];
+  const mealPlanChoices = useMemo<MealPlan[]>(
+    () => data.mealPlans.filter((plan) => plan.is_active),
+    [data.mealPlans],
+  );
+  const defaultMealPlan = mealPlanChoices.find((plan) => plan.is_default) ?? mealPlanChoices[0];
   const [mealPlanId, setMealPlanId] = useState(defaultMealPlan?.id ?? "");
 
   const [deposit, setDeposit] = useState("");
@@ -152,9 +158,19 @@ export function ReservationModal({
       roomId: "",
     });
     setRateOverride(null);
+    setRatePlanId("");
+    setMealPlanId(defaultMealPlan?.id ?? "");
     setIdCardData("");
     setKtpNotice(null);
-  }, [open, activeSegments, data.property, preferredCheckIn, preferredCheckOut, preferredRoomTypeId]);
+  }, [
+    open,
+    activeSegments,
+    data.property,
+    preferredCheckIn,
+    preferredCheckOut,
+    preferredRoomTypeId,
+    defaultMealPlan?.id,
+  ]);
 
   useEffect(() => {
     if (selectedGuest || searchTerm.trim().length < 2) {
@@ -179,6 +195,11 @@ export function ReservationModal({
   const roomType = data.roomTypes.find((type) => type.id === roomTypeId) ?? data.roomTypes[0];
   const datesValid = Boolean(checkIn && checkOut && checkOut > checkIn);
   const scope = `${roomTypeId}|${checkIn}|${checkOut}`;
+  const ratePlanChoices = useMemo(
+    () => eligibleRatePlans(data.ratePlans, roomTypeId),
+    [data.ratePlans, roomTypeId],
+  );
+  const selectedRatePlan = ratePlanChoices.find((plan) => plan.id === ratePlanId) ?? null;
 
   const availableRooms = useMemo(() => {
     if (!datesValid) return [] as RoomWithType[];
@@ -216,7 +237,8 @@ export function ReservationModal({
     taxMode: data.property.tax_mode,
   });
 
-  const selectedMealPlan = data.mealPlans.find((plan) => plan.id === mealPlanId) ?? defaultMealPlan;
+  const selectedMealPlan =
+    mealPlanChoices.find((plan) => plan.id === mealPlanId) ?? defaultMealPlan;
   const breakfastPax = selectedMealPlan?.includes_breakfast ? Math.max(1, adults) : 0;
   const breakfastAllocation = selectedMealPlan?.includes_breakfast
     ? Math.min(
@@ -292,16 +314,54 @@ export function ReservationModal({
   };
 
   const changeRoomType = (nextTypeId: string) => {
+    const nextScope = `${nextTypeId}|${checkIn}|${checkOut}`;
+    const nextType = data.roomTypes.find((type) => type.id === nextTypeId);
+    const plan = data.ratePlans.find((item) => item.id === ratePlanId) ?? null;
+    const planApplies = Boolean(plan?.is_active && (!plan.room_type_id || plan.room_type_id === nextTypeId));
     setRoomTypeId(nextTypeId);
-    setSelection({ scope: `${nextTypeId}|${checkIn}|${checkOut}`, roomId: "" });
-    setRateOverride(null);
+    setSelection({ scope: nextScope, roomId: "" });
+    if (planApplies && plan) {
+      setRateOverride({
+        scope: nextScope,
+        value: String(applyRatePlanModifier(nextType?.base_rate ?? 0, plan)),
+      });
+    } else {
+      setRatePlanId("");
+      setRateOverride(null);
+    }
+  };
+
+  const changeRatePlan = (nextPlanId: string) => {
+    setRatePlanId(nextPlanId);
+    const plan = data.ratePlans.find((item) => item.id === nextPlanId) ?? null;
+    if (!plan) {
+      setRateOverride(null);
+      return;
+    }
+    // Recalculate from the room type base rate; the field stays editable for
+    // negotiation, so the front desk can still type a custom rate afterwards.
+    setRateOverride({
+      scope,
+      value: String(applyRatePlanModifier(roomType?.base_rate ?? 0, plan)),
+    });
+    const suggested = ratePlanSegment(plan, activeSegments);
+    if (suggested) setSegment(suggested);
   };
 
   const changeDates = (nextIn: string, nextOut: string) => {
+    const nextScope = `${roomTypeId}|${nextIn}|${nextOut}`;
     setCheckIn(nextIn);
     setCheckOut(nextOut);
-    setSelection({ scope: `${roomTypeId}|${nextIn}|${nextOut}`, roomId: "" });
-    setRateOverride(null);
+    setSelection({ scope: nextScope, roomId: "" });
+    const plan = data.ratePlans.find((item) => item.id === ratePlanId) ?? null;
+    if (plan?.is_active) {
+      setRateOverride({
+        scope: nextScope,
+        value: String(applyRatePlanModifier(roomType?.base_rate ?? 0, plan)),
+      });
+    } else {
+      setRateOverride(null);
+    }
   };
 
   if (!open) return null;
@@ -631,15 +691,22 @@ export function ReservationModal({
                     onChange={(event) => setAdults(Math.max(1, Math.round(Number(event.target.value) || 1)))}
                   />
                 </Field>
-                <Field label="Rate Plan">
+                <Field
+                  label="Rate Plan"
+                  hint={
+                    selectedRatePlan
+                      ? "Tarif dihitung dari base rate + modifier, tetap bisa diubah."
+                      : "Pilih paket tarif komersial (opsional)."
+                  }
+                >
                   <select
                     className={inputClass}
                     name="ratePlanId"
                     value={ratePlanId}
-                    onChange={(event) => setRatePlanId(event.target.value)}
+                    onChange={(event) => changeRatePlan(event.target.value)}
                   >
                     <option value="">Tanpa rate plan</option>
-                    {data.ratePlans.map((plan) => (
+                    {ratePlanChoices.map((plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.code} • {plan.name}
                       </option>
@@ -654,10 +721,10 @@ export function ReservationModal({
                       value={mealPlanId}
                       onChange={(event) => setMealPlanId(event.target.value)}
                     >
-                      {data.mealPlans.length === 0 ? (
+                      {mealPlanChoices.length === 0 ? (
                         <option value="">RO • Room Only</option>
                       ) : (
-                        data.mealPlans.map((plan) => (
+                        mealPlanChoices.map((plan) => (
                           <option key={plan.id} value={plan.id}>
                             {plan.code} • {plan.name}
                           </option>

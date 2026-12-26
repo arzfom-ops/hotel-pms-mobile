@@ -191,6 +191,10 @@ function InvoiceDocument({
           <p className="font-semibold uppercase text-[10px]">Meal Plan</p>
           <p>{reservation.meal_plan_code}</p>
         </div>
+        <div>
+          <p className="font-semibold uppercase text-[10px]">Rate Plan</p>
+          <p>{reservation.rate_plan_code ?? "—"}</p>
+        </div>
         {reservation.notes ? (
           <div className="col-span-2 sm:col-span-4">
             <p className="font-semibold uppercase text-[10px]">Catatan</p>
