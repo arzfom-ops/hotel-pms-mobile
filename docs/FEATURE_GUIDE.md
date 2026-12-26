@@ -9,7 +9,7 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Versi aplikasi: **v1.10.1**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -473,6 +473,74 @@ night_audits (rooms_posted, no_shows_marked, total_available_rooms,
   reservasi yang menginap, dan alokasi sarapan dibatasi agar tidak melebihi total paket.
 - **Keamanan data**: baris lama tidak bisa dihapus atau diubah untuk "merapikan" laporan; koreksi
   harus berupa entri baru yang tercatat aktor dan alasannya.
+
+---
+
+## 6. Occupancy Hari Ini & Daftar Sarapan Hari Ini
+
+### 6.1 Arti & Definisi
+
+- **Occupancy Hari Ini** = persentase kamar terjual untuk **malam** tanggal bisnis `D`,
+  dibandingkan kamar yang bisa dijual (total kamar − `OUT_OF_ORDER`).
+- **Daftar Sarapan Hari Ini** = tamu yang berhak sarapan pada pagi `D`, yaitu tamu yang
+  menginap pada malam sebelumnya (`D − 1`).
+
+### 6.2 Aturan Occupancy Hari Ini (Arrivals + In-House)
+
+Occupancy memakai aturan yang sama dengan **Rooms → Forecast Ketersediaan / Hari**:
+
+```
+terjual(D)   = jumlah reservasi dengan status CONFIRMED atau IN_HOUSE
+               dan check_in <= D dan check_out > D
+sellable(D)  = total kamar − kamar OUT_OF_ORDER
+occupancy(D) = terjual(D) / sellable(D) × 100
+```
+
+- **Departure dikecualikan** (`check_out = D`) walaupun tamu belum menekan Check-Out; kamar
+  tersebut tidak menempati malam `D`.
+- **Arrival ikut dihitung** (`check_in = D`) karena tamu menempati malam `D`.
+- **In-House** (`check_in < D < check_out`) selalu dihitung.
+- Penyebut memakai kamar sellable, bukan total kamar, sehingga Today Occupancy dan Forecast
+  selalu identik untuk tanggal yang sama.
+
+### 6.3 Aturan Daftar Sarapan Hari Ini (In-House + Departures)
+
+```
+sarapan(D) = reservasi dengan breakfast_pax > 0
+             dan status IN_HOUSE atau CHECKED_OUT
+             dan check_in < D dan check_out >= D
+```
+
+- **In-House** (`check_out > D`): tamu lanjut menginap.
+- **Departure** (`check_out = D`, status `IN_HOUSE`): tamu berangkat hari ini.
+- **Checked-Out** (`check_out = D`, status `CHECKED_OUT`): tamu sudah Check-Out pagi ini dan
+  tetap boleh sarapan. Baris ini bertahan sampai Night Audit memajukan tanggal bisnis.
+- **Arrival dikecualikan** (`check_in = D`) karena hak sarapannya mulai besok pagi (`D + 1`).
+- `CANCELLED`, `NO_SHOW`, dan `CONFIRMED` (belum check-in) tidak pernah masuk daftar.
+
+### 6.4 Alur UX
+
+- Kartu **Okupansi Hari Ini** di Today menampilkan persentase, jumlah kamar terisi / sellable,
+  dan progress bar.
+- Panel **Daftar Sarapan Hari Ini** dapat dilipat dan menampilkan nomor kamar, nama tamu,
+  kode meal plan, badge status, pax per baris, serta total pax.
+- Badge status per baris: **In-House** (biru), **Departure** (kuning), **Checked-Out** (abu-abu).
+  Mobile dan desktop memakai komponen yang sama sehingga badge selalu tampil di keduanya.
+
+### 6.5 Relasi Data
+
+- Sumber kebenaran: `reservations.check_in`, `reservations.check_out`,
+  `reservations.status`, `reservations.breakfast_pax`, `rooms.status`, dan
+  `properties.current_business_date`.
+- Tidak ada tabel atau migrasi baru. Semua dihitung di `src/lib/selectors.ts`
+  (`buildDashboard`) dan dirender oleh `src/app/(app)/dashboard/dashboard-client.tsx`.
+
+### 6.6 Pengaruh ke Sistem & Laporan
+
+- Today Occupancy dan Forecast tidak bisa berbeda lagi untuk tanggal yang sama.
+- Kitchen menerima pax yang benar: tamu in-house ditambah keberangkatan, tanpa arrival.
+- Tamu yang Check-Out lebih dulu tetap terhitung sampai Night Audit, sehingga sarapan tidak
+  hilang dari daftar.
 
 ---
 

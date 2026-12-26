@@ -42,7 +42,7 @@ import { can } from "@/lib/permissions";
 import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
 import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
-import type { DashboardData, ReservationCard, SignatureSummary } from "@/lib/types";
+import type { BreakfastStatus, DashboardData, ReservationCard, SignatureSummary } from "@/lib/types";
 import { ReservationModal } from "@/components/reservations/reservation-modal";
 import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 
@@ -1008,6 +1008,12 @@ function StayCard({
   );
 }
 
+function BreakfastStatusBadge({ status }: { status: BreakfastStatus }) {
+  if (status === "DEPARTURE") return <Badge tone="amber" className="px-1.5">Departure</Badge>;
+  if (status === "CHECKED_OUT") return <Badge tone="slate" className="px-1.5">Checked-Out</Badge>;
+  return <Badge tone="blue" className="px-1.5">In-House</Badge>;
+}
+
 function BreakfastListCard({ data }: { data: DashboardData }) {
   const [open, setOpen] = useState(true);
 
@@ -1039,7 +1045,7 @@ function BreakfastListCard({ data }: { data: DashboardData }) {
       {open ? (
         data.breakfastList.length === 0 ? (
           <p className="mt-2 rounded-lg bg-surface-container-low px-2.5 py-2 text-label-sm text-on-surface-variant">
-            Belum ada tamu in-house dengan paket sarapan hari ini.
+            Belum ada tamu in-house atau keberangkatan dengan paket sarapan hari ini.
           </p>
         ) : (
           <div className="mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-1">
@@ -1054,7 +1060,10 @@ function BreakfastListCard({ data }: { data: DashboardData }) {
                   </span>
                   <div className="min-w-0">
                     <p className="truncate text-label-md text-on-surface">{row.guestName}</p>
-                    <p className="truncate text-label-sm text-on-surface-variant">{row.mealPlanCode}</p>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <p className="truncate text-label-sm text-on-surface-variant">{row.mealPlanCode}</p>
+                      <BreakfastStatusBadge status={row.status} />
+                    </div>
                   </div>
                 </div>
                 <span className="flex-shrink-0 rounded-full bg-surface-container px-2 py-0.5 text-label-sm font-bold text-on-surface">
