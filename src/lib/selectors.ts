@@ -122,7 +122,14 @@ export function buildDashboard(
   filters: DashboardFilters = defaultDashboardFilters(today),
 ): DashboardData {
   const sellableRooms = dataset.rooms.filter((room) => room.status !== "OUT_OF_ORDER");
-  const occupied = dataset.rooms.filter((room) => room.status === "OCCUPIED").length;
+  // Same night-of-stay rule as Rooms → Forecast: a room is sold for date D only
+  // when the stay covers that night. Departures (check_out === D) are excluded.
+  const occupied = dataset.reservations.filter(
+    (reservation) =>
+      (reservation.status === "CONFIRMED" || reservation.status === "IN_HOUSE") &&
+      reservation.check_in <= today &&
+      reservation.check_out > today,
+  ).length;
 
   const byCheckIn = (a: ReservationCard, b: ReservationCard) =>
     a.checkIn.localeCompare(b.checkIn) || a.guestName.localeCompare(b.guestName);
@@ -200,9 +207,9 @@ export function buildDashboard(
   const breakfastList = dataset.reservations
     .filter(
       (reservation) =>
-        reservation.status === "IN_HOUSE" &&
+        (reservation.status === "IN_HOUSE" || reservation.status === "CHECKED_OUT") &&
         reservation.breakfast_pax > 0 &&
-        reservation.check_in <= today &&
+        reservation.check_in < today &&
         reservation.check_out >= today,
     )
     .map((reservation) => ({
@@ -211,6 +218,12 @@ export function buildDashboard(
       guestName: guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
       mealPlanCode: reservation.meal_plan_code || "RO",
       breakfastPax: reservation.breakfast_pax,
+      status:
+        reservation.status === "CHECKED_OUT"
+          ? ("CHECKED_OUT" as const)
+          : reservation.check_out === today
+            ? ("DEPARTURE" as const)
+            : ("IN_HOUSE" as const),
     }))
     .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
   const breakfastPaxToday = breakfastList.reduce((total, row) => total + row.breakfastPax, 0);
@@ -224,7 +237,7 @@ export function buildDashboard(
     occupancy: {
       occupied,
       total: sellableRooms.length,
-      rate: sellableRooms.length ? Math.round((occupied / sellableRooms.length) * 100) : 0,
+      rate: sellableRooms.length ? Math.round((occupied / sellableRooms.length) * 1000) / 10 : 0,
     },
     counts: {
       arrivals: arrivals.length,

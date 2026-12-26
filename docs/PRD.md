@@ -44,7 +44,7 @@ Schema additions shipped with v1.1 (`supabase/migrations/0003_v1_1_controls.sql`
 | 5 | **Meal Plan on New Booking / Walk-In** | Rate Plan (optional) and Meal Plan are separate selectors. The meal plan defaults to the property's default plan. `Dewasa` (`adults`) is the only breakfast multiplier; children never multiply breakfast (extra child breakfast is posted manually as F&B). The guest total is unchanged by the meal plan. |
 | 6 | **VHP Inclusive Split** | The package total already contains breakfast, so the breakfast allocation is carved **out of** `total_amount`, never added to it. Exact Nett formula below. Snapshot values are stored on the reservation so later meal-plan edits never change historical reports. |
 | 7 | **Unified Guest Folio** | The guest folio keeps one room charge line, e.g. `Room charge 1 night(s) — RB (2 pax)`. The breakfast allocation and split cost are internal and are **not** shown on the folio, invoice, or WhatsApp receipt. |
-| 8 | **Today — Daftar Sarapan Hari Ini** | Today cards show a compact `RO` or `RB • X Pax` badge. A collapsible panel lists every in-house reservation with `breakfast_pax > 0`: room number, guest name, meal plan code, pax, and total breakfast pax today. |
+| 8 | **Today — Daftar Sarapan Hari Ini** | Today cards show a compact `RO` or `RB • X Pax` badge. A collapsible panel lists every guest entitled to breakfast this morning (`breakfast_pax > 0`, `status IN ('IN_HOUSE','CHECKED_OUT')`, `check_in < D <= check_out`) with room number, guest name, meal plan code, a status badge (**In-House** / **Departure** / **Checked-Out**), pax, and total breakfast pax today. Arrivals are excluded; checked-out departures stay listed until Night Audit. |
 | 9 | **Reports — Room vs Breakfast Revenue** | The Revenue report shows the VHP split in Nett terms (package, room allocation, breakfast allocation) and exports `meal_plan_code`, `breakfast_pax`, `breakfast_allocation`. PB1 and Service Charge reporting is unchanged because `breakfast_allocation` is already Nett/tax-inclusive. |
 
 #### VHP Inclusive Split — exact calculation
@@ -786,7 +786,7 @@ UPDATE payments
 - The checked-out reservation guard is enforced twice: the server action returns an Indonesian error
   and the UI removes the move buttons entirely.
 
-### v1.10 — Rate Plan vs Meal Plan vs Market Segment Alignment + Feature Guide (Current Release)
+### v1.10 — Rate Plan vs Meal Plan vs Market Segment Alignment + Feature Guide (Previous Release)
 
 Release v1.10 turns the **Rate Plan** from a write-only dropdown into a working commercial engine and
 keeps three concepts strictly separate: **Rate Plan** sets the room price, **Meal Plan** sets
@@ -824,6 +824,25 @@ Schema changes shipped with v1.10 (`supabase/migrations/0015_rate_plan_alignment
 **Non-goals for v1.10**: rate plans are still a single `modifier_type` / `modifier_value` pair with
 no per-date rate calendar, no LOS/occupancy restrictions, no approval workflow for overrides (the
 actor and mandatory reason are still recorded), and no automatic channel-manager rate push.
+
+### v1.10.1 — Today Occupancy & Breakfast List Logic Alignment (Current Release)
+
+Release v1.10.1 aligns the Today dashboard with hotel-standard night accounting. **Occupancy Hari
+Ini** now counts stays that actually occupy the night of the business date, and **Daftar Sarapan Hari
+Ini** now lists guests who stayed the previous night (in-house plus departures, including checked-out
+guests). No schema migration is required and all v1.0–v1.10 features are unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 80 | **Occupancy Hari Ini** | Counts only reservations occupying night `D`: `status IN ('CONFIRMED','IN_HOUSE')` and `check_in <= D < check_out`. Departures (`check_out = D`) are excluded even before Check-Out is clicked. The denominator is sellable rooms (total rooms − `OUT_OF_ORDER`), the exact formula used by **Rooms → Forecast Ketersediaan / Hari**, so Today Occupancy and the forecast agree for the same date. |
+| 81 | **Daftar Sarapan Hari Ini** | Lists guests entitled to breakfast on morning `D`: `breakfast_pax > 0`, `status IN ('IN_HOUSE','CHECKED_OUT')`, and `check_in < D <= check_out`. Arrivals (`check_in = D`) are excluded because their entitlement starts on `D + 1`; `CANCELLED` / `NO_SHOW` / `CONFIRMED` are excluded. Checked-out departures stay in the total and the expandable list until Night Audit advances the business date, so guests who check out first can still eat. |
+| 82 | **Breakfast status badges** | Every row in **Daftar Sarapan Hari Ini** (mobile and desktop) shows a compact pill: **In-House** (`check_out > D`, `IN_HOUSE`), **Departure** (`check_out = D`, `IN_HOUSE`), or **Checked-Out** (`check_out = D`, `CHECKED_OUT`). |
+
+Implementation lives in `src/lib/selectors.ts` (`buildDashboard`) and
+`src/app/(app)/dashboard/dashboard-client.tsx`; `BreakfastRow` gains a derived `status` field.
+
+**Non-goals for v1.10.1**: no new tables, no breakfast redemption tracking, no automatic
+posting of breakfast charges, and no change to Night Audit's own occupancy snapshot.
 
 ---
 
@@ -1094,7 +1113,9 @@ stay only changes future nights; posted nights are never voided or duplicated.
 - Guest Folio shows exactly one room charge line, e.g. `Room charge 1 night(s) — RB (2 pax)`.
   Allocation and split cost must never appear on the folio, invoice, or WhatsApp receipt.
 - Today shows a `RO` or `RB • X Pax` badge per card and a collapsible **Daftar Sarapan Hari Ini**
-  panel for all `IN_HOUSE` reservations with `breakfast_pax > 0`, including the day's total pax.
+  panel for guests who stayed the previous night: `breakfast_pax > 0`, `status IN ('IN_HOUSE',
+  'CHECKED_OUT')`, and `check_in < D <= check_out`, including the day's total pax and a
+  per-row **In-House** / **Departure** / **Checked-Out** badge. Arrivals are excluded.
 - Reports → Revenue shows **Total Pendapatan Paket Kamar (Nett)**, **Alokasi Pendapatan Kamar
   (Nett)**, and **Alokasi Pendapatan Sarapan (Nett)**, and the CSV export includes
   `meal_plan_code`, `breakfast_pax`, `breakfast_allocation`.
@@ -1425,6 +1446,23 @@ Split-bill usability only. The money maths, Night Audit, and reports are untouch
   selectors in both sheets, and the invoice scope picker all appear together.
 - **Close Folio Kedua** — the `×` is enabled only when both counts are 0; otherwise it is disabled
   with the tooltip *Pindahkan semua item ke Folio Utama terlebih dahulu*.
+
+### 4.16 Release v1.10.1 (Today Occupancy & Breakfast List Logic Alignment)
+
+Night-accounting alignment only; no schema change and no change to folio, shift, or Night Audit
+posting behaviour.
+
+- **Occupancy Hari Ini** — `buildDashboard()` counts reservations with `status IN ('CONFIRMED',
+  'IN_HOUSE')`, `check_in <= D`, and `check_out > D`. `check_out = D` departures no longer inflate
+  the count, and the denominator is `rooms WHERE status <> 'OUT_OF_ORDER'` — the same numerator and
+  denominator as `forecastBlocks` in **Rooms → Forecast**, so the two screens render identical
+  occupancy for date `D`.
+- **Daftar Sarapan Hari Ini** — the list filters `breakfast_pax > 0`, `status IN ('IN_HOUSE',
+  'CHECKED_OUT')`, `check_in < D`, and `check_out >= D`. Same-day arrivals are removed because
+  their breakfast starts on `D + 1`; checked-out departures remain until the business date moves.
+- **Badges** — `BreakfastRow.status` is derived as `CHECKED_OUT` for checked-out rows, `DEPARTURE`
+  when `check_out = D`, otherwise `IN_HOUSE`, and rendered as a pill in the shared responsive card.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
 
 ---
 

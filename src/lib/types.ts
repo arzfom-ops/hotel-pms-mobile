@@ -421,12 +421,15 @@ export interface ReservationCard {
   signedAt: string | null;
 }
 
+export type BreakfastStatus = "IN_HOUSE" | "DEPARTURE" | "CHECKED_OUT";
+
 export interface BreakfastRow {
   id: string;
   roomNumber: string;
   guestName: string;
   mealPlanCode: string;
   breakfastPax: number;
+  status: BreakfastStatus;
 }
 
 export interface ReservationBlock {
