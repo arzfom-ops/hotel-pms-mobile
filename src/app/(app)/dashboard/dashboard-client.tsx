@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlarmClock,
   ArrowRight,
@@ -37,6 +37,7 @@ import {
 import { ActionForm } from "@/components/ui/action-form";
 import { Badge, SourceBadge, roomStatusMeta } from "@/components/ui/badge";
 import { Chip, EmptyState, ProgressBar } from "@/components/ui/primitives";
+import { Toast } from "@/components/ui/toast";
 import { iconButtonClass, primaryButton, secondaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
 import { segmentLabel } from "@/lib/segments";
@@ -62,6 +63,13 @@ const FILTERS: { key: Filter; label: string; icon: typeof Luggage | null }[] = [
   { key: "dirty", label: "Dirty", icon: null },
 ];
 
+type CheckoutToast = {
+  key: string;
+  reservationId: string;
+  roomNumber: string | null;
+  guestName: string | null;
+};
+
 export function DashboardClient({
   data,
   permissions,
@@ -76,11 +84,44 @@ export function DashboardClient({
   const [filter, setFilter] = useState<Filter>(initialTab);
   const [bookingOpen, setBookingOpen] = useState(initialBookingOpen);
   const [signatureTarget, setSignatureTarget] = useState<ReservationCard | null>(null);
+  const [checkoutToast, setCheckoutToast] = useState<CheckoutToast | null>(null);
   const [query, setQuery] = useState("");
   const [nowMinutes, setNowMinutes] = useState<number | null>(null);
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const checkedOutId = searchParams.get("checkedOutId");
+  const checkedOutRoom = searchParams.get("checkedOutRoom");
   const [pending, startTransition] = useTransition();
   const canBook = can(permissions, "fo.actions");
+
+  const closeCheckoutToast = useCallback(() => setCheckoutToast(null), []);
+
+  // `?tab=` is the single source of truth for deep links (e.g. the check-out
+  // redirect). Both the mobile chip strip and the desktop filter strip read
+  // the same `filter` state, so one sync keeps the two layouts in step.
+  useEffect(() => {
+    if (!tabParam) return;
+    const match = FILTERS.find((item) => item.key === tabParam);
+    if (match) setFilter(match.key);
+  }, [tabParam]);
+
+  // Toast params are one-shot: consume them, then strip them from the URL so a
+  // refresh does not replay the notification.
+  useEffect(() => {
+    if (!checkedOutId) return;
+    setCheckoutToast({
+      key: `${checkedOutId}-${Date.now()}`,
+      reservationId: checkedOutId,
+      roomNumber: checkedOutRoom,
+      guestName: null,
+    });
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("checkedOutId");
+    params.delete("checkedOutRoom");
+    const nextQuery = params.toString();
+    router.replace(nextQuery ? `/dashboard?${nextQuery}` : "/dashboard", { scroll: false });
+  }, [checkedOutId, checkedOutRoom, router, searchParams]);
 
   // Property-local clock for the 6 PM release badge. Computed after mount so the
   // server HTML and the first client render agree.
@@ -144,6 +185,27 @@ export function DashboardClient({
   ) => {
     startTransition(() => router.replace(dashboardUrl(tab, patch), { scroll: false }));
   };
+
+  const handleCheckedOut = (card: ReservationCard) => {
+    setCheckoutToast({
+      key: `${card.id}-${Date.now()}`,
+      reservationId: card.id,
+      roomNumber: card.roomId ? card.roomNumber : null,
+      guestName: card.guestName,
+    });
+    if (filter === "departures") {
+      startTransition(() => router.refresh());
+      return;
+    }
+    setFilter("departures");
+    startTransition(() => router.replace(dashboardUrl("departures"), { scroll: false }));
+  };
+
+  const checkoutToastMessage = checkoutToast
+    ? checkoutToast.roomNumber
+      ? `Kamar ${checkoutToast.roomNumber} berhasil Check-Out`
+      : `${checkoutToast.guestName ?? "Tamu"} berhasil Check-Out`
+    : "";
 
   const channelMix = [
     { key: "OTA", label: "OTA", value: data.arrivals.filter((card) => card.source === "OTA").length, dot: "bg-secondary" },
@@ -428,6 +490,7 @@ export function DashboardClient({
                     today={data.today}
                     isPastSixPm={isPastSixPm}
                     onRequestCheckIn={setSignatureTarget}
+                    onCheckedOut={handleCheckedOut}
                   />
                 ))}
               </div>
@@ -743,6 +806,7 @@ export function DashboardClient({
               today={data.today}
               isPastSixPm={isPastSixPm}
               onRequestCheckIn={setSignatureTarget}
+              onCheckedOut={handleCheckedOut}
             />
           ))}
         </div>
@@ -771,6 +835,17 @@ export function DashboardClient({
           onCheckedIn={() => router.refresh()}
         />
       ) : null}
+
+      {checkoutToast ? (
+        <Toast
+          key={checkoutToast.key}
+          message={checkoutToastMessage}
+          hint="Kamar ditandai Kotor untuk housekeeping."
+          actionHref={`/reservations/${checkoutToast.reservationId}`}
+          actionLabel="Buka Folio / Invoice"
+          onClose={closeCheckoutToast}
+        />
+      ) : null}
     </div>
   );
 }
@@ -782,6 +857,7 @@ function StayCard({
   today,
   isPastSixPm,
   onRequestCheckIn,
+  onCheckedOut,
 }: {
   card: ReservationCard;
   tab: Filter;
@@ -789,6 +865,7 @@ function StayCard({
   today: string;
   isPastSixPm: boolean;
   onRequestCheckIn: (card: ReservationCard) => void;
+  onCheckedOut: (card: ReservationCard) => void;
 }) {
   const canOperate = can(permissions, "fo.actions");
   const settled = card.balanceDue <= 0 || card.hasOtaCollect;
@@ -801,6 +878,9 @@ function StayCard({
     isPastSixPm;
   const missingKtp = card.status === "IN_HOUSE" && !card.guestIdNumber;
   const futureArrival = tab === "arrivals" && card.checkIn > today;
+  // In-house guests are not due out yet, so this shortcut is a guarded early
+  // check-out and only offered when the folio is already settled.
+  const inHouseQuickCheckout = tab === "inHouse" && canOperate && settled;
   const deposit = Math.max(0, Math.round(card.totalCredits - card.paidAmount));
   const showDeposit = deposit > 0 && !settled && !card.hasOtaCollect;
 
@@ -975,12 +1055,36 @@ function StayCard({
             submitIcon={<LogOut className="h-[18px] w-[18px]" />}
             pendingLabel="Check-out…"
             submitClassName={`${settled ? primaryButton : secondaryButton} flex-1`}
+            onSuccess={() => onCheckedOut(card)}
           >
             <input type="hidden" name="reservationId" value={card.id} />
           </ActionForm>
         ) : null}
 
-        {tab === "inHouse" || !canOperate || futureArrival ? (
+        {inHouseQuickCheckout ? (
+          <ActionForm
+            action={checkOut}
+            className="flex-1"
+            submitLabel="Check-out"
+            submitIcon={<LogOut className="h-[18px] w-[18px]" />}
+            pendingLabel="Check-out…"
+            submitClassName={`${primaryButton} flex-1`}
+            confirmMessage={`Check-out lebih awal untuk ${card.guestName}? Rencana keluar ${formatDateShort(card.checkOut)}. Kamar akan ditandai Kotor.`}
+            onSuccess={() => onCheckedOut(card)}
+          >
+            <input type="hidden" name="reservationId" value={card.id} />
+          </ActionForm>
+        ) : null}
+
+        {inHouseQuickCheckout ? (
+          <Link
+            href={`/reservations/${card.id}`}
+            aria-label="Buka Folio / Invoice"
+            className={iconButtonClass}
+          >
+            <ReceiptText className="h-5 w-5 text-tertiary" strokeWidth={1.9} />
+          </Link>
+        ) : tab === "inHouse" || !canOperate || futureArrival ? (
           <Link href={`/reservations/${card.id}`} className={`${primaryButton} flex-1`}>
             {futureArrival ? "Buka Folio (belum hari-H)" : "Buka Folio"}{" "}
             <ChevronRight className="h-4 w-4" />
