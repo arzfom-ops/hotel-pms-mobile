@@ -260,6 +260,12 @@ export function FolioClient({
     setAddOnOpen(true);
   };
 
+  const goToDeparturesAfterCheckout = () => {
+    const params = new URLSearchParams({ tab: "departures", checkedOutId: reservation.id });
+    if (room?.room_number) params.set("checkedOutRoom", room.room_number);
+    router.replace(`/dashboard?${params.toString()}`);
+  };
+
   const openKtpPreview = async () => {
     setKtpOpen(true);
     if (ktpUrl || ktpLoading) return;
@@ -836,6 +842,7 @@ export function FolioClient({
                     submitIcon={<LogOut className="h-[18px] w-[18px]" />}
                     pendingLabel="Memproses…"
                     submitClassName="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-secondary text-label-lg text-on-secondary shadow-sm transition hover:opacity-90"
+                    onSuccess={goToDeparturesAfterCheckout}
                   >
                     <input type="hidden" name="reservationId" value={reservation.id} />
                   </ActionForm>
@@ -855,6 +862,7 @@ export function FolioClient({
                     submitIcon={<LogOut className="h-[18px] w-[18px]" />}
                     pendingLabel="Check-out…"
                     submitClassName="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-tertiary text-label-lg text-on-tertiary shadow-sm transition hover:bg-tertiary-container"
+                    onSuccess={goToDeparturesAfterCheckout}
                   >
                     <input type="hidden" name="reservationId" value={reservation.id} />
                   </ActionForm>
@@ -1082,6 +1090,7 @@ export function FolioClient({
                   submitIcon={<LogOut className="h-[18px] w-[18px]" />}
                   pendingLabel="Memproses…"
                   submitClassName="flex h-11 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-secondary px-2.5 text-label-sm text-on-secondary"
+                  onSuccess={goToDeparturesAfterCheckout}
                 >
                   <input type="hidden" name="reservationId" value={reservation.id} />
                 </ActionForm>
@@ -1113,6 +1122,7 @@ export function FolioClient({
                     submitIcon={<LogOut className="h-[18px] w-[18px]" />}
                     pendingLabel="Check-out…"
                     submitClassName={`${primaryButton} h-11 whitespace-nowrap px-2.5 text-label-sm`}
+                    onSuccess={goToDeparturesAfterCheckout}
                   >
                     <input type="hidden" name="reservationId" value={reservation.id} />
                   </ActionForm>

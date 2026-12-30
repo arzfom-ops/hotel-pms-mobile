@@ -9,7 +9,8 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10.1**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Versi aplikasi: **v1.10.2**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Release v1.10.2 tidak menambah migrasi baru.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -320,6 +321,23 @@ reservations 1 ──▶ n payments      (folio_window 'A'|'B', method, shift_id
 - **Audit** mencatat aktor dan waktu pada baris yang dipindah; perubahan lain pada baris terkunci
   tetap ditolak dengan `POSTING_DATE_LOCKED`.
 
+### 3.6 Alur UX Check-Out → Otomatis ke Departures + Toast Folio (v1.10.2)
+
+1. Kasir menekan **Check-out** dari tiga titik masuk: kartu **Departures**, kartu **In-House**
+   (tombol ini hanya muncul bila folio sudah lunas dan meminta konfirmasi karena tamu pulang lebih
+   awal), atau tombol **Check-out Tamu** / **Posting 1 Malam & Check-Out** di Folio.
+2. Check-out berhasil dari Folio → aplikasi langsung berpindah ke Today → Departures:
+   `/dashboard?tab=departures&checkedOutId=<id>&checkedOutRoom=<nomor kamar>`.
+3. Check-out berhasil dari Today → tab aktif otomatis berpindah ke **Departures** dan daftar dimuat
+   ulang. Bila kasir sudah berada di **Departures**, tab tidak berubah dan daftar tetap disegarkan.
+4. Toast sukses tampil ±7 detik: `Kamar 103 berhasil Check-Out` (memakai nama tamu bila nomor kamar
+   tidak tersedia), dengan tombol **Buka Folio / Invoice** menuju `/reservations/<id>` agar kasir
+   bisa langsung mencetak invoice atau mengirim struk WhatsApp saat tamu memintanya.
+5. `checkedOutId` / `checkedOutRoom` dibaca sekali lalu dibersihkan dengan `router.replace`, jadi
+   refresh halaman tidak memutar ulang toast.
+6. Deep link `tab=arrivals|inHouse|departures|dirty` mengaktifkan tab yang sama di mobile
+   (`< 1024px`) dan desktop (`>= 1024px`), karena kedua layout membaca satu state `filter`.
+
 ---
 
 ## 4. Shift Kasir & Rekonsiliasi Transparan
@@ -569,3 +587,5 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 | Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |
+| Today dashboard & tab deep link | `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashboard/dashboard-client.tsx` |
+| Toast notifikasi (Check-Out) | `src/components/ui/toast.tsx` |

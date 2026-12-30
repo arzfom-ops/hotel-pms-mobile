@@ -825,7 +825,7 @@ Schema changes shipped with v1.10 (`supabase/migrations/0015_rate_plan_alignment
 no per-date rate calendar, no LOS/occupancy restrictions, no approval workflow for overrides (the
 actor and mandatory reason are still recorded), and no automatic channel-manager rate push.
 
-### v1.10.1 — Today Occupancy & Breakfast List Logic Alignment (Current Release)
+### v1.10.1 — Today Occupancy & Breakfast List Logic Alignment (Previous Release)
 
 Release v1.10.1 aligns the Today dashboard with hotel-standard night accounting. **Occupancy Hari
 Ini** now counts stays that actually occupy the night of the business date, and **Daftar Sarapan Hari
@@ -843,6 +843,29 @@ Implementation lives in `src/lib/selectors.ts` (`buildDashboard`) and
 
 **Non-goals for v1.10.1**: no new tables, no breakfast redemption tracking, no automatic
 posting of breakfast charges, and no change to Night Audit's own occupancy snapshot.
+
+### v1.10.2 — Auto-Redirect to Departures on Check-Out + Quick Folio/Invoice Toast (Current Release)
+
+Release v1.10.2 shortens the gap between "guest checked out" and "invoice in the guest's hand". A
+successful Check-Out now lands the cashier on **Today → Departures** with a success toast that carries
+a **Buka Folio / Invoice** shortcut, so a printed invoice or a WhatsApp receipt can be produced while
+the guest is still at the desk. No schema migration is required and every v1.0–v1.10.1 behaviour is
+unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 83 | **`?tab=` deep link on Today** | `DashboardClient` reads the `tab` search param (`arrivals`, `inHouse`, `departures`, `dirty`) on mount and whenever search params change, and activates the matching tab in both layouts (mobile `< 1024px`, desktop `>= 1024px`), because the mobile chip strip and the desktop filter strip share one `filter` state. |
+| 84 | **Auto-redirect after Check-Out (Folio)** | A successful `checkOut` (and the same-day **Posting 1 Malam & Check-Out** variant) on `/reservations/[id]` navigates to `/dashboard?tab=departures&checkedOutId=<reservationId>&checkedOutRoom=<roomNumber>` instead of leaving the cashier on the closed folio. |
+| 85 | **Auto-redirect after Check-Out (Today)** | Checking out from a **Departures** `StayCard` keeps the Departures tab active and refreshes the list; checking out from an **In-House** `StayCard` switches the active tab to **Departures**, refreshes, and shows the same toast. The In-House shortcut only renders when the folio is already settled (balance `0` or `OTA_COLLECT`) and asks for confirmation, because the guest leaves before the planned `check_out` date. |
+| 86 | **Success toast with Quick Folio / Invoice action** | A non-blocking toast for ~7 seconds: `Kamar 103 berhasil Check-Out` (falls back to the guest name when the room number is missing) with an **Buka Folio / Invoice** button linking to `/reservations/<id>` for an immediate print or WhatsApp receipt. `checkedOutId` / `checkedOutRoom` are one-shot: they are consumed on mount and stripped with `router.replace`, so a refresh never replays the toast. |
+
+Implementation lives in `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashboard/dashboard-client.tsx`,
+`src/app/(app)/reservations/[id]/folio-client.tsx`, and the new shared `src/components/ui/toast.tsx`.
+
+**Non-goals for v1.10.2**: no new tables or migrations, no server-side PDF/WhatsApp delivery (the
+invoice is still the browser's Print → Save as PDF and WhatsApp is still a copied message), no toast
+history/notification centre, no automatic toast on Force Check-Out (that path moves the balance to
+Finance → Tagihan Gantung and stays on the folio), and no change to the check-out lock or Night Audit.
 
 ---
 
@@ -1462,6 +1485,27 @@ posting behaviour.
   their breakfast starts on `D + 1`; checked-out departures remain until the business date moves.
 - **Badges** — `BreakfastRow.status` is derived as `CHECKED_OUT` for checked-out rows, `DEPARTURE`
   when `check_out = D`, otherwise `IN_HOUSE`, and rendered as a pill in the shared responsive card.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
+
+### 4.17 Release v1.10.2 (Auto-Redirect to Departures on Check-Out + Quick Folio/Invoice Toast)
+
+Front-desk flow only; no schema change, no change to check-out locks, folio math, or Night Audit.
+
+- **Tab deep link** — `DashboardClient` syncs its `filter` state from the `tab` search param in an
+  effect keyed on that param, so a deep link or a `router.replace` from another screen activates the
+  same tab on mobile and desktop. The server page keeps passing `initialTab` for the first paint.
+- **Folio redirect** — `goToDeparturesAfterCheckout()` in `folio-client.tsx` builds
+  `?tab=departures&checkedOutId=…&checkedOutRoom=…` and calls `router.replace`, wired through the
+  `ActionForm` `onSuccess` hook of both `checkOut` forms and both `postRoomNightAndCheckOut` forms
+  (desktop rail and mobile action bar). Force Check-Out keeps its existing in-place behaviour.
+- **Today handling** — `StayCard` forwards `onCheckedOut(card)` to `DashboardClient`, which stores
+  the toast, then either refreshes in place (already on Departures) or switches to Departures with
+  `router.replace(dashboardUrl("departures"))`. In-House cards expose a guarded early Check-out that
+  only appears for settled folios and uses `confirmMessage` before submitting.
+- **Toast** — `src/components/ui/toast.tsx` renders a fixed, `pointer-events-none` container with a
+  dark `inverse-surface` panel (`pointer-events-auto`), an auto-dismiss timer (7 s), a close button,
+  and an action link; the `toast-in` keyframe lives in `src/app/globals.css`. The one-shot params are
+  deleted from the URL with `router.replace` immediately after being read.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
 
 ---
