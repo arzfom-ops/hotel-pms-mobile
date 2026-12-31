@@ -9,8 +9,8 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10.2**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
-Release v1.10.2 tidak menambah migrasi baru.
+Versi aplikasi: **v1.10.3**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Release v1.10.3 tidak menambah migrasi baru.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -338,6 +338,40 @@ reservations 1 ──▶ n payments      (folio_window 'A'|'B', method, shift_id
 6. Deep link `tab=arrivals|inHouse|departures|dirty` mengaktifkan tab yang sama di mobile
    (`< 1024px`) dan desktop (`>= 1024px`), karena kedua layout membaca satu state `filter`.
 
+### 3.7 Dua Dokumen Cetak: Folio Print Bill vs Guest Registration Card (v1.10.3)
+
+Folio punya dua dokumen cetak dengan fungsi hukum dan fungsi finansial yang berbeda. Keduanya
+sengaja dipisah agar invoice tidak pernah membawa gambar tanda tangan digital.
+
+| Aspek | **Folio Print Bill / Invoice** | **Guest Registration Card** |
+| --- | --- | --- |
+| Tujuan | Dokumen finansial: tagihan, pajak, pembayaran, sisa tagihan | Dokumen legal registrasi tamu: identitas, detail menginap, ketentuan |
+| Tanda tangan | Blok **manual (tinta basah)**: kolom *Tamu / Guest* (nama tamu tercetak) dan *Kasir / Front Office* | **TTD digital check-in** milik tamu (bila sudah ada) + kolom kosong *Front Office* |
+| Nomor dokumen | `INV-[kode]-A` / `-B` / `-ALL`, `KWT-[kode]-NNN` untuk kwitansi | Booking code sebagai identitas dokumen |
+| Tombol | **Cetak / PDF Invoice** di header Folio | **Cetak Reg. Card** di header Folio, tepat di samping tombol invoice |
+| Data `signature_path` | **Tidak pernah** dirender, tidak diambil dari storage | Dibuka lewat signed URL 5 menit saat sheet dibuka |
+
+Alur UX:
+
+1. Kasir membuka `/reservations/[id]`, lalu memilih **Cetak / PDF Invoice** (finansial) atau
+   **Cetak Reg. Card** (registrasi).
+2. **Cetak Reg. Card** membuka `RegistrationCardSheet` berisi pratinjau A4/A5: header properti +
+   judul **GUEST REGISTRATION CARD** + booking code, **Data Tamu** (nama, No. KTP/Passport,
+   telepon, email, alamat lengkap), **Detail Menginap** (kamar & kategori, check-in/check-out,
+   malam, dewasa/anak, rate plan, meal plan, market segment, room rate), **Ketentuan Menginap**
+   (house rules), dan blok tanda tangan.
+3. Tombol **Cetak Registration Card** memanggil `window.print()`. Print CSS hanya menampilkan
+   `#registration-card-print`, sehingga tidak ada chrome aplikasi yang ikut tercetak.
+4. Bila `reservations.signature_path` ada, blok *Tamu / Guest* menampilkan gambar tanda tangan
+   digital plus timestamp `signed_at`. Bila belum ada (mis. reservasi masih `CONFIRMED`), blok
+   tetap dicetak sebagai garis tanda tangan kosong untuk diisi tinta basah di front desk.
+5. Folio Print Bill menyimpan tanda tangan tamu hanya sebagai **blok manual**: tidak ada `<img>`
+   tanda tangan digital di dokumen finansial. Tanda tangan digital tetap dapat dilihat staf lewat
+   **Profil Tamu → Lihat TTD** dan lewat Registration Card.
+
+> Catatan: `signature_path` tetap satu-satunya sumber kebenaran tanda tangan. v1.10.3 hanya
+> mengubah **di dokumen mana** gambar itu boleh muncul, bukan cara penyimpanannya.
+
 ---
 
 ## 4. Shift Kasir & Rekonsiliasi Transparan
@@ -587,5 +621,7 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 | Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |
+| Registration Card (TTD digital + house rules) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` |
+| CSS print dokumen (`@media print`) | `src/app/globals.css` |
 | Today dashboard & tab deep link | `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashboard/dashboard-client.tsx` |
 | Toast notifikasi (Check-Out) | `src/components/ui/toast.tsx` |

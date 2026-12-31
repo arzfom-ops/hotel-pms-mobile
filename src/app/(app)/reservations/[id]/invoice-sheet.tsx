@@ -119,12 +119,10 @@ function InvoiceDocument({
   folio,
   scope,
   includeProforma,
-  signatureUrl,
 }: {
   folio: FolioData;
   scope: InvoiceScope;
   includeProforma: boolean;
-  signatureUrl?: string | null;
 }) {
   const { property, reservation, guest, room, roomType } = folio;
   const totals = useMemo(
@@ -321,30 +319,22 @@ function InvoiceDocument({
         </section>
       ) : null}
 
-      <footer className="mt-6 grid grid-cols-2 gap-6 text-center text-[11px]">
-        <div>
-          <p>Kasir</p>
-          <div className="mt-10 border-t border-black pt-1">(____________________)</div>
+      {/* Financial documents keep a wet-ink signature block only: the digital
+          check-in signature lives on the Guest Registration Card. */}
+      <footer className="mt-6 text-center text-[11px]">
+        <div className="grid grid-cols-2 gap-6">
+          <div>
+            <p className="font-semibold uppercase">Tamu / Guest</p>
+            <div className="mt-12 border-t border-black pt-1">{guest.full_name}</div>
+          </div>
+          <div>
+            <p className="font-semibold uppercase">Kasir / Front Office</p>
+            <div className="mt-12 border-t border-black pt-1">Nama &amp; TTD Kasir</div>
+          </div>
         </div>
-        <div>
-          <p>
-            Tamu
-            {reservation.signed_at
-              ? ` — TTD Tamu ✓ ${formatDateTime(reservation.signed_at, property.timezone)}`
-              : ""}
-          </p>
-          {signatureUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={signatureUrl}
-              alt={`Tanda tangan ${guest.full_name}`}
-              className="mx-auto mt-1 h-12 object-contain"
-            />
-          ) : (
-            <div className="mt-10" />
-          )}
-          <div className="border-t border-black pt-1">{guest.full_name}</div>
-        </div>
+        <p className="mt-2 text-[9px] text-black/60">
+          Tanda tangan manual (tinta basah) pada saat serah terima dokumen.
+        </p>
       </footer>
       <p className="mt-4 text-center text-[9px] text-black/60">
         Dicetak dari {property.name} • {formatDateTime(new Date().toISOString(), property.timezone)}
@@ -357,13 +347,11 @@ export function InvoiceSheet({
   open,
   onClose,
   folio,
-  signatureUrl,
   showSecondWindow = true,
 }: {
   open: boolean;
   onClose: () => void;
   folio: FolioData;
-  signatureUrl?: string | null;
   /** Folio Kedua is only printable once it exists on screen. */
   showSecondWindow?: boolean;
 }) {
@@ -470,12 +458,7 @@ export function InvoiceSheet({
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-surface-container bg-white shadow-sm">
-              <InvoiceDocument
-          folio={folio}
-          scope={scope}
-          includeProforma={includeProforma}
-          signatureUrl={signatureUrl}
-        />
+              <InvoiceDocument folio={folio} scope={scope} includeProforma={includeProforma} />
             </div>
           </div>
 
@@ -499,12 +482,7 @@ export function InvoiceSheet({
       </div>
 
       <div id="folio-invoice-print" className="hidden print:block">
-        <InvoiceDocument
-          folio={folio}
-          scope={scope}
-          includeProforma={includeProforma}
-          signatureUrl={signatureUrl}
-        />
+        <InvoiceDocument folio={folio} scope={scope} includeProforma={includeProforma} />
       </div>
     </>
   );

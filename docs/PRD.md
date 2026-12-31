@@ -844,7 +844,7 @@ Implementation lives in `src/lib/selectors.ts` (`buildDashboard`) and
 **Non-goals for v1.10.1**: no new tables, no breakfast redemption tracking, no automatic
 posting of breakfast charges, and no change to Night Audit's own occupancy snapshot.
 
-### v1.10.2 — Auto-Redirect to Departures on Check-Out + Quick Folio/Invoice Toast (Current Release)
+### v1.10.2 — Auto-Redirect to Departures on Check-Out + Quick Folio/Invoice Toast (Previous Release)
 
 Release v1.10.2 shortens the gap between "guest checked out" and "invoice in the guest's hand". A
 successful Check-Out now lands the cashier on **Today → Departures** with a success toast that carries
@@ -866,6 +866,30 @@ Implementation lives in `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashb
 invoice is still the browser's Print → Save as PDF and WhatsApp is still a copied message), no toast
 history/notification centre, no automatic toast on Force Check-Out (that path moves the balance to
 Finance → Tagihan Gantung and stays on the folio), and no change to the check-out lock or Night Audit.
+
+### v1.10.3 — Manual Signature on Folio Print Bill + Printable Guest Registration Card (Current Release)
+
+Release v1.10.3 separates the two printed documents of a stay. The **Folio Print Bill / Invoice** is a
+financial document and no longer carries the guest's digital check-in signature image; it keeps a clean
+manual (wet-ink) signature block for **Tamu / Guest** and **Kasir / Front Office**. The digital signature
+moves to a new, legally oriented **Guest Registration Card** that the front desk can print on A4/A5. No
+schema migration is required and every v1.0–v1.10.2 behaviour is unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 87 | **No digital signature on the print bill** | `InvoiceDocument` no longer receives a `signatureUrl` prop and never renders an `<img>` of `reservations.signature_path`; `folio-client.tsx` dropped the `invoiceSignatureUrl` state and the effect that resolved a signed URL when the invoice opened. The invoice footer is a two-column manual block — **Tamu / Guest** with the guest name printed under the line, **Kasir / Front Office** with a blank staff line — plus a caption stating the document is signed by hand on hand-over. |
+| 88 | **Cetak Reg. Card action** | A secondary button **Cetak Reg. Card** (`IdCard` icon) sits in the Folio header right beside **Cetak / PDF Invoice** and opens the new `RegistrationCardSheet`. The sheet is a bottom sheet on `< 1024px` and a centred dialog (`max-w-4xl`) on `>= 1024px`, matching the invoice and receipt sheets. |
+| 89 | **Guest Registration Card document** | `registration-card-sheet.tsx` renders a print-ready card: property header (name, legal name, address, phone/email) with the title **GUEST REGISTRATION CARD** + booking code; **Data Tamu** (full name with title, ID/KTP/Passport number, nationality, phone, email, full address); **Detail Menginap** (room number & category, check-in 14:00, check-out 12:00, nights, adults/children, rate plan, meal plan, market segment, room rate, total stay, booking source, guarantee); six **Ketentuan Menginap** house rules (check-in/check-out hours, late check-out charge, room & facility billing responsibility, inventory damage, smoking/prohibited items/extra occupants, valuables); and the signature block. The **Tamu / Guest** side prints the digital check-in signature through a 5-minute signed URL plus `signed_at`, or a blank signature line when `signature_path` is empty (pre-printing for `CONFIRMED` arrivals); the **Front Office / Resepsionis** side always stays blank. |
+| 90 | **Print isolation** | **Cetak Registration Card** calls `window.print()`; `@media print` in `src/app/globals.css` now whitelists `#registration-card-print`, so only the card prints on A4/A5 without app chrome. The modal shows a non-printing notice when the guest has not signed yet or when the signed URL cannot be resolved. |
+
+Implementation lives in `src/app/(app)/reservations/[id]/invoice-sheet.tsx`,
+`src/app/(app)/reservations/[id]/registration-card-sheet.tsx`,
+`src/app/(app)/reservations/[id]/folio-client.tsx`, and `src/app/globals.css`.
+
+**Non-goals for v1.10.3**: no schema migration, no new storage bucket or change to the
+`guest-signatures` policies, no server-side PDF generation (still browser Print → Save as PDF), no
+signature re-capture or deletion after check-in, no multi-guest signature rows, and no change to the
+check-in signature gate, folio math, shift reconciliation, or Night Audit.
 
 ---
 
@@ -1078,7 +1102,8 @@ stay only changes future nights; posted nights are never voided or duplicated.
 5. **Simpan & Check-In ⚡** in Reservation Baru now saves the booking as `CONFIRMED` and redirects to
    `/reservations/[id]?created=1&checkin=1`, which opens the same signature modal immediately.
 6. The folio shows **TTD Tamu ✓** with the timestamp, **Lihat TTD** opens a 5-minute signed URL, and
-   the printed invoice renders the signature above the guest name.
+   from v1.10.3 the signature is printed on the **Guest Registration Card** only — the invoice keeps
+   a manual (wet-ink) Tamu / Kasir signature block.
 
 ---
 
@@ -1506,6 +1531,30 @@ Front-desk flow only; no schema change, no change to check-out locks, folio math
   dark `inverse-surface` panel (`pointer-events-auto`), an auto-dismiss timer (7 s), a close button,
   and an action link; the `toast-in` keyframe lives in `src/app/globals.css`. The one-shot params are
   deleted from the URL with `router.replace` immediately after being read.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
+
+### 4.18 Release v1.10.3 (Manual Signature on Folio Print Bill + Printable Guest Registration Card)
+
+Print-document split only; no schema change and no change to folio math, check-out locks, or Night Audit.
+
+- **Invoice** — `InvoiceDocument` and `InvoiceSheet` in
+  `src/app/(app)/reservations/[id]/invoice-sheet.tsx` lost their `signatureUrl` prop, so no signed URL
+  is resolved and no `<img>` is rendered on the financial document. The footer is a `grid-cols-2`
+  block: **Tamu / Guest** (guest name under the line) and **Kasir / Front Office** (blank staff line),
+  with the caption *Tanda tangan manual (tinta basah) pada saat serah terima dokumen.*
+- **Registration card** — `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` exports
+  `RegistrationCardSheet`. The modal resolves the signature through the existing
+  `getGuestSignatureUrl` server action (`fo.actions` permission, 300 s signed URL) only when it opens
+  and `reservations.signature_path` is set, then renders the document twice: inside the scrollable
+  modal body and in a `hidden print:block` `#registration-card-print` container, mirroring the
+  invoice/receipt pattern. House rules live in the local `HOUSE_RULES` constant so the printed terms
+  stay identical for every property.
+- **Folio wiring** — `folio-client.tsx` gained `registrationCardOpen` state and a **Cetak Reg. Card**
+  button next to **Cetak / PDF Invoice**; the previous `invoiceSignatureUrl` state and its effect were
+  removed. `Profil Tamu → Lihat TTD` remains the staff-only way to inspect the digital signature in
+  the app.
+- **Print CSS** — `#registration-card-print` was added to the whitelist and to the `padding: 0` group
+  in `src/app/globals.css`, so `window.print()` outputs the card alone.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
 
 ---

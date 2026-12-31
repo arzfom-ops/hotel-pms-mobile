@@ -219,6 +219,8 @@
   #night-audit-print *,
   #folio-invoice-print,
   #folio-invoice-print *,
+  #registration-card-print,
+  #registration-card-print *,
   #payment-receipt-print,
   #payment-receipt-print *,
   #reports-print,
@@ -228,6 +230,7 @@
 
   #night-audit-print,
   #folio-invoice-print,
+  #registration-card-print,
   #payment-receipt-print,
   #reports-print {
     display: block !important;
@@ -240,6 +243,7 @@
   }
 
   #folio-invoice-print,
+  #registration-card-print,
   #payment-receipt-print {
     padding: 0;
   }
