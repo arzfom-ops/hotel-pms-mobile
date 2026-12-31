@@ -891,7 +891,7 @@ Implementation lives in `src/app/(app)/reservations/[id]/invoice-sheet.tsx`,
 signature re-capture or deletion after check-in, no multi-guest signature rows, and no change to the
 check-in signature gate, folio math, shift reconciliation, or Night Audit.
 
-### v1.10.4 — Housekeeping Performance Report Revamp (Current Release)
+### v1.10.4 — Housekeeping Performance Report Revamp (Previous Release)
 
 Release v1.10.4 turns **Reports → Housekeeping Performance** into a pure operations report. The
 **Ringkasan per Segmen Pasar** block is removed from that tab (market segment and Nett revenue are
@@ -917,6 +917,39 @@ and `src/app/(app)/reports/reports-client.tsx` (`StaffProductivityCard`, `RoomRe
 column stays `0` until one exists), no OOO incident history table (incidents are derived from
 `housekeeping_logs.notes`), no per-staff target/quota configuration, no change to room status
 transitions, and no change to Revenue, Occupancy, Receivables, Tax, or the Night Audit.
+
+### v1.10.5 — UI Copy Cleanup + Cashier Shift Report for Income Audit (Current Release)
+
+Release v1.10.5 gives Finance a document it can audit, print, and archive per shift. A new **Cashier
+Shift Report — Income Audit** sheet lists the shift metadata, the cash reconciliation, a payment
+method recap, and every payment taken during that shift, and it can be printed (A4/A5) or exported to
+CSV/Excel with a UTF-8 BOM. The same release removes three leftover copy artefacts: the green **VHP**
+badge in **Reservasi Baru**, the **Anti-overlap otomatis** subtitle under **Detail Menginap & Kamar**,
+and the **VHP Inclusive Split** heading in the Revenue report. No schema migration is required and
+every v1.0–v1.10.4 behaviour is unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 96 | **UI copy cleanup** | `reservation-modal.tsx` drops the green **VHP** badge beside **Reservasi Baru** and the **Anti-overlap otomatis** subtitle under **Detail Menginap & Kamar** (the block header keeps only its number and title). The Revenue report table previously titled **VHP Inclusive Split** is now **Room Revenue Breakdown** — the same columns (`meal_plan_code`, `breakfast_pax`, `breakfast_allocation`, room allocation, total package) and the same Nett math, with no change to Occupancy, Receivables, Tax, or the CSV column layout. |
+| 97 | **`getShiftReport(shiftId)` data loader** | `src/lib/data.ts` builds one `ShiftReport` for a single shift: **shift metadata** (`shiftId`, cashier full name, shift label, `business_date`, `opened_at`, `closed_at`, `status`, cashier notes + audit notes), **cash reconciliation** (`cash_float` Modal Laci, `system_cash_sales` Pemasukan Tunai, `expected_drawer_total` Total Seharusnya di Laci, `actual_cash` Uang Fisik, `target_deposit` Setoran Finance, `variance` Selisih Kas), **payment method recap** (subtotal + transaction count per method — `CASH`, `QRIS`, `TRANSFER`, `EDC` always present, any other active method appended), and **itemized transactions** (`payments` with `shift_id = shift.id`, chronological, each resolved to booking code, room number, guest name, method label, reference/notes, amount). Closed shifts read the persisted drawer expectation (`expected_cash`) so the report matches what was verified; open shifts derive cash sales from the shift's `CASH` payments. |
+| 98 | **`getShiftReportAction(shiftId)` server action** | Gated to system owner, `fo.actions`, or `finance` (demo mode allowed), mirroring `getShiftCashReferenceAction`. Unauthorised or unknown shifts return `null`, and the sheet shows a permission/not-found state instead of an empty document. |
+| 99 | **`ShiftReportSheet` (preview, print, export)** | A reusable sheet in `src/components/finance/shift-report-sheet.tsx` renders the report document: property header + **CASHIER SHIFT REPORT — INCOME AUDIT** + shift metadata and status badge, **Ringkasan Rekonsiliasi Kas Tunai**, **Rekap per Metode Pembayaran**, **Tabel Rincian Transaksi Shift Ini** (Jam, Kode Booking & Kamar, Tamu, Metode, Referensi/Catatan, Nominal) with a clean empty state at 0 transactions, and a print-ready two-column **Kasir / Front Office** + **Income Audit / Supervisor** signature block. **Cetak / Simpan PDF** calls `window.print()` while `@media print` whitelists `#shift-report-print`, so only the report prints on A4/A5. **Export CSV / Excel** downloads `shift-report-<business_date>-<cashier>.csv` prefixed with a UTF-8 BOM, containing the shift summary header rows, the cash reconciliation, the payment method recap, the itemized transaction table, and the signature row. |
+| 100 | **Entry points** | **Tutup Shift** gains a compact **Lihat Rincian Transaksi / Report Shift** button above the drawer total, so the cashier can inspect (and print/export) every transaction of the active shift before submitting. On `/finance`, the `PENDING_VERIFICATION` and `VERIFIED` shift cards gain a **Report Shift** button and the receipt icon button now opens the same sheet, giving Income Audit one place to review, print, and export a closed shift. |
+
+Implementation lives in `src/lib/data.ts` (`getShiftReport`), `src/lib/shift.ts`
+(`buildShiftReport`, `paymentMethodLabel`, `shiftStatusLabel`), `src/lib/types.ts` (`ShiftReport`,
+`ShiftReportTransaction`, `ShiftReportMethodTotal`, `ShiftReportReconciliation`),
+`src/lib/shift-report-csv.ts` (`shiftReportToCsv`, `shiftReportFileName`),
+`src/app/actions/finance.ts` (`getShiftReportAction`),
+`src/components/finance/shift-report-sheet.tsx`, `src/components/finance/close-shift-sheet.tsx`,
+`src/app/(app)/finance/finance-client.tsx`, `src/components/reservations/reservation-modal.tsx`,
+`src/lib/selectors.ts`, and `src/app/globals.css`.
+
+**Non-goals for v1.10.5**: no schema migration and no new tables (the report is a read-only projection
+of `shifts` + `payments`), no server-side PDF generation or archived PDF storage (still browser
+Print → Save as PDF), no automatic email/WhatsApp delivery of the report, no cross-shift or
+multi-property consolidation, no shift edit/void from the report, and no change to shift close,
+verification, posting date lock, or Night Audit.
 
 ---
 
@@ -1661,6 +1694,7 @@ Audit.
 | `rate_plans` (v1.10) | `property_id`, `room_type_id` (nullable = all room types), `name`, `code`, `modifier_type` (`PERCENT` / `AMOUNT`), `modifier_value`, `default_segment` (`TEXT`, nullable, seven uppercase segments), `is_active`; unique `(property_id, code)`. Seeded `BAR` / `CORP` / `PROMO` per property. |
 | `reservations` (v1.10) | `rate_plan_id` (`UUID` → `rate_plans.id`, `ON DELETE SET NULL`) and `rate_plan_code` (`TEXT` snapshot of `rate_plans.code`) so Folio, Invoice, and Reports stay readable after a plan is renamed or deactivated. |
 | `shifts` | Source of the verified-shift lock for payments. v1.5 adds `shift_type` (`TEXT`, default `'MORNING'`, `shifts_shift_type_check`), `business_date` (`DATE`, backfilled from `opened_at` in the property timezone), `cash_float` and `cash_drop` (`NUMERIC(12,2)`, `>= 0`), `expected_qris` / `expected_transfer` / `expected_edc` (`NUMERIC(12,2)`), and `denominations` (`JSONB`, default `'{}'`), plus `shifts_property_business_date_idx (property_id, business_date DESC)`. |
+| `shifts` / `payments` (v1.10.5) | No new columns. Read-only source for the **Cashier Shift Report — Income Audit**: `shifts` supplies the drawer snapshot (`cash_float`, `expected_cash`, `actual_cash`, `cash_drop`, `variance`, `expected_qris` / `expected_transfer` / `expected_edc`, `closing_notes`, `audit_notes`) and `payments.shift_id` supplies the itemized transactions, joined to `reservations` → `guests` / `rooms` for booking code, room number, and guest name. |
 | `ota_receivables` | Unchanged; settled from Finance. |
 | `room_moves` | v1.7 append-only audit: `property_id`, `reservation_id`, `from_room_id`, `to_room_id`, `from_room_type_id`, `to_room_type_id`, `old_room_status` (`CLEAN` / `DIRTY` / `OUT_OF_ORDER`), `rate_action` (`KEEP_OLD` / `USE_NEW` / `CUSTOM`), `old_rate`, `new_rate`, `reason`, `business_date`, `moved_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |

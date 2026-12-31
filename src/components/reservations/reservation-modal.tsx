@@ -11,7 +11,6 @@ import {
   CreditCard,
   Search,
   ShieldAlert,
-  Sparkles,
   UserCheck,
   X,
   Zap,
@@ -384,12 +383,7 @@ export function ReservationModal({
         <header className="flex items-start justify-between gap-space-sm px-space-md pb-space-sm pt-space-sm lg:px-space-lg lg:pt-space-md">
           <div className="min-w-0">
             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-outline-variant lg:hidden" />
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-headline-sm text-on-surface lg:text-headline-md">Reservasi Baru</h2>
-              <span className="inline-flex items-center gap-1 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm text-on-tertiary-fixed">
-                <Sparkles className="h-3 w-3" /> VHP
-              </span>
-            </div>
+            <h2 className="text-headline-sm text-on-surface lg:text-headline-md">Reservasi Baru</h2>
             <p className="truncate text-body-sm text-on-surface-variant">
               {data.property.name} • {formatDate(data.today)}
             </p>
@@ -604,7 +598,7 @@ export function ReservationModal({
               </Block>
 
               {/* Block 2 — Detail Menginap & Kamar */}
-              <Block step="2" title="Detail Menginap & Kamar" subtitle="Anti-overlap otomatis">
+              <Block step="2" title="Detail Menginap & Kamar">
                 <Field label="Check-In">
                   <input
                     className={inputClass}

@@ -223,6 +223,8 @@
   #registration-card-print *,
   #payment-receipt-print,
   #payment-receipt-print *,
+  #shift-report-print,
+  #shift-report-print *,
   #reports-print,
   #reports-print * {
     visibility: visible;
@@ -232,6 +234,7 @@
   #folio-invoice-print,
   #registration-card-print,
   #payment-receipt-print,
+  #shift-report-print,
   #reports-print {
     display: block !important;
     position: absolute;

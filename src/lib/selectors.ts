@@ -903,8 +903,8 @@ export function buildReport(
       byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + payment.amount);
     }
 
-    // VHP inclusive split: the package total already contains breakfast, so the
-    // Nett allocation is carved out of total_amount instead of added on top.
+    // Package total already contains breakfast, so the Nett allocation is carved
+    // out of total_amount instead of added on top.
     const stayReservations = dataset.reservations.filter(
       (reservation) =>
         inRange(reservation.check_in) &&
@@ -978,7 +978,7 @@ export function buildReport(
             ]),
         },
         {
-          title: "VHP Inclusive Split",
+          title: "Room Revenue Breakdown",
           columns: [
             "Code",
             "Guest",
