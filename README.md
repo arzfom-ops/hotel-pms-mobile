@@ -19,7 +19,7 @@ action, and a compact room board that fits 4 rooms per row.
 | `/reservations/[id]` | Guest folio: balance summary, add-on drawer, payment drawer (cash, transfer, QRIS, OTA collect, deposit, deposit refund), checkout guard, WhatsApp receipt. |
 | `/finance` | Transparent shift handover — live petty cash + cash-sales reference, manual drawer count, instant variance — and OTA receivables with bank-reference settlement. |
 | `/reports` | Five report modules with date range and CSV export at `/api/reports/export`. |
-| `/settings` | Tax configuration, room types, physical rooms, full Rate Plan CRUD (modifier + default segment + activate/deactivate), meal plans, segments, custom role builder and team list. |
+| `/settings` | Tax configuration, room types, physical rooms (create, edit nomor/lantai/kategori, delete when unused), full Rate Plan CRUD (modifier + default segment + activate/deactivate), meal plans, segments, custom role builder, and a team list with multi-branch staff assignment for Owners of 2+ hotels. |
 | `/sign/[token]` | Public, login-free guest signature page opened from the check-in QR code. |
 | `/admin/login`, `/admin` | Separate **platform owner** console (guarded by `is_platform_admin()`): subscription KPIs, MRR, room quota per partner, and one-click plan change / renew +30 days / suspend. |
 
@@ -44,7 +44,7 @@ cp .env.example .env.local    # fill in the Supabase values
 npm run dev
 ```
 
-Then apply every file in `supabase/migrations/` in order (0001 → 0016) in the Supabase SQL editor.
+Then apply every file in `supabase/migrations/` in order (0001 → 0018) in the Supabase SQL editor.
 
 The first script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger
 and the RPCs used by the app and the channel manager API. Later migrations are idempotent and can be

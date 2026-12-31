@@ -993,7 +993,7 @@ multi-property grouping per owner account, and no change to folio, shift, Night 
 math. The WhatsApp number is configuration (`NEXT_PUBLIC_SUPPORT_WHATSAPP`), not a messaging
 integration.
 
-### v1.12.0 — Multi-Property Switcher, Platform Assisted Onboarding, Owner Staff Account Management (Current Release)
+### v1.12.0 — Multi-Property Switcher, Platform Assisted Onboarding, Owner Staff Account Management (Previous Release)
 
 Release v1.12.0 makes one login able to run **several hotel branches**. A new membership table links an
 account to many properties, the header gains a **Property Switcher**, the platform owner can open a
@@ -1037,6 +1037,41 @@ invitation email (the Owner shares the credentials), no bulk staff import, no br
 of ownership from the app, and no change to folio, shift, Night Audit, subscription pricing, or
 reporting math.
 
+### v1.12.1 — Full Room CRUD in Settings & Multi-Branch Staff Assignment for Owners (Current Release)
+
+Release v1.12.1 closes the two remaining gaps of the v1.12 line. **Settings → Kamar & Kategori** grows
+from create-only into a full **Create / Read / Update / Delete** screen, and an Owner who runs **2+
+branches** can assign one staff account to several branches from a single modal. One small migration
+(`0018_multi_branch_staff_assign.sql`) adds a branch-scoped permission helper, the branch picker RPC and
+a branch-scoped staff upsert. Room quota enforcement, Demo Mode, and every v1.0–v1.12.0 behaviour stay
+untouched.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 125 | **`has_property_permission(p_property_id, p_permission)`** | `STABLE`, `SECURITY DEFINER`, `SET search_path = public`. Answers "does `auth.uid()` hold `p_permission` on **this** branch?" by reading an **active** `property_memberships` row joined to `roles` (`roles.permissions ? p_permission` or `roles.is_system_owner`). Unlike `has_permission()`, it never depends on the active branch. |
+| 126 | **`list_manageable_properties()`** | `SECURITY DEFINER`, `SET search_path = public`. Returns `property_id`, `name`, `city`, `is_current` and a `roles` jsonb array of `{ id, name, is_system_owner }` for every branch where the caller holds `settings.manage`, ordered by name. Feeds the branch checkboxes **and** the role-name matching, without leaking other branches' data. |
+| 127 | **`owner_upsert_branch_membership(p_property_id, p_user_id, p_role_id, p_full_name, p_email, p_is_active default true)`** | `SECURITY DEFINER`, `SET search_path = public`. Raises `PROPERTY_REQUIRED` / `FORBIDDEN` when `has_property_permission(p_property_id, 'settings.manage')` is false, `USER_NOT_FOUND`, `ROLE_NOT_FOUND` when the role belongs to another property, and `CANNOT_DEACTIVATE_SELF` / `CANNOT_DEMOTE_SELF` for the caller's own membership. Upserts `property_memberships` and keeps `staff` + `user_active_property` consistent with the same fallback logic as `owner_upsert_membership` in 0017. Ends with `NOTIFY pgrst, 'reload schema'`. |
+| 128 | **Edit Kamar (`updateRoom`)** | Settings → Kamar card gains a pencil button that opens an edit sheet for **Nomor Kamar**, **Lantai**, and **Kategori / Tipe Kamar**. Server action validates a non-empty `room_number`, rejects duplicates inside the same `property_id` with *"Nomor kamar sudah digunakan di properti ini."*, and verifies `room_type_id` belongs to `current_property_id()`. Gated by `settings.manage`. |
+| 129 | **Hapus Kamar (`deleteRoom`)** | Trash button opens a confirmation dialog. `CONFIRMED` / `IN_HOUSE` reservations block the delete (*"Kamar tidak dapat dihapus karena masih memiliki reservasi aktif."*); any historical reservation (`CHECKED_OUT` / `CANCELLED` / `NO_SHOW`) or `room_moves` entry blocks permanent deletion (*"Kamar sudah memiliki riwayat transaksi dan tidak dapat dihapus permanen. Ubah nomor/tipe atau set Out of Order jika sedang renovasi."*); a room with **0** reservations is deleted permanently after cleaning up orphan `housekeeping_logs`, so the subscription room quota frees up by 1 immediately. |
+| 130 | **`rooms_update_settings` policy** | The v1.0 `rooms_update` policy only accepts the `rooms` permission while the Settings screen is gated by `settings.manage`; the additive policy lets either permission edit a room, so the app gate and RLS agree. |
+| 131 | **Assign Cabang (Staff modal)** | With **1** manageable property the **+ Tambah Staf** form is unchanged. With **2+** branches an **Assign Cabang** section lists every manageable branch as a checkbox (active branch pre-checked and badged **Aktif**); the primary **Role** is matched by **name** to each checked branch, and a per-branch role dropdown appears only when that branch has no role with the same name. |
+| 132 | **`createStaffMember` (multi-branch)** | Creates or reuses the auth user **once** through `SUPABASE_SERVICE_ROLE_KEY`, then calls `owner_upsert_branch_membership(...)` for every checked branch. A single branch keeps the v1.12.0 code path (`owner_upsert_membership`), so a database without 0018 still works. Success toast: *"Staf berhasil ditambahkan ke 2 cabang."* |
+| 133 | **Edit Staf & Cabang (`saveStaffBranches`)** | Row action shown only for multi-branch Owners. Opens a sheet with the staff name, the active branch role picker and the branch checkboxes; the action updates the active membership through `owner_upsert_membership(...)` and adds the extra branches through `owner_upsert_branch_membership(...)`. Unticking a branch never revokes access — deactivation stays an explicit per-branch action. |
+
+Implementation lives in `supabase/migrations/0018_multi_branch_staff_assign.sql`,
+`src/lib/properties.ts` (`getManageableProperties`, `ManageableProperty`, `BranchRole`),
+`src/app/actions/settings.ts` (`updateRoom`, `deleteRoom`, `createStaffMember`, `saveStaffBranches`,
+`readBranchAssignments`, `upsertBranchMembership`), `src/app/(app)/settings/page.tsx`, and
+`src/app/(app)/settings/settings-client.tsx` (`RoomSection`, `BranchAssignmentFields`, `AddStaffFields`,
+`TeamSection`, the edit/delete room sheets and the edit staff sheet).
+
+**Non-goals for v1.12.1**: no soft-delete or archive column for rooms (a used room is edited or set Out of
+Order instead of deleted), no bulk room import/rename, no room-number renumbering cascade into historical
+reservations, no deleting a room that has any transaction history, no revoking a membership by unticking
+a branch checkbox, no cross-branch role inheritance (each property keeps its own `roles`), no invitation
+email for the new staff account, and no change to folio, shift, Night Audit, subscription pricing, room
+quota math, or reporting.
+
 ---
 
 ## 2. Roles & Permissions
@@ -1052,8 +1087,11 @@ reporting math.
 
 The hotel **Owner** (or any role holding `settings.manage`) can also create staff accounts, change a
 staff member's role, and deactivate a membership — always scoped to `current_property_id()` through
-`owner_upsert_membership(...)`, and never for their own account. The **Platform Owner** provisions whole
-hotels and extra branches through `admin_provision_property(...)`.
+`owner_upsert_membership(...)`, and never for their own account. Since v1.12.1 an Owner who manages 2+
+branches can assign the same account to several branches in one submit: `createStaffMember` /
+`saveStaffBranches` verify `has_property_permission(branch, 'settings.manage')` through
+`owner_upsert_branch_membership(...)`, so a branch the caller cannot manage is rejected with `FORBIDDEN`.
+The **Platform Owner** provisions whole hotels and extra branches through `admin_provision_property(...)`.
 
 Force Check-Out and blacklist management require `is_system_owner` **or** `settings.manage`.
 Subscription columns on `properties` require a **Platform Owner**: the trigger
@@ -1802,6 +1840,30 @@ access gate, and server-side room quota enforcement.
   instance (idempotent), and the switcher, provisioning, staff lifecycle and guard paths were exercised
   end to end. `npx tsc --noEmit`, `npm run lint`, and `npm run build` all pass.
 
+### 4.22 Release v1.12.1 (Room CRUD in Settings & Multi-Branch Staff Assignment)
+
+- **Room CRUD** — `updateRoom` and `deleteRoom` in `src/app/actions/settings.ts` are gated by
+  `actionContext("settings.manage")`. `RoomSection` renders pencil/trash buttons per card, an edit sheet
+  (nomor, lantai, kategori) and a delete confirmation sheet. The duplicate check runs before the write
+  (`rooms` also keeps `unique (property_id, room_number)`), and both actions read back the affected rows
+  (`.select("id")`) so an RLS rejection surfaces as a clear Indonesian error instead of a fake success.
+- **Delete rules** — active reservations (`CONFIRMED` / `IN_HOUSE`) block with the "reservasi aktif"
+  message; any other reservation or a `room_moves` reference blocks with the "riwayat transaksi" message;
+  a room with no history is deleted permanently after removing orphan `housekeeping_logs`, which frees one
+  subscription room slot immediately (`subscriptionOf(...).maxRooms` counts `rooms` rows).
+- **Branch-scoped permissions** — `public.has_property_permission(uuid, text)` answers the permission
+  question for an explicit branch. `list_manageable_properties()` returns the branches the caller can
+  manage plus each branch's roles, so the client can match a role by name and offer a per-branch override.
+- **Branch-scoped staff upsert** — `owner_upsert_branch_membership(...)` mirrors
+  `owner_upsert_membership(...)` (same `staff` / `user_active_property` fallback) but takes the property as
+  a parameter, which is what makes one-submit multi-branch assignment possible.
+- **Adaptive staff UI** — `getManageableProperties()` in `src/lib/properties.ts` returns `[]` in Demo Mode
+  and on a database without 0018. `SettingsClient` passes the list to `AddStaffFields` and
+  `BranchAssignmentFields`; the Assign Cabang section only renders when 2+ branches exist, so a
+  single-hotel Owner sees the exact v1.12.0 form.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass; migrations 0001 → 0018
+  apply in order on a clean PostgreSQL 17 instance and 0018 can be re-run without error.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1865,6 +1927,10 @@ access gate, and server-side room quota enforcement.
 | `property_memberships` (v1.12) | `id` (`UUID PK`), `user_id` (`UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `role_id` (`UUID NOT NULL REFERENCES roles(id)`), `full_name` (`TEXT NOT NULL`), `email` (`TEXT NOT NULL`), `is_active` (`BOOLEAN NOT NULL DEFAULT true`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`), `UNIQUE (user_id, property_id)`; indexes on `user_id` and `(property_id, is_active)`. RLS `SELECT` for `user_id = auth.uid()` **or** `property_id = current_property_id()`; writes only through `SECURITY DEFINER` RPCs. |
 | `user_active_property` (v1.12) | `user_id` (`UUID PK REFERENCES auth.users(id) ON DELETE CASCADE`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `updated_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`). RLS `SELECT` / `UPDATE` limited to the caller's own row. |
 | `current_property_id()` (v1.12) | Replaces the single `staff` lookup: active branch from `user_active_property` verified against an active membership → first active `property_memberships` row → legacy `staff.property_id`. Every RLS policy on every table keeps using this function, so one switch moves the whole workspace. |
+| `has_property_permission()` (v1.12.1) | `SECURITY DEFINER`, `STABLE`, `SET search_path = public`. `has_property_permission(p_property_id uuid, p_permission text)` reads an active `property_memberships` row of `auth.uid()` for that branch and returns `roles.is_system_owner OR roles.permissions ? p_permission`. |
+| `list_manageable_properties()` (v1.12.1) | `SECURITY DEFINER`, `SET search_path = public`. Returns `property_id`, `name`, `city`, `is_current`, `roles` (`JSONB` array of `{ id, name, is_system_owner }`) for every branch where the caller holds `settings.manage`. |
+| `owner_upsert_branch_membership()` (v1.12.1) | `SECURITY DEFINER`, `SET search_path = public`. `(p_property_id, p_user_id, p_role_id, p_full_name, p_email, p_is_active default true)` → `JSONB`. Guards: `PROPERTY_REQUIRED`, `FORBIDDEN` (no `settings.manage` on that branch), `USER_NOT_FOUND`, `ROLE_NOT_FOUND` (role of another property), `CANNOT_DEACTIVATE_SELF`, `CANNOT_DEMOTE_SELF`. Writes `property_memberships` and keeps `staff` / `user_active_property` consistent. |
+| `rooms` (v1.12.1) | No new columns. `rooms_update_settings` adds an `UPDATE` policy for `settings.manage` alongside the v1.0 `rooms_update` policy (`rooms`), so Settings can edit nomor/lantai/kategori while Housekeeping keeps its own path. Deletion stays guarded by `rooms_delete` (`settings.manage`). |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---

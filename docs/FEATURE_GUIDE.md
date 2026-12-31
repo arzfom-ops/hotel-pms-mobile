@@ -9,10 +9,11 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.12.0**. Migrasi terakhir: `supabase/migrations/0017_multi_property_and_staff_management.sql`.
-Release v1.12.0 menambah satu migrasi baru (multi-properti, onboarding terbantu, dan manajemen akun
-staf oleh Owner). Release v1.11.0 membawa SaaS partner, langganan, dan konsol Pemilik Sistem.
-Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
+Versi aplikasi: **v1.12.1**. Migrasi terakhir: `supabase/migrations/0018_multi_branch_staff_assign.sql`.
+Release v1.12.1 melengkapi dua hal: **CRUD penuh kamar** (tambah, ubah, hapus) di Settings → Kamar dan
+**penugasan staf ke beberapa cabang** untuk Owner yang mengelola 2 properti atau lebih. Release v1.12.0
+membawa multi-properti, onboarding terbantu, dan manajemen akun staf; v1.11.0 membawa SaaS partner,
+langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
 
@@ -27,6 +28,7 @@ Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 | 5 | Night Audit & Posting Date Lock | `/finance` tab Night Audit | `night_audits`, `properties.current_business_date`, trigger posting |
 | 6 | Platform SaaS, Langganan & Admin Pemilik Sistem | `/register`, `/login`, `/admin/login`, `/admin`, `/settings` | `properties` (kolom langganan), `platform_admins`, `rooms` |
 | 7 | Multi-Properti, Onboarding Terbantu & Manajemen Staf (v1.12) | header aplikasi, `/admin` (+ Tambah Hotel Partner), `/settings` → Peran & Tim | `property_memberships`, `user_active_property`, `staff`, `roles` |
+| 8 | CRUD Kamar & Assign Cabang Staf (v1.12.1) | `/settings` → Kamar & Kategori, `/settings` → Peran & Tim | `rooms`, `reservations`, `property_memberships`, `roles` |
 
 Aturan besar yang selalu berlaku:
 
@@ -864,6 +866,122 @@ diubah perannya, dan dinonaktifkan dari `/settings` → **Peran & Hak Akses** �
 langsung membuat baris `staff` untuk cabang tersebut — staf baru **tidak** pernah membuat hotel baru
 secara tidak sengaja.
 
+### 6.9 CRUD Penuh Kamar di Settings → Kamar (v1.12.1)
+
+**Arti & Definisi**
+
+- **Kamar fisik** = satu baris `public.rooms` (`room_number`, `floor`, `room_type_id`, `status`) milik satu
+  properti. Sebelum v1.12.1 tab **Kamar & Kategori** hanya bisa **menambah** kamar.
+- **Edit Kamar** = mengubah **Nomor Kamar**, **Lantai**, dan **Kategori / Tipe Kamar** tanpa membuat baris
+  baru, sehingga ID kamar, riwayat housekeeping, dan relasi reservasi tetap utuh.
+- **Hapus Kamar** = menghapus permanen kamar yang **belum pernah dipakai reservasi**. Kuota kamar paket
+  langsung berkurang 1 pemakaian, jadi slot itu bisa dipakai kamar lain.
+
+**Kegunaan**
+
+- Salah ketik nomor/lantai saat setup hotel bisa diperbaiki sendiri oleh Owner, tanpa SQL dan tanpa
+  menghapus lalu membuat ulang kamar.
+- Kamar yang batal dibangun atau tidak jadi dioperasikan bisa dihapus agar kuota paket tidak terbuang.
+- Riwayat transaksi tetap aman: kamar yang sudah punya reservasi **tidak** bisa dihapus.
+
+**Alur UX**
+
+1. Buka **Settings → Kamar & Kategori**. Setiap kartu kamar menampilkan ikon **pensil** (Edit) dan
+   **tempat sampah** (Hapus) bila peran Anda punya `settings.manage`.
+2. **Edit** membuka sheet berisi Nomor Kamar, Lantai, dan Kategori Kamar (hanya kategori properti ini).
+   Simpan → server action `updateRoom`.
+3. **Hapus** membuka dialog konfirmasi berisi penjelasan konsekuensi. Tombol **Hapus Kamar Permanen**
+   memanggil server action `deleteRoom`.
+4. Toast/message hasil aksi muncul di sheet: sukses, atau salah satu pesan penolakan di bawah.
+
+**Aturan validasi (server action `src/app/actions/settings.ts`)**
+
+| Kondisi | Pesan |
+| --- | --- |
+| `room_number` kosong | `Nomor kamar wajib diisi.` |
+| `room_number` sudah dipakai kamar lain di properti yang sama | `Nomor kamar sudah digunakan di properti ini.` |
+| `room_type_id` bukan milik properti aktif | `Kategori kamar tidak ditemukan di properti ini.` |
+| Kamar punya reservasi `CONFIRMED` / `IN_HOUSE` | `Kamar tidak dapat dihapus karena masih memiliki reservasi aktif.` |
+| Kamar punya reservasi historis (`CHECKED_OUT` / `CANCELLED` / `NO_SHOW`) atau tercatat di `room_moves` | `Kamar sudah memiliki riwayat transaksi dan tidak dapat dihapus permanen. Ubah nomor/tipe atau set Out of Order jika sedang renovasi.` |
+| Kamar tanpa reservasi | Dihapus permanen (log housekeeping yatim dibersihkan lebih dulu), kuota bertambah 1. |
+
+**Relasi Data**
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `rooms` | `room_number`, `floor`, `room_type_id`, `status` | `unique (property_id, room_number)` menjaga duplikasi di level database. |
+| `reservations` | `room_id`, `status` | Sumber keputusan boleh/tidaknya hapus. Reservasi aktif memblokir, riwayat juga memblokir. |
+| `room_moves` | `from_room_id`, `to_room_id` | Kamar yang pernah menjadi tujuan pindah kamar tetap dianggap punya riwayat. |
+| `housekeeping_logs` | `room_id` | FK `on delete cascade`; v1.12.1 tetap menghapus log yatim lebih dulu agar aman. |
+| `rooms_update_settings` (RLS) | policy `update` untuk `settings.manage` | Policy v1.0 hanya menerima izin `rooms`; policy tambahan ini menyamakan izin dengan layar Settings. |
+
+**Pengaruh ke Sistem & Laporan**
+
+- **Kuota kamar** dihitung dari jumlah baris `rooms` per properti (`subscriptionOf`). Menghapus kamar
+  tanpa riwayat langsung mengembalikan 1 slot; menambah kamar tetap dijaga kuota.
+- **Room board, housekeeping, forecast, dan occupancy** membaca `rooms` secara langsung, jadi perubahan
+  nomor/lantai/kategori langsung terlihat tanpa migrasi data.
+- **Laporan historis tidak berubah**: kamar dengan riwayat tidak bisa dihapus, dan nomor kamar pada
+  reservasi lama tetap tersimpan sebagai referensi di `reservations.room_id`.
+- **Demo Mode** tetap read-only: tombol Edit/Hapus tampil, dan aksi mengembalikan pesan demo yang sama
+  seperti aksi Settings lain.
+
+### 6.10 Assign Cabang: Penugasan Staf Multi-Cabang (v1.12.1)
+
+**Arti & Definisi**
+
+- **Cabang yang dapat dikelola** = properti tempat `auth.uid()` punya baris `property_memberships`
+  aktif dengan peran yang memuat `settings.manage`. Daftarnya datang dari RPC
+  `list_manageable_properties()` beserta daftar peran tiap cabang.
+- **Assign Cabang** = bagian di modal **+ Tambah Staf** / **Edit Staf** yang memungkinkan satu akun login
+  ditugaskan ke beberapa cabang sekaligus.
+
+**Kegunaan**
+
+- Owner grup hotel cukup membuat **satu akun** untuk staf yang bekerja di beberapa cabang (mis. staf
+  front office yang berpindah shift antar hotel), tanpa membuat email kedua.
+- Peran tiap cabang tetap mengikuti struktur peran cabang tersebut, sehingga staf bisa menjadi
+  `Front Office` di cabang A dan `Housekeeping` di cabang B.
+
+**Alur UX**
+
+1. Tab **Peran & Hak Akses → Tim / Staf** memuat `list_manageable_properties()` (viewer non-demo).
+2. **Bila hanya 1 properti dikelola**, form **+ Tambah Staf** tidak berubah sama sekali: Nama, Email,
+   Password, Role properti aktif. Tidak ada bagian Assign Cabang.
+3. **Bila 2 properti atau lebih**, muncul bagian **Assign Cabang** berisi checkbox per cabang. Cabang
+   aktif otomatis tercentang dan diberi badge **Aktif**.
+4. Memilih **Role** utama otomatis mencocokkan peran dengan **nama yang sama** di setiap cabang yang
+   dicentang. Bila sebuah cabang tidak punya peran dengan nama tersebut (peran kustom berbeda), muncul
+   dropdown **Peran di cabang ini** agar Owner bisa memilih sendiri.
+5. Submit memanggil server action `createStaffMember`: akun login dibuat/ditemukan **sekali** lewat
+   `SUPABASE_SERVICE_ROLE_KEY`, lalu `owner_upsert_branch_membership(...)` dipanggil untuk setiap cabang
+   yang dicentang. Toast sukses menyebut jumlah cabang, mis. `Staf berhasil ditambahkan ke 2 cabang.`
+6. Tombol **Edit Staf & Cabang** (muncul hanya saat 2+ cabang) membuka sheet edit: ubah nama, ubah peran
+   di cabang aktif, dan centang cabang tambahan. Server action `saveStaffBranches` menyimpan peran cabang
+   aktif lewat `owner_upsert_membership(...)` lalu menambahkan cabang lain lewat
+   `owner_upsert_branch_membership(...)`.
+
+**Relasi Data**
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `has_property_permission(p_property_id, p_permission)` | `boolean` | `stable`, `security definer`, `set search_path = public`. Membaca membership aktif + `roles.permissions` cabang tersebut (atau `roles.is_system_owner`). |
+| `list_manageable_properties()` | `property_id`, `name`, `city`, `is_current`, `roles` (jsonb `{id, name, is_system_owner}`) | Hanya cabang dengan `settings.manage`. Dipakai untuk checkbox cabang dan pencocokan peran. |
+| `owner_upsert_branch_membership(p_property_id, p_user_id, p_role_id, p_full_name, p_email, p_is_active)` | satu membership per cabang | Menolak `FORBIDDEN`, `ROLE_NOT_FOUND`, `CANNOT_DEACTIVATE_SELF`, `CANNOT_DEMOTE_SELF`; menjaga `staff` dan `user_active_property` seperti `owner_upsert_membership`. |
+| `property_memberships` | satu baris per (user, cabang) | Sumber kebenaran daftar tim tiap cabang. |
+| `staff` (legacy) | tetap satu baris per user | Disinkronkan RPC agar query v1.0–v1.12.0 tetap benar. |
+
+**Pengaruh ke Sistem & Laporan**
+
+- **Tidak ada perubahan pada modul operasional.** Staf yang ditugaskan ke cabang baru melihat cabang itu
+  di **Property Switcher** pada login berikutnya, dan semua laporan tetap per cabang.
+- **Peran tidak diwariskan antar cabang.** Setiap cabang menyimpan `roles` sendiri; itulah sebabnya UI
+  mencocokkan peran berdasarkan nama dan menyediakan dropdown per cabang.
+- **Tidak ada pencabutan akses lewat checkbox.** Menghapus centang tidak menonaktifkan membership —
+  pencabutan tetap lewat tombol **Nonaktifkan** di cabang tersebut, agar salah klik tidak memutus akses.
+- **Demo Mode** tidak memanggil `list_manageable_properties()`, sehingga bagian Assign Cabang tidak
+  muncul dan alur demo tetap identik dengan v1.12.0.
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -1021,7 +1139,8 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Tambah tagihan / catat pembayaran | `fo.actions` atau `finance` |
 | Verifikasi shift, settle OTA receivable | `finance.verify` atau `finance` |
 | Jalankan Night Audit | `night_audit` |
-| Kelola rate plan, meal plan, segmen, pajak, kamar, role | `settings.manage` |
+| Kelola rate plan, meal plan, segmen, pajak, kamar (tambah/ubah/hapus), role | `settings.manage` |
+| Tugaskan staf ke beberapa cabang sekaligus (Assign Cabang) | `settings.manage` di setiap cabang tujuan |
 | Tambah staf, ubah role staf, aktif/nonaktifkan staf (properti aktif) | `settings.manage` |
 | Force Check-Out & blacklist | `is_system_owner` atau `settings.manage` |
 
@@ -1029,10 +1148,13 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0017_multi_property_and_staff_management.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0018_multi_branch_staff_assign.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
 | Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |
+| Cabang yang dapat dikelola + peran per cabang (v1.12.1) | `src/lib/properties.ts` (`getManageableProperties`), RPC `list_manageable_properties()` |
+| CRUD kamar di Settings (v1.12.1) | `src/app/actions/settings.ts` (`updateRoom`, `deleteRoom`), `RoomSection` di `src/app/(app)/settings/settings-client.tsx` |
+| Assign Cabang staf (v1.12.1) | `src/app/actions/settings.ts` (`createStaffMember`, `saveStaffBranches`), `BranchAssignmentFields` di `src/app/(app)/settings/settings-client.tsx` |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |
 | Selector laporan & folio | `src/lib/selectors.ts` |
