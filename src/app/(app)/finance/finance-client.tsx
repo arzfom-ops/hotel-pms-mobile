@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import {
   ArrowRight,
   Banknote,
   CalendarDays,
   CheckCircle2,
   Clock3,
+  FileText,
   Landmark,
   Lock,
   LockKeyhole,
@@ -21,7 +21,7 @@ import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, Field, SectionTitle } from "@/components/ui/primitives";
-import { inputClass, primaryButton } from "@/components/styles";
+import { inputClass, primaryButton, smallButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
 import { formatDate, formatDateTime, formatIDR, formatTime, shiftTypeLabel } from "@/lib/format";
 import type { FinanceData, Shift } from "@/lib/types";
@@ -29,6 +29,7 @@ import { recordHangingPayment, settleReceivable, verifyShift } from "@/app/actio
 import { NightAuditPanel } from "./night-audit-panel";
 import { CloseShiftSheet } from "@/components/finance/close-shift-sheet";
 import { OpenShiftSheet } from "@/components/finance/open-shift-sheet";
+import { ShiftReportSheet } from "@/components/finance/shift-report-sheet";
 import { ShiftSummaryButton } from "@/components/finance/shift-summary-button";
 
 type Tab = "shift" | "ota" | "hanging" | "night";
@@ -42,6 +43,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const [verifyTarget, setVerifyTarget] = useState<Shift | null>(null);
   const [openShiftOpen, setOpenShiftOpen] = useState(false);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [reportShift, setReportShift] = useState<Shift | null>(null);
 
   const canVerify = can(data.permissions, "finance.verify");
   const activeReference = data.activeShiftCashReference;
@@ -300,6 +302,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                       staffNames={data.staffNames}
                       propertyName={data.propertyName}
                       onVerify={() => setVerifyTarget(shift)}
+                      onReport={() => setReportShift(shift)}
                     />
                   ))}
                 </div>
@@ -690,6 +693,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                     staffNames={data.staffNames}
                     propertyName={data.propertyName}
                     onVerify={() => setVerifyTarget(shift)}
+                    onReport={() => setReportShift(shift)}
                   />
                 ))}
               </div>
@@ -858,6 +862,13 @@ export function FinanceClient({ data }: { data: FinanceData }) {
         <NightAuditPanel data={data} />
       ) : null}
       </div>
+
+      <ShiftReportSheet
+        open={reportShift !== null}
+        onClose={() => setReportShift(null)}
+        shiftId={reportShift?.id ?? ""}
+        subtitle={reportShift ? `${shiftTypeLabel(reportShift.shift_type)} • ${data.propertyName}` : undefined}
+      />
 
       <OpenShiftSheet
         open={openShiftOpen}
@@ -1046,12 +1057,14 @@ function ShiftAuditCard({
   staffNames,
   propertyName,
   onVerify,
+  onReport,
 }: {
   shift: Shift;
   canVerify: boolean;
   staffNames: Record<string, string>;
   propertyName: string;
   onVerify: () => void;
+  onReport: () => void;
 }) {
   const pending = shift.status === "PENDING_VERIFICATION";
   const verified = shift.status === "VERIFIED";
@@ -1129,16 +1142,16 @@ function ShiftAuditCard({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-container-low px-2 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low px-2 py-1.5">
         <span className="hidden min-w-0 truncate text-label-sm text-on-surface-variant sm:block">
           Ringkasan serah terima siap dibagikan
         </span>
-        <ShiftSummaryButton
-          shift={shift}
-          propertyName={propertyName}
-          staffName={staff}
-          className="ml-auto"
-        />
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" onClick={onReport} className={`${smallButton} whitespace-nowrap`}>
+            <FileText className="h-3.5 w-3.5 text-primary" strokeWidth={1.9} /> Report Shift
+          </button>
+          <ShiftSummaryButton shift={shift} propertyName={propertyName} staffName={staff} />
+        </div>
       </div>
 
       {shift.closing_notes ? (
@@ -1166,13 +1179,14 @@ function ShiftAuditCard({
               <Lock className="h-3.5 w-3.5" /> Menunggu verifikasi Finance
             </p>
           )}
-          <Link
-            href="/reports?module=revenue"
-            aria-label="Rincian folio"
+          <button
+            type="button"
+            onClick={onReport}
+            aria-label="Report Shift"
             className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-surface-container text-on-surface-variant"
           >
             <ReceiptText className="h-5 w-5" strokeWidth={1.8} />
-          </Link>
+          </button>
         </div>
       ) : verified ? (
         <div className="flex items-center justify-between gap-2 pt-1 text-on-surface-variant">

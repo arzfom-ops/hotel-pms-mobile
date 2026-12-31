@@ -292,6 +292,56 @@ export interface ShiftCashReference {
   paymentCount: number;
 }
 
+/** One payment row of a shift, resolved for the Income Audit report. */
+export interface ShiftReportTransaction {
+  id: string;
+  createdAt: string | null;
+  bookingCode: string;
+  roomNumber: string;
+  guestName: string;
+  method: string;
+  methodLabel: string;
+  reference: string;
+  amount: number;
+}
+
+export interface ShiftReportMethodTotal {
+  method: string;
+  label: string;
+  count: number;
+  subtotal: number;
+}
+
+export interface ShiftReportReconciliation {
+  cashFloat: number;
+  systemCashSales: number;
+  expectedDrawerTotal: number;
+  actualCash: number | null;
+  targetDeposit: number;
+  variance: number | null;
+}
+
+/** Full cashier shift report consumed by `ShiftReportSheet` and its CSV export. */
+export interface ShiftReport {
+  shiftId: string;
+  propertyName: string;
+  propertyTimezone: string;
+  cashierName: string;
+  shiftLabel: string;
+  shiftType: ShiftType;
+  businessDate: string;
+  openedAt: string;
+  closedAt: string | null;
+  status: ShiftStatus;
+  notes: string | null;
+  auditNotes: string | null;
+  reconciliation: ShiftReportReconciliation;
+  methods: ShiftReportMethodTotal[];
+  transactions: ShiftReportTransaction[];
+  transactionCount: number;
+  transactionTotal: number;
+}
+
 export interface OtaReceivable {
   id: string;
   property_id: string;

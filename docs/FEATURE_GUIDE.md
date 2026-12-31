@@ -9,8 +9,8 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10.4**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
-Release v1.10.4 tidak menambah migrasi baru.
+Versi aplikasi: **v1.10.5**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Release v1.10.5 tidak menambah migrasi baru.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -156,9 +156,9 @@ reservations.segment
   lalu `computeCharges()` menambahkan service charge dan PB1 sesuai konfigurasi properti.
 - **Alokasi sarapan** dibatasi `≤ reservations.total_amount`. Nilai ini hanya memecah paket di
   laporan: `alokasi kamar = total_amount − breakfast_allocation`.
-- **Laporan Revenue** menampilkan tabel **Revenue by rate plan** dan kolom **Rate Plan** di VHP
-  Inclusive Split serta detail reservasi. Dengan begitu komposisi komersial tetap terlihat setelah
-  booking ditutup.
+- **Laporan Revenue** menampilkan tabel **Revenue by rate plan** dan kolom **Rate Plan** di tabel
+  **Room Revenue Breakdown** (nama baru v1.10.5, sebelumnya *VHP Inclusive Split*) serta detail
+  reservasi. Dengan begitu komposisi komersial tetap terlihat setelah booking ditutup.
 - **Folio, Invoice, dan Kwitansi/WhatsApp** menampilkan `Rate Plan` di samping `Meal Plan` dan
   `Segmen`.
 - **Night Audit** tetap memakai formula revenue split v1.3: pendapatan kamar Nett dan pendapatan
@@ -210,6 +210,10 @@ reservations.segment
    - **Simpan & Check-In ⚡** → hanya aktif untuk kamar `CLEAN` hari ini; setelah tersimpan, folio
      membuka gerbang tanda tangan.
 5. Setelah tersimpan, pengguna diarahkan ke `/reservations/[id]`.
+
+Sejak v1.10.5 header modal hanya menampilkan **Reservasi Baru** (badge hijau **VHP** dihapus) dan blok
+**Detail Menginap & Kamar** tidak lagi memuat subtitle *Anti-overlap otomatis*; aturan anti-overlap
+tetap berjalan di server saat kamar dipilih dan reservasi disimpan.
 
 **Check-In & Tanda Tangan (`/reservations/[id]`)**:
 
@@ -395,6 +399,8 @@ Alur UX:
 - **Non-cash tetap terpantau**: QRIS, Transfer, dan EDC dihitung per shift walau tidak masuk laci.
 - **Hitung per pecahan** mengurangi salah hitung manual.
 - **Bukti setoran**: ringkasan shift dapat disalin ke WhatsApp untuk handover.
+- **Bukti audit pendapatan (v1.10.5)**: **Cashier Shift Report — Income Audit** menampilkan seluruh
+  transaksi shift, dapat dicetak (A4/A5) dan diekspor ke CSV/Excel untuk arsip Finance.
 
 ### 4.3 Alur UX
 
@@ -407,11 +413,15 @@ Alur UX:
    - Tinggal di laci (modal)
    - Masuk amplop setoran
 4. Kasir dapat memakai **Hitung per Pecahan**; hasilnya tercermin ke total.
+   Sebelum menutup, tombol **Lihat Rincian Transaksi / Report Shift** membuka laporan shift lengkap
+   (semua transaksi shift aktif) yang bisa dicek, dicetak, atau diekspor ke CSV/Excel.
 5. **Tutup Shift & Setor ke Finance**: sistem menyimpan `actual_cash`, `expected_cash`,
    `variance`, `cash_drop`, `denominations`, dan catatan. Status menjadi
    `PENDING_VERIFICATION`.
 6. Finance membuka `/finance` → **Verifikasi**: memeriksa selisih, menulis catatan audit, lalu
    status menjadi `VERIFIED`.
+7. Setiap kartu shift `PENDING_VERIFICATION` dan `VERIFIED` punya tombol **Report Shift** (ikon
+   kwitansi juga membuka laporan yang sama) untuk review Income Audit, cetak, dan ekspor CSV.
 
 ### 4.4 Relasi Data
 
@@ -441,6 +451,68 @@ payments (shift_id, method, amount, business_date, folio_window)
   actual, variance, status).
 - **Night Audit** menyimpan `cashier_summary` per metode pembayaran untuk hari bisnis tersebut.
 - **Posting Date Lock** melindungi baris pembayaran yang sudah masuk shift terverifikasi.
+- **Report Shift (v1.10.5)** adalah proyeksi baca-saja dari `shifts` + `payments`; laporan tidak
+  menulis apa pun, sehingga tutup shift, verifikasi, dan lock tidak berubah.
+
+---
+
+### 4.6 Cashier Shift Report — Income Audit (Print & CSV/Excel, v1.10.5)
+
+**Arti & Definisi**
+
+- **Cashier Shift Report** = dokumen baca-saja per shift yang dipakai Income Audit / Supervisor
+  untuk mencocokkan uang laci, rekap metode pembayaran, dan seluruh transaksi shift.
+- **`ShiftReport`** = objek data dari `getShiftReport(shiftId)` (`src/lib/data.ts`) berisi metadata
+  shift, rekonsiliasi kas, rekap metode, dan daftar transaksi.
+- **Rekap metode** selalu menampilkan `CASH`, `QRIS`, `TRANSFER`, dan `EDC`; metode lain yang dipakai
+  pada shift tersebut (mis. `DEPOSIT`, `OTA_COLLECT`) ikut ditambahkan.
+
+**Kegunaan**
+
+- **Kasir** memeriksa seluruh transaksi shift aktif sebelum menekan **Tutup Shift** — tidak ada
+  kejutan pada angka sistem.
+- **Income Audit / Supervisor** punya satu dokumen untuk review, cetak/PDF, dan arsip CSV/Excel pada
+  shift `PENDING_VERIFICATION` maupun `VERIFIED`.
+- **Print-ready**: blok tanda tangan manual **Kasir / Front Office** dan
+  **Income Audit / Supervisor** tercetak bersama laporan.
+
+**Alur UX**
+
+1. **Dari Tutup Shift**: tombol **Lihat Rincian Transaksi / Report Shift** di sheet tutup shift
+   membuka `ShiftReportSheet` untuk shift aktif.
+2. **Dari `/finance`**: tombol **Report Shift** (atau ikon kwitansi) pada kartu shift
+   `PENDING_VERIFICATION` / `VERIFIED` membuka sheet yang sama.
+3. Sheet menampilkan: header properti + **CASHIER SHIFT REPORT — INCOME AUDIT** + metadata shift dan
+   status; **Ringkasan Rekonsiliasi Kas Tunai**; **Rekap per Metode Pembayaran**;
+   **Tabel Rincian Transaksi Shift Ini** (Jam, Kode Booking & Kamar, Tamu, Metode,
+   Referensi/Catatan, Nominal) dengan empty state bila 0 transaksi; dan blok tanda tangan.
+4. **Cetak / Simpan PDF** memanggil `window.print()`; `@media print` di `src/app/globals.css`
+   hanya menampilkan `#shift-report-print`, sehingga laporan tercetak bersih di A4/A5.
+5. **Export CSV / Excel** mengunduh `shift-report-<business_date>-<kasir>.csv` dengan **UTF-8 BOM**
+   (`\uFEFF`) agar Excel membaca karakter Indonesia dan nominal dengan benar. Isi berkas: header
+   ringkasan shift, rekonsiliasi kas, rekap metode, tabel transaksi, dan baris tanda tangan.
+
+**Relasi Data**
+
+```
+shifts (metadata + snapshot rekonsiliasi)
+   │ 1..n  payments.shift_id
+   ▼
+reservations ──▶ guests (nama tamu) / rooms (nomor kamar)
+```
+
+- Shift tertutup memakai `expected_cash` yang tersimpan saat tutup shift, sehingga laporan cocok
+  dengan angka yang diverifikasi Finance. Shift `OPEN` menghitung pemasukan tunai dari pembayaran
+  `CASH` pada shift tersebut.
+- `target_deposit` = `cash_drop` untuk shift tertutup, dan = pemasukan tunai sistem untuk shift aktif.
+
+**Pengaruh ke Sistem & Laporan**
+
+- **Tidak menulis data**: `getShiftReportAction` hanya membaca; tutup shift, verifikasi, posting date
+  lock, dan Night Audit tidak berubah.
+- **Izin**: sistem owner, `fo.actions`, atau modul `finance` (demo mode diizinkan). Tanpa izin, sheet
+  menampilkan pesan izin/shift tidak ditemukan.
+- **Tidak ada migrasi**: laporan adalah proyeksi `shifts` + `payments`.
 
 ---
 
@@ -702,6 +774,8 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |
 | Registration Card (TTD digital + house rules) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` |
+| Cashier Shift Report (Income Audit, print + CSV) | `src/components/finance/shift-report-sheet.tsx`, `src/lib/shift-report-csv.ts` |
+| Loader & server action report shift | `src/lib/data.ts` (`getShiftReport`), `src/app/actions/finance.ts` (`getShiftReportAction`) |
 | CSS print dokumen (`@media print`) | `src/app/globals.css` |
 | Today dashboard & tab deep link | `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashboard/dashboard-client.tsx` |
 | Toast notifikasi (Check-Out) | `src/components/ui/toast.tsx` |

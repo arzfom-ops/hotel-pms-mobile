@@ -38,11 +38,13 @@ import type {
   SettingsData,
   Shift,
   ShiftCashReference,
+  ShiftReport,
+  ShiftReportTransaction,
   StaffMember,
 } from "./types";
 import type { DashboardFilters } from "./selectors";
 import type { Viewer } from "./auth";
-import { buildShiftCashReference } from "./shift";
+import { buildShiftCashReference, buildShiftReport, paymentMethodLabel } from "./shift";
 import type { ShiftQuickAccess } from "./shift";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
@@ -322,6 +324,148 @@ export async function getShiftCashReference(
     shift as Pick<Shift, "id" | "cash_float" | "opening_cash">,
     (payments ?? []) as Pick<Payment, "method" | "amount">[],
   );
+}
+
+function shiftReportTransaction(
+  payment: Payment,
+  context: { bookingCode?: string | null; roomNumber?: string | null; guestName?: string | null },
+): ShiftReportTransaction {
+  const reference = [payment.reference, payment.notes].filter(Boolean).join(" • ");
+  const createdAt =
+    payment.created_at && !Number.isNaN(new Date(payment.created_at).getTime())
+      ? payment.created_at
+      : null;
+  return {
+    id: payment.id,
+    createdAt,
+    bookingCode: context.bookingCode || "—",
+    roomNumber: context.roomNumber || "—",
+    guestName: context.guestName || "Guest",
+    method: payment.method,
+    methodLabel: paymentMethodLabel(payment.method),
+    reference: reference || "—",
+    amount: Number(payment.amount) || 0,
+  };
+}
+
+// Income Audit report: one shift, its drawer reconciliation, and every payment
+// the cashier took during that shift (chronological, with guest context).
+export async function getShiftReport(viewer: Viewer, shiftId: string): Promise<ShiftReport | null> {
+  if (!shiftId) return null;
+
+  if (viewer.isDemo || !isSupabaseConfigured()) {
+    const dataset = demoDataset();
+    const shift = dataset.shifts.find((item) => item.id === shiftId);
+    if (!shift) return null;
+    const cashierName = shift.opened_by
+      ? dataset.staff.find((member) => member.id === shift.opened_by)?.full_name ??
+        dataset.currentStaff.full_name
+      : dataset.currentStaff.full_name;
+    const transactions = dataset.payments
+      .filter((payment) => payment.shift_id === shift.id)
+      .map((payment) => {
+        const reservation = payment.reservation_id
+          ? dataset.reservations.find((item) => item.id === payment.reservation_id)
+          : undefined;
+        return shiftReportTransaction(payment, {
+          bookingCode: reservation?.code,
+          roomNumber: reservation?.room_id
+            ? dataset.rooms.find((room) => room.id === reservation.room_id)?.room_number
+            : null,
+          guestName: reservation
+            ? dataset.guests.find((guest) => guest.id === reservation.guest_id)?.full_name
+            : null,
+        });
+      });
+    return buildShiftReport({
+      propertyName: dataset.property.name,
+      propertyTimezone: dataset.property.timezone,
+      shift,
+      cashierName,
+      transactions,
+    });
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data: shiftRow } = await supabase
+    .from("shifts")
+    .select("*")
+    .eq("id", shiftId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!shiftRow) return null;
+  const shift = shiftRow as Shift;
+
+  const { data: paymentRows } = await supabase
+    .from("payments")
+    .select(PAYMENT_COLUMNS)
+    .eq("property_id", viewer.property.id)
+    .eq("shift_id", shift.id)
+    .order("created_at", { ascending: true });
+  const payments = (paymentRows ?? []) as unknown as Payment[];
+
+  let cashierName = viewer.staff.full_name;
+  if (shift.opened_by && shift.opened_by !== viewer.staff.id) {
+    const { data: cashier } = await supabase
+      .from("staff")
+      .select("full_name")
+      .eq("id", shift.opened_by)
+      .maybeSingle();
+    if (cashier?.full_name) cashierName = cashier.full_name as string;
+  }
+
+  const reservationIds = [
+    ...new Set(payments.map((payment) => payment.reservation_id).filter((id): id is string => Boolean(id))),
+  ];
+  const { data: reservationRows } = reservationIds.length
+    ? await supabase.from("reservations").select("id, code, room_id, guest_id").in("id", reservationIds)
+    : { data: [] as Pick<Reservation, "id" | "code" | "room_id" | "guest_id">[] };
+  const reservations = (reservationRows ?? []) as Pick<
+    Reservation,
+    "id" | "code" | "room_id" | "guest_id"
+  >[];
+
+  const roomIds = [
+    ...new Set(
+      reservations.map((reservation) => reservation.room_id).filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const guestIds = [
+    ...new Set(
+      reservations.map((reservation) => reservation.guest_id).filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const [roomResult, guestResult] = await Promise.all([
+    roomIds.length
+      ? supabase.from("rooms").select("id, room_number").in("id", roomIds)
+      : Promise.resolve({ data: [] as Pick<Room, "id" | "room_number">[] }),
+    guestIds.length
+      ? supabase.from("guests").select("id, full_name").in("id", guestIds)
+      : Promise.resolve({ data: [] as Pick<Guest, "id" | "full_name">[] }),
+  ]);
+  const rooms = (roomResult.data ?? []) as Pick<Room, "id" | "room_number">[];
+  const guests = (guestResult.data ?? []) as Pick<Guest, "id" | "full_name">[];
+
+  const reservationsById = new Map(reservations.map((reservation) => [reservation.id, reservation]));
+  const roomNumbers = new Map(rooms.map((room) => [room.id, room.room_number]));
+  const guestNames = new Map(guests.map((guest) => [guest.id, guest.full_name]));
+
+  const transactions = payments.map((payment) => {
+    const reservation = payment.reservation_id ? reservationsById.get(payment.reservation_id) : undefined;
+    return shiftReportTransaction(payment, {
+      bookingCode: reservation?.code,
+      roomNumber: reservation?.room_id ? roomNumbers.get(reservation.room_id) : null,
+      guestName: reservation ? guestNames.get(reservation.guest_id) : null,
+    });
+  });
+
+  return buildShiftReport({
+    propertyName: viewer.property.name,
+    propertyTimezone: viewer.property.timezone,
+    shift,
+    cashierName,
+    transactions,
+  });
 }
 
 export async function getSettings(viewer: Viewer): Promise<SettingsData> {

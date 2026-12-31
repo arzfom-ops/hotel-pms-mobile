@@ -3,11 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { addDays, detectShiftType, formatDate, formatIDR, todayInTz } from "@/lib/format";
 import { getViewer } from "@/lib/auth";
-import { getShiftCashReference } from "@/lib/data";
+import { getShiftCashReference, getShiftReport } from "@/lib/data";
 import { can } from "@/lib/permissions";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { buildShiftCashReference } from "@/lib/shift";
-import type { Shift, ShiftCashReference, ShiftType } from "@/lib/types";
+import type { Shift, ShiftCashReference, ShiftReport, ShiftType } from "@/lib/types";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
 
 const SHIFT_TYPES: ShiftType[] = ["MORNING", "AFTERNOON", "NIGHT", "LONG_SHIFT"];
@@ -37,6 +37,20 @@ export async function getShiftCashReferenceAction(shiftId: string): Promise<Shif
     return null;
   }
   return getShiftCashReference(viewer, shiftId || undefined);
+}
+
+export async function getShiftReportAction(shiftId: string): Promise<ShiftReport | null> {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  if (
+    !viewer.isDemo &&
+    !viewer.role.is_system_owner &&
+    !can(viewer.permissions, "fo.actions") &&
+    !can(viewer.permissions, "finance")
+  ) {
+    return null;
+  }
+  return getShiftReport(viewer, shiftId);
 }
 
 export async function runNightAudit(_prev: ActionState, _formData: FormData): Promise<ActionState> {

@@ -877,7 +877,7 @@ export function createDemoDataset(): Dataset {
         received_by: "staff-owner",
         folio_window: "A",
         business_date: (reservation.checked_in_at ?? reservation.check_in).slice(0, 10),
-        created_at: `${reservation.checked_in_at ?? reservation.check_in}T05:00:00.000Z`,
+        created_at: `${(reservation.checked_in_at ?? reservation.check_in).slice(0, 10)}T05:00:00.000Z`,
       });
     }
   }
