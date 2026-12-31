@@ -13,6 +13,9 @@ import type {
   FolioWindowSummary,
   Guest,
   GuestSegment,
+  HousekeepingReadinessRow,
+  HousekeepingStaffRow,
+  HousekeepingSummary,
   MoveTargetRoom,
   NightAuditChecklist,
   Payment,
@@ -665,6 +668,117 @@ function buildSegmentSummary(
     }));
 }
 
+const OOO_NOTE_PATTERN = /\b(ooo|out\s+of\s+order)\b/i;
+
+const percent = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+
+/**
+ * Operational housekeeping blocks (v1.10.4): staff productivity, room readiness
+ * per floor/category, and the OOO incident list. Read-only over `housekeeping_logs`,
+ * `rooms`, `room_types`, and `staff` — no migration, no new table.
+ */
+export function buildHousekeepingSummary(
+  dataset: Dataset,
+  from: string,
+  to: string,
+): HousekeepingSummary {
+  const timezone = dataset.property.timezone;
+  const logs = dataset.housekeeping.filter((log) => {
+    const day = localDateOf(log.started_at, timezone);
+    return day >= from && day <= to;
+  });
+
+  const staffMap = new Map<string, HousekeepingStaffRow>();
+  for (const log of logs) {
+    const key = log.staff_id ?? "unassigned";
+    const row = staffMap.get(key) ?? {
+      staffId: log.staff_id,
+      staffName: dataset.staff.find((member) => member.id === log.staff_id)?.full_name ?? "Tanpa staf",
+      roomsCleaned: 0,
+      // housekeeping_logs stores no separate inspection action, so inspected stays 0.
+      roomsInspected: 0,
+      share: 0,
+    };
+    if (log.completed_at) row.roomsCleaned += 1;
+    staffMap.set(key, row);
+  }
+  const cleanedTotal = sum([...staffMap.values()].map((row) => row.roomsCleaned));
+  const staff = [...staffMap.values()]
+    .map((row) => ({ ...row, share: percent(row.roomsCleaned, cleanedTotal) }))
+    .sort((a, b) => b.roomsCleaned - a.roomsCleaned || a.staffName.localeCompare(b.staffName));
+
+  const readinessOf = (groupOf: (room: Room) => { key: string; label: string; order: number }) => {
+    const groups = new Map<string, HousekeepingReadinessRow & { order: number }>();
+    for (const room of dataset.rooms) {
+      const { key, label, order } = groupOf(room);
+      const row = groups.get(key) ?? { key, label, order, total: 0, clean: 0, dirty: 0, ooo: 0, readyPct: 0 };
+      row.total += 1;
+      if (room.status === "CLEAN") row.clean += 1;
+      else if (room.status === "DIRTY" || room.status === "CLEANING") row.dirty += 1;
+      else if (room.status === "OUT_OF_ORDER") row.ooo += 1;
+      groups.set(key, row);
+    }
+    return [...groups.values()]
+      .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label))
+      .map((row) => ({
+        key: row.key,
+        label: row.label,
+        total: row.total,
+        clean: row.clean,
+        dirty: row.dirty,
+        ooo: row.ooo,
+        readyPct: percent(row.clean, row.total - row.ooo),
+      }));
+  };
+
+  const oooLogs = logs.filter((log) => log.notes !== null && OOO_NOTE_PATTERN.test(log.notes));
+  const oooRooms = new Map<string, Room>();
+  for (const room of dataset.rooms) {
+    if (room.status === "OUT_OF_ORDER") oooRooms.set(room.id, room);
+  }
+  for (const log of oooLogs) {
+    const room = dataset.rooms.find((item) => item.id === log.room_id);
+    if (room) oooRooms.set(room.id, room);
+  }
+  const ooo = [...oooRooms.values()]
+    .map((room) => {
+      const roomLogs = oooLogs
+        .filter((log) => log.room_id === room.id)
+        .sort((a, b) => b.started_at.localeCompare(a.started_at));
+      const active = room.status === "OUT_OF_ORDER";
+      return {
+        roomId: room.id,
+        roomNumber: room.room_number,
+        roomTypeName: dataset.roomTypes.find((type) => type.id === room.room_type_id)?.name ?? "—",
+        active,
+        reason: roomLogs[0]?.notes ?? room.ooo_reason ?? room.notes ?? "—",
+        frequency: roomLogs.length || (active ? 1 : 0),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.active) - Number(a.active) ||
+        b.frequency - a.frequency ||
+        a.roomNumber.localeCompare(b.roomNumber, "id", { numeric: true }),
+    );
+
+  return {
+    staff,
+    readiness: {
+      byFloor: readinessOf((room) => ({ key: `floor-${room.floor}`, label: `Lantai ${room.floor}`, order: room.floor })),
+      byType: readinessOf((room) => {
+        const index = dataset.roomTypes.findIndex((type) => type.id === room.room_type_id);
+        return {
+          key: `type-${room.room_type_id}`,
+          label: dataset.roomTypes[index]?.name ?? "Tanpa Kategori",
+          order: index === -1 ? dataset.roomTypes.length : index,
+        };
+      }),
+    },
+    ooo,
+  };
+}
+
 export function buildReport(
   dataset: Dataset,
   module: ReportModule,
@@ -1032,16 +1146,6 @@ export function buildReport(
   const durations = completed.map((log) => log.duration_minutes ?? 0);
   const average = durations.length ? sum(durations) / durations.length : 0;
 
-  const byStaff = new Map<string, { rooms: number; minutes: number }>();
-  for (const log of completed) {
-    const staffMember = dataset.staff.find((member) => member.id === log.staff_id);
-    const key = staffMember?.full_name ?? "Unassigned";
-    const entry = byStaff.get(key) ?? { rooms: 0, minutes: 0 };
-    entry.rooms += 1;
-    entry.minutes += log.duration_minutes ?? 0;
-    byStaff.set(key, entry);
-  }
-
   const oooRooms = dataset.rooms.filter((room) => room.status === "OUT_OF_ORDER");
 
   return {
@@ -1056,15 +1160,6 @@ export function buildReport(
     ],
     tables: [
       {
-        title: "Staff performance",
-        columns: ["Staff", "Rooms cleaned", "Avg duration"],
-        rows: [...byStaff.entries()].map(([name, entry]) => [
-          name,
-          formatNumber(entry.rooms),
-          `${formatNumber(entry.rooms ? entry.minutes / entry.rooms : 0, 1)} min`,
-        ]),
-      },
-      {
         title: "Cleaning log",
         columns: ["Room", "Staff", "Started", "Duration", "Notes"],
         rows: logs.map((log) => [
@@ -1076,20 +1171,15 @@ export function buildReport(
         ]),
       },
       {
-        title: "Out of order & notes",
-        columns: ["Room", "Status", "Reason / notes"],
-        rows: [
-          ...oooRooms.map((room) => [room.room_number, "OUT_OF_ORDER", room.ooo_reason ?? "—"]),
-          ...dataset.rooms
-            .filter((room) => room.status !== "OUT_OF_ORDER" && room.notes)
-            .map((room) => [room.room_number, room.status, room.notes ?? "—"]),
-        ],
+        title: "Room notes",
+        columns: ["Room", "Status", "Notes"],
+        rows: dataset.rooms
+          .filter((room) => room.status !== "OUT_OF_ORDER" && room.notes)
+          .map((room) => [room.room_number, room.status, room.notes ?? "—"]),
       },
     ],
-    segmentSummary: buildSegmentSummary(
-      dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
-      from,
-      to,
-    ),
+    // Market segment & net revenue are commercial reporting; housekeeping only
+    // carries operational blocks (v1.10.4).
+    housekeeping: buildHousekeepingSummary(dataset, from, to),
   };
 }

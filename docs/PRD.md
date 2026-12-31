@@ -212,7 +212,7 @@ with Friday/Saturday weekend highlighting and 1-click quick booking.
 | 28 | **Seven market segments** | `reservations.segment` accepts `WALK_IN`, `INDIVIDUAL`, `CORPORATE`, `GOVERNMENT`, `OTA`, `TRAVEL_AGENT`, and `VIP`. The segment control uses clear Indonesian labels: **Walk-In (Tamu Langsung)**, **Individual (FIT Direct WA/Telp)**, **Corporate (Perusahaan Swasta)**, **Government (Pemerintah/BUMN)**, **OTA (Online Travel Agent)**, **Travel Agent (Biro Wisata)**, **VIP / Complimentary**. |
 | 29 | **Property segment configuration** | `properties.active_segments` (JSONB array) and `properties.default_segment` decide which segments appear in the Reservation Modal. The modal shows only active segments and pre-selects the property default. `OTA` additionally reveals and requires **Nama OTA** (Traveloka, Agoda, Tiket.com, Booking.com, …). |
 | 30 | **6-tab Settings** | `/settings` is reorganised into **Profil & Channel Manager**, **Segmen Pasar**, **Set Meal Plan**, **Pajak (PB1) & Service**, **Peran & Hak Akses**, and **Kamar & Kategori**. Mobile `< 1024px` uses horizontally scrollable pill tabs; desktop `>= 1024px` uses a sticky sidebar. |
-| 31 | **Market segment revenue analytics** | `/reports` adds a **Ringkasan per Segmen Pasar** section with reservation count, room nights, total revenue (Nett), and share (%) for the selected date range. CSV exports include `segment` and `ota_name` columns plus the segment summary block. |
+| 31 | **Market segment revenue analytics** | `/reports` adds a **Ringkasan per Segmen Pasar** section with reservation count, room nights, total revenue (Nett), and share (%) for the selected date range. CSV exports include `segment` and `ota_name` columns plus the segment summary block. *(v1.10.4: commercial tabs only — Occupancy, Revenue, OTA Receivables, Tax; the Housekeeping tab is operational and hides it.)* |
 | 32 | **7-day room forecast** | `/rooms` gains a **Forecast (7 Hari)** tab beside **Denah Kamar**. It shows seven consecutive days from `current_business_date`, with `< 7 Hari`, **Hari Ini**, `7 Hari >`, and a date picker. **Friday (Jumat)** and **Saturday (Sabtu)** columns are highlighted with a subtle accent and a **Weekend** badge. |
 | 33 | **Anti-overbooking availability** | The forecast counts availability by `room_type_id`, including **Unassigned** reservations (`room_id IS NULL`). Each cell shows the bold available count colour-coded green (≥ 3), amber (1–2), red (0 / Penuh) plus a `booked/sellable` subtitle. The **Total Hotel** row shows total available rooms and occupancy % per day. Clicking an available cell opens the Reservation Modal pre-filled with that date, the next day, and the clicked room type. |
 
@@ -867,7 +867,7 @@ invoice is still the browser's Print → Save as PDF and WhatsApp is still a cop
 history/notification centre, no automatic toast on Force Check-Out (that path moves the balance to
 Finance → Tagihan Gantung and stays on the folio), and no change to the check-out lock or Night Audit.
 
-### v1.10.3 — Manual Signature on Folio Print Bill + Printable Guest Registration Card (Current Release)
+### v1.10.3 — Manual Signature on Folio Print Bill + Printable Guest Registration Card (Previous Release)
 
 Release v1.10.3 separates the two printed documents of a stay. The **Folio Print Bill / Invoice** is a
 financial document and no longer carries the guest's digital check-in signature image; it keeps a clean
@@ -890,6 +890,33 @@ Implementation lives in `src/app/(app)/reservations/[id]/invoice-sheet.tsx`,
 `guest-signatures` policies, no server-side PDF generation (still browser Print → Save as PDF), no
 signature re-capture or deletion after check-in, no multi-guest signature rows, and no change to the
 check-in signature gate, folio math, shift reconciliation, or Night Audit.
+
+### v1.10.4 — Housekeeping Performance Report Revamp (Current Release)
+
+Release v1.10.4 turns **Reports → Housekeeping Performance** into a pure operations report. The
+**Ringkasan per Segmen Pasar** block is removed from that tab (market segment and Nett revenue are
+commercial reporting and stay untouched on Occupancy, Revenue, OTA Receivables, and Tax), and three
+purpose-built blocks replace the generic table treatment: **staff productivity**, **room readiness per
+floor or per room category**, and an adaptive **Out of Order / incident** card. No schema migration is
+required and every v1.0–v1.10.3 behaviour is unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 91 | **Segment summary removed from Housekeeping** | `buildReport()` no longer returns `segmentSummary` for `module === "housekeeping"`, so the segment card, its print section, and the CSV segment block disappear from that tab only. The Revenue/occupancy/receivables/tax branches keep `buildSegmentSummary(...)` unchanged. |
+| 92 | **Produktivitas per Staf Housekeeping** | `buildHousekeepingSummary()` groups the period's `housekeeping_logs` per `staff_id`: **Staf** (full name), **Kamar Dibersihkan** (completed logs, i.e. the room transitioned back to `CLEAN`), **Kamar Diinspeksi** (`0` — the schema stores no separate inspection action, stated in a footnote), and **Porsi Beban Kerja (%)** with a compact horizontal progress bar. Sorted descending by rooms handled, with a **Total** footer row and an empty state when the range has no cleaning logs. |
+| 93 | **Kesiapan Kamar per Lantai / Tipe** | One card with a segmented **`Per Lantai`** / **`Per Tipe`** toggle in the header. Columns: **Lantai/Kategori**, **Total Kamar**, **Clean** (`CLEAN`), **Dirty** (`DIRTY` + `CLEANING`), **OOO**, and **% Siap Jual** = `clean / (total − OOO)` with a tone-aware progress bar (≥ 80% green, 50–79% primary, < 50% red). **Total** footer row included so bottlenecks are visible at a glance. |
+| 94 | **Ringkasan Kamar Out of Order (OOO)** | Lists rooms currently `OUT_OF_ORDER` plus rooms whose period logs mention `OOO` / `out of order`: **Kamar** (number + room type), **Status Saat Ini** (`OOO` badge vs `Sudah Kembali Aktif`), **Alasan / Catatan Kendala** (latest OOO log note → `rooms.ooo_reason` → `rooms.notes`), and **Frekuensi OOO** (incidents in the selected period). When there is nothing to report the whole card collapses into one compact green banner: `✓ Tidak ada kamar Out of Order pada periode ini`. |
+| 95 | **Parity across screen, print, and CSV** | The three blocks render on mobile (`< 1024px`) and desktop (`>= 1024px`), print through `PrintTable` sections in the print-only report, and export through the `Housekeeping Staff Productivity`, `Housekeeping Room Readiness by Floor/Type`, and `Housekeeping Out of Order & Incidents` CSV blocks. `Cleaning log` and the retitled `Room notes` detail tables stay below the cards. |
+
+Implementation lives in `src/lib/selectors.ts` (`buildHousekeepingSummary`, housekeeping branch of
+`buildReport`), `src/lib/types.ts` (`HousekeepingSummary`), `src/lib/csv.ts` (housekeeping CSV blocks),
+and `src/app/(app)/reports/reports-client.tsx` (`StaffProductivityCard`, `RoomReadinessCard`,
+`OutOfOrderCard`, `PrintTable`).
+
+**Non-goals for v1.10.4**: no schema migration, no new `INSPECTED` housekeeping action (the inspected
+column stays `0` until one exists), no OOO incident history table (incidents are derived from
+`housekeeping_logs.notes`), no per-staff target/quota configuration, no change to room status
+transitions, and no change to Revenue, Occupancy, Receivables, Tax, or the Night Audit.
 
 ---
 
@@ -1250,7 +1277,9 @@ stay only changes future nights; posted nights are never voided or duplicated.
   active; Peran & Hak Akses keeps the permission checklist including `night_audit`.
 - **Market segment analytics** — `/reports` renders **Ringkasan per Segmen Pasar** for the selected
   range with reservation count, room nights, revenue (Nett), and share (%). It is sorted by revenue
-  descending and sums to 100% across segments.
+  descending and sums to 100% across segments. Since v1.10.4 the block belongs to commercial reporting
+  (Occupancy, Revenue, OTA Receivables, Tax) and is no longer rendered on the operational Housekeeping
+  tab.
 - **CSV export** — reservation tables include `segment` and `ota_name`, and the export appends the
   Market Segment Summary block.
 - **Forecast navigation** — `/rooms` → **Forecast (7 Hari)** always shows seven consecutive days
@@ -1557,6 +1586,32 @@ Print-document split only; no schema change and no change to folio math, check-o
   in `src/app/globals.css`, so `window.print()` outputs the card alone.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
 
+### 4.19 Release v1.10.4 (Housekeeping Performance Report Revamp)
+
+Reports-only release; no schema change and no change to folio math, room status transitions, or Night
+Audit.
+
+- **Selector** — `src/lib/selectors.ts` gains `buildHousekeepingSummary(dataset, from, to)`, which
+  filters `housekeeping_logs` by the property-timezone calendar date and returns three pre-aggregated
+  blocks: `staff` (`staffId`, `staffName`, `roomsCleaned`, `roomsInspected`, `share`), `readiness`
+  (`byFloor` / `byType`, each row carrying `total`, `clean`, `dirty`, `ooo`, `readyPct`), and `ooo`
+  (`roomId`, `roomNumber`, `roomTypeName`, `active`, `reason`, `frequency`). The housekeeping branch of
+  `buildReport()` now returns `housekeeping: buildHousekeepingSummary(...)` and **no `segmentSummary`**;
+  its tables are `Cleaning log` and the retitled `Room notes` (non-OOO rooms with notes).
+- **Types** — `src/lib/types.ts` adds `HousekeepingStaffRow`, `HousekeepingReadinessRow`,
+  `HousekeepingOooRow`, `HousekeepingSummary`, and the optional `ReportData.housekeeping` field, so
+  every consumer stays type-safe without a second fetch.
+- **UI** — `reports-client.tsx` renders `StaffProductivityCard`, `RoomReadinessCard` (with the
+  `Per Lantai` / `Per Tipe` segmented toggle held in local state) and `OutOfOrderCard` for
+  `module === "housekeeping"` on both layouts; `report.tables` are no longer treated as a
+  composition breakdown for this module, so the generic `BreakdownCard` / `TableCard` treatment only
+  applies to the detail tables. `PrintTable` was extracted so the print-only report prints the same
+  blocks, and the OOO card returns the single green banner when `rows.length === 0`.
+- **CSV** — `reportToCsv()` appends `Housekeeping Staff Productivity`, `Housekeeping Room Readiness by
+  Floor`, `Housekeeping Room Readiness by Type`, and `Housekeeping Out of Order & Incidents`, so the
+  export keeps the staff totals that used to live in the removed `Staff performance` table.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1611,6 +1666,7 @@ Print-document split only; no schema change and no change to folio math, check-o
 | `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservations` (v1.7) | No new columns. `room_id`, `room_type_id`, `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount`, and `breakfast_allocation` are updated by the `move_room` RPC and the state-aware edit action; `folio_charges` are never rewritten. |
 | `reservations` (v1.9) | `signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`), `signature_token_expires_at` (`TIMESTAMPTZ`), plus partial index `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`. The token columns are single-use capability fields cleared by `complete_guest_signature`. |
+| `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---
 

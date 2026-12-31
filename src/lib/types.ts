@@ -709,6 +709,47 @@ export interface SegmentSummaryRow {
   share: number;
 }
 
+/** One housekeeping staff member's workload for the selected report range. */
+export interface HousekeepingStaffRow {
+  staffId: string | null;
+  staffName: string;
+  roomsCleaned: number;
+  roomsInspected: number;
+  /** Percentage of the period's cleaned rooms handled by this staff member. */
+  share: number;
+}
+
+/** Room readiness grouped by floor (`byFloor`) or by room category (`byType`). */
+export interface HousekeepingReadinessRow {
+  key: string;
+  label: string;
+  total: number;
+  clean: number;
+  dirty: number;
+  ooo: number;
+  /** Clean rooms over sellable rooms (total minus OOO). */
+  readyPct: number;
+}
+
+/** A room that is out of order now and/or was reported OOO during the range. */
+export interface HousekeepingOooRow {
+  roomId: string;
+  roomNumber: string;
+  roomTypeName: string;
+  active: boolean;
+  reason: string;
+  frequency: number;
+}
+
+export interface HousekeepingSummary {
+  staff: HousekeepingStaffRow[];
+  readiness: {
+    byFloor: HousekeepingReadinessRow[];
+    byType: HousekeepingReadinessRow[];
+  };
+  ooo: HousekeepingOooRow[];
+}
+
 export interface ReportData {
   module: ReportModule;
   from: string;
@@ -717,4 +758,6 @@ export interface ReportData {
   tables: ReportTable[];
   trend?: ReportTrendPoint[];
   segmentSummary?: SegmentSummaryRow[];
+  /** Operational housekeeping blocks, only populated for the housekeeping module. */
+  housekeeping?: HousekeepingSummary;
 }

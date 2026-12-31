@@ -45,6 +45,36 @@ export function reportToCsv(report: ReportData): string {
       );
     }
   }
+  if (report.housekeeping) {
+    const { staff, readiness, ooo } = report.housekeeping;
+    lines.push("");
+    lines.push("Housekeeping Staff Productivity");
+    lines.push(["Staff", "Rooms cleaned", "Rooms inspected", "Workload share (%)"].map(cell).join(","));
+    for (const row of staff) {
+      lines.push([row.staffName, row.roomsCleaned, row.roomsInspected, row.share].map(cell).join(","));
+    }
+    for (const [title, rows] of [
+      ["Housekeeping Room Readiness by Floor", readiness.byFloor],
+      ["Housekeeping Room Readiness by Type", readiness.byType],
+    ] as const) {
+      lines.push("");
+      lines.push(title);
+      lines.push(["Floor / Category", "Total rooms", "Clean", "Dirty", "OOO", "Ready to sell (%)"].map(cell).join(","));
+      for (const row of rows) {
+        lines.push([row.label, row.total, row.clean, row.dirty, row.ooo, row.readyPct].map(cell).join(","));
+      }
+    }
+    lines.push("");
+    lines.push("Housekeeping Out of Order & Incidents");
+    lines.push(["Room", "Room type", "Current status", "Reason / notes", "OOO count"].map(cell).join(","));
+    for (const row of ooo) {
+      lines.push(
+        [row.roomNumber, row.roomTypeName, row.active ? "OUT_OF_ORDER" : "ACTIVE", row.reason, row.frequency]
+          .map(cell)
+          .join(","),
+      );
+    }
+  }
   return `${lines.join("\n")}\n`;
 }
 

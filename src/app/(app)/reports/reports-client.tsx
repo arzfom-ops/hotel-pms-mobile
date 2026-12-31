@@ -18,6 +18,7 @@ import {
   Sparkles,
   Tags,
   TrendingUp,
+  Users,
   Wallet,
   Wrench,
 } from "lucide-react";
@@ -25,7 +26,14 @@ import {
 import { REPORT_MODULES } from "@/lib/csv";
 import { can } from "@/lib/permissions";
 import { addDays, formatDate, formatIDR, formatNumber } from "@/lib/format";
-import type { ReportData, ReportModule, ReportTable, SegmentSummaryRow } from "@/lib/types";
+import type {
+  HousekeepingOooRow,
+  HousekeepingSummary,
+  ReportData,
+  ReportModule,
+  ReportTable,
+  SegmentSummaryRow,
+} from "@/lib/types";
 
 const MODULE_ICONS: Record<ReportModule, [typeof Hotel, typeof Hotel, typeof Hotel, typeof Hotel]> = {
   occupancy: [Hotel, Wallet, TrendingUp, Sparkles],
@@ -63,6 +71,7 @@ export function ReportsClient({
   const [from, setFrom] = useState(report.from);
   const [to, setTo] = useState(report.to);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [readinessMode, setReadinessMode] = useState<"floor" | "type">("floor");
   const canExport = can(permissions, "reports.export");
 
   const activeModule = REPORT_MODULES.find((item) => item.key === report.module) ?? REPORT_MODULES[0];
@@ -86,8 +95,11 @@ export function ReportsClient({
   ];
   const activePreset = presets.find((preset) => preset.from === from && preset.to === to)?.label;
 
-  const breakdown = report.tables[0];
-  const detailTables = report.tables.slice(breakdown ? 1 : 0);
+  // Housekeeping renders its own operational blocks (v1.10.4), so the generic
+  // composition/detail table treatment does not apply to that module.
+  const housekeeping = report.housekeeping;
+  const breakdown = housekeeping ? undefined : report.tables[0];
+  const detailTables = breakdown ? report.tables.slice(1) : report.tables;
 
   return (
     <div className="pb-space-md">
@@ -277,6 +289,18 @@ export function ReportsClient({
             </div>
           ) : null}
         </div>
+
+        {housekeeping ? (
+          <>
+            <StaffProductivityCard rows={housekeeping.staff} />
+            <RoomReadinessCard
+              readiness={housekeeping.readiness}
+              mode={readinessMode}
+              onModeChange={setReadinessMode}
+            />
+            <OutOfOrderCard rows={housekeeping.ooo} />
+          </>
+        ) : null}
 
         {report.segmentSummary && report.segmentSummary.length > 0 ? (
           <SegmentSummaryCard rows={report.segmentSummary} />
@@ -506,6 +530,18 @@ export function ReportsClient({
         <BreakdownCard table={breakdown} label={report.module === "occupancy" ? "Komposisi Sumber Tamu" : breakdown.title} />
       ) : null}
 
+      {housekeeping ? (
+        <>
+          <StaffProductivityCard rows={housekeeping.staff} />
+          <RoomReadinessCard
+            readiness={housekeeping.readiness}
+            mode={readinessMode}
+            onModeChange={setReadinessMode}
+          />
+          <OutOfOrderCard rows={housekeeping.ooo} />
+        </>
+      ) : null}
+
       {report.segmentSummary && report.segmentSummary.length > 0 ? (
         <SegmentSummaryCard rows={report.segmentSummary} />
       ) : null}
@@ -561,32 +597,52 @@ export function ReportsClient({
           </section>
 
           {report.tables.map((table) => (
-            <section key={table.title}>
-              <h2 className="mb-1 text-sm font-bold uppercase">{table.title}</h2>
-              <table className="w-full border-collapse text-[10px]">
-                <thead>
-                  <tr className="border-b border-black text-left">
-                    {table.columns.map((column) => (
-                      <th key={column} className="py-1 pr-1 font-semibold">
-                        {column}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {table.rows.map((row, rowIndex) => (
-                    <tr key={rowIndex} className="border-b border-black/10">
-                      {row.map((cell, cellIndex) => (
-                        <td key={cellIndex} className="py-0.5 pr-1">
-                          {String(cell)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
+            <PrintTable key={table.title} title={table.title} columns={table.columns} rows={table.rows} />
           ))}
+
+          {housekeeping ? (
+            <>
+              <PrintTable
+                title="Produktivitas per Staf Housekeeping"
+                columns={["Staf", "Kamar Dibersihkan", "Kamar Diinspeksi", "Porsi Beban Kerja"]}
+                rows={[
+                  ...housekeeping.staff.map((row) => [
+                    row.staffName,
+                    formatNumber(row.roomsCleaned),
+                    formatNumber(row.roomsInspected),
+                    `${row.share.toFixed(1)}%`,
+                  ]),
+                  [
+                    "Total",
+                    formatNumber(housekeeping.staff.reduce((acc, row) => acc + row.roomsCleaned, 0)),
+                    formatNumber(housekeeping.staff.reduce((acc, row) => acc + row.roomsInspected, 0)),
+                    "100%",
+                  ],
+                ]}
+              />
+              <PrintTable
+                title="Kesiapan Kamar per Lantai"
+                columns={["Lantai", "Total Kamar", "Clean", "Dirty", "OOO", "% Siap Jual"]}
+                rows={readinessPrintRows(housekeeping.readiness.byFloor)}
+              />
+              <PrintTable
+                title="Kesiapan Kamar per Tipe"
+                columns={["Kategori", "Total Kamar", "Clean", "Dirty", "OOO", "% Siap Jual"]}
+                rows={readinessPrintRows(housekeeping.readiness.byType)}
+              />
+              <PrintTable
+                title="Kamar Out of Order (OOO)"
+                columns={["Kamar", "Tipe", "Status", "Alasan / Catatan", "Frekuensi OOO"]}
+                rows={housekeeping.ooo.map((row) => [
+                  row.roomNumber,
+                  row.roomTypeName,
+                  row.active ? "OOO" : "Sudah Kembali Aktif",
+                  row.reason,
+                  formatNumber(row.frequency),
+                ])}
+              />
+            </>
+          ) : null}
 
           {report.segmentSummary && report.segmentSummary.length > 0 ? (
             <section>
@@ -807,6 +863,329 @@ function TableCard({ table }: { table: ReportTable }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+function readinessTotals(rows: HousekeepingSummary["readiness"]["byFloor"]) {
+  const totals = rows.reduce(
+    (acc, row) => ({
+      total: acc.total + row.total,
+      clean: acc.clean + row.clean,
+      dirty: acc.dirty + row.dirty,
+      ooo: acc.ooo + row.ooo,
+    }),
+    { total: 0, clean: 0, dirty: 0, ooo: 0 },
+  );
+  const sellable = totals.total - totals.ooo;
+  return { ...totals, readyPct: sellable > 0 ? Math.round((totals.clean / sellable) * 1000) / 10 : 0 };
+}
+
+function readinessPrintRows(rows: HousekeepingSummary["readiness"]["byFloor"]): (string | number)[][] {
+  const totals = readinessTotals(rows);
+  return [
+    ...rows.map((row) => [row.label, row.total, row.clean, row.dirty, row.ooo, `${row.readyPct.toFixed(1)}%`]),
+    ["Total", totals.total, totals.clean, totals.dirty, totals.ooo, `${totals.readyPct.toFixed(1)}%`],
+  ];
+}
+
+const readyTone = (pct: number) =>
+  pct >= 80 ? "bg-secondary" : pct >= 50 ? "bg-primary-container" : "bg-error";
+
+function Bar({ value, tone }: { value: number; tone: string }) {
+  return (
+    <div className="h-2 w-16 overflow-hidden rounded-full bg-surface-container-high">
+      <div
+        className={`h-full rounded-full ${tone}`}
+        style={{ width: `${value > 0 ? Math.max(4, Math.min(100, value)) : 0}%` }}
+      />
+    </div>
+  );
+}
+
+function StaffProductivityCard({ rows }: { rows: HousekeepingSummary["staff"] }) {
+  const total = rows.reduce((acc, row) => acc + row.roomsCleaned, 0);
+  const inspected = rows.reduce((acc, row) => acc + row.roomsInspected, 0);
+
+  return (
+    <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-container px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Users className="h-4 w-4" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-headline-sm text-on-surface">Produktivitas per Staf Housekeeping</h3>
+            <p className="text-body-sm text-on-surface-variant">
+              {rows.length} staf • {formatNumber(total)} kamar selesai dibersihkan
+            </p>
+          </div>
+        </div>
+      </header>
+      {rows.length === 0 ? (
+        <p className="px-3.5 py-6 text-center text-body-sm text-on-surface-variant">
+          Tidak ada aktivitas housekeeping pada periode ini.
+        </p>
+      ) : (
+        <>
+          <div className="no-scrollbar overflow-x-auto">
+            <table className="min-w-full text-left text-body-sm">
+              <thead>
+                <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+                  <th className="whitespace-nowrap px-3 py-2 font-bold">Staf</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Kamar Dibersihkan</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Kamar Diinspeksi</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-bold">Porsi Beban Kerja</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-container">
+                {rows.map((row) => (
+                  <tr key={row.staffId ?? row.staffName}>
+                    <td className="whitespace-nowrap px-3 py-2 font-semibold text-on-surface">{row.staffName}</td>
+                    <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface">
+                      {formatNumber(row.roomsCleaned)}
+                    </td>
+                    <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface-variant">
+                      {formatNumber(row.roomsInspected)}
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <Bar value={row.share} tone="bg-primary-container" />
+                        <span className="tnum text-label-sm text-on-surface-variant">{row.share.toFixed(1)}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-surface-container-low text-label-sm font-bold text-on-surface">
+                  <td className="px-3 py-2">Total</td>
+                  <td className="tnum px-3 py-2 text-right">{formatNumber(total)}</td>
+                  <td className="tnum px-3 py-2 text-right">{formatNumber(inspected)}</td>
+                  <td className="px-3 py-2">100%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="px-space-xs px-3.5 py-2 text-label-sm text-outline">
+            Inspeksi kamar belum dicatat sebagai aksi terpisah pada tabel housekeeping_logs, sehingga
+            kolom Kamar Diinspeksi tampil 0.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function RoomReadinessCard({
+  readiness,
+  mode,
+  onModeChange,
+}: {
+  readiness: HousekeepingSummary["readiness"];
+  mode: "floor" | "type";
+  onModeChange: (mode: "floor" | "type") => void;
+}) {
+  const rows = mode === "floor" ? readiness.byFloor : readiness.byType;
+  const totals = readinessTotals(rows);
+
+  return (
+    <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-container px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Hotel className="h-4 w-4" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-headline-sm text-on-surface">Kesiapan Kamar per {mode === "floor" ? "Lantai" : "Tipe"}</h3>
+            <p className="text-body-sm text-on-surface-variant">
+              {formatNumber(totals.clean)} dari {formatNumber(totals.total - totals.ooo)} kamar siap jual
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-shrink-0 items-center gap-0.5 rounded-full bg-surface-container-low p-0.5">
+          {(
+            [
+              { key: "floor", label: "Per Lantai" },
+              { key: "type", label: "Per Tipe" },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              onClick={() => onModeChange(option.key)}
+              aria-pressed={mode === option.key}
+              className={`rounded-full px-2.5 py-1 text-label-sm transition ${
+                mode === option.key
+                  ? "bg-primary-container text-on-primary shadow-sm"
+                  : "text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className="no-scrollbar overflow-x-auto">
+        <table className="min-w-full text-left text-body-sm">
+          <thead>
+            <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+              <th className="whitespace-nowrap px-3 py-2 font-bold">{mode === "floor" ? "Lantai" : "Kategori"}</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Total Kamar</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Clean</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Dirty</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">OOO</th>
+              <th className="whitespace-nowrap px-3 py-2 font-bold">% Siap Jual</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-container">
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <td className="whitespace-nowrap px-3 py-2 font-semibold text-on-surface">{row.label}</td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface">
+                  {formatNumber(row.total)}
+                </td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-tertiary">{formatNumber(row.clean)}</td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface-variant">
+                  {formatNumber(row.dirty)}
+                </td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-error">{formatNumber(row.ooo)}</td>
+                <td className="px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <Bar value={row.readyPct} tone={readyTone(row.readyPct)} />
+                    <span className="tnum text-label-sm text-on-surface-variant">{row.readyPct.toFixed(1)}%</span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-on-surface-variant">
+                  Belum ada kamar terdaftar.
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+          <tfoot>
+            <tr className="bg-surface-container-low text-label-sm font-bold text-on-surface">
+              <td className="px-3 py-2">Total</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.total)}</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.clean)}</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.dirty)}</td>
+              <td className="tnum px-3 py-2 text-right">{formatNumber(totals.ooo)}</td>
+              <td className="px-3 py-2">{totals.readyPct.toFixed(1)}%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function OutOfOrderCard({ rows }: { rows: HousekeepingOooRow[] }) {
+  if (rows.length === 0) {
+    return (
+      <section className="flex items-center gap-2 rounded-xl bg-tertiary-fixed px-3.5 py-2.5 text-body-sm font-semibold text-on-tertiary-fixed shadow-sm">
+        <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-tertiary text-[11px] font-bold text-on-tertiary">
+          ✓
+        </span>
+        Tidak ada kamar Out of Order pada periode ini
+      </section>
+    );
+  }
+
+  const active = rows.filter((row) => row.active).length;
+
+  return (
+    <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-container px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Wrench className="h-4 w-4" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-headline-sm text-on-surface">Ringkasan Kamar Out of Order (OOO)</h3>
+            <p className="text-body-sm text-on-surface-variant">
+              {formatNumber(rows.length)} kamar • {formatNumber(active)} masih OOO
+            </p>
+          </div>
+        </div>
+      </header>
+      <div className="no-scrollbar overflow-x-auto">
+        <table className="min-w-full text-left text-body-sm">
+          <thead>
+            <tr className="bg-surface-container-low text-label-sm uppercase tracking-wide text-on-surface-variant">
+              <th className="whitespace-nowrap px-3 py-2 font-bold">Kamar</th>
+              <th className="whitespace-nowrap px-3 py-2 font-bold">Status Saat Ini</th>
+              <th className="whitespace-nowrap px-3 py-2 font-bold">Alasan / Catatan Kendala</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right font-bold">Frekuensi OOO</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-container">
+            {rows.map((row) => (
+              <tr key={row.roomId} className="align-top">
+                <td className="whitespace-nowrap px-3 py-2">
+                  <p className="font-semibold text-on-surface">{row.roomNumber}</p>
+                  <p className="text-label-sm text-on-surface-variant">{row.roomTypeName}</p>
+                </td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-label-sm ${
+                      row.active
+                        ? "bg-error-container text-on-error-container"
+                        : "bg-tertiary-fixed text-on-tertiary-fixed"
+                    }`}
+                  >
+                    {row.active ? "OOO" : "Sudah Kembali Aktif"}
+                  </span>
+                </td>
+                <td className="min-w-[180px] px-3 py-2 text-on-surface-variant">{row.reason}</td>
+                <td className="tnum whitespace-nowrap px-3 py-2 text-right text-on-surface">
+                  {formatNumber(row.frequency)}x
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function PrintTable({
+  title,
+  columns,
+  rows,
+}: {
+  title: string;
+  columns: string[];
+  rows: (string | number)[][];
+}) {
+  return (
+    <section>
+      <h2 className="mb-1 text-sm font-bold uppercase">{title}</h2>
+      <table className="w-full border-collapse text-[10px]">
+        <thead>
+          <tr className="border-b border-black text-left">
+            {columns.map((column) => (
+              <th key={column} className="py-1 pr-1 font-semibold">
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-black/10">
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className="py-0.5 pr-1">
+                  {String(cell)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
