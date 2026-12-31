@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { DemoEntry, LoginForm } from "@/components/auth/login-form";
 import { getViewer } from "@/lib/auth";
+import { TRIAL_DAYS } from "@/lib/billing";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -22,22 +23,22 @@ export default async function LoginPage({
 
   return (
     <AuthShell
-      title={configured ? "Sign in to your shift" : "Demo workspace"}
+      title={configured ? "Login Partner Hotel" : "Demo workspace"}
       subtitle={
         configured
-          ? "Use the staff account your Owner created for you."
-          : "Supabase is not connected yet, so this deployment runs on seeded demo data."
+          ? "Masuk dengan akun staf yang dibuat Owner hotel Anda."
+          : "Supabase belum terhubung, jadi deployment ini berjalan dengan data demo."
       }
       footer={
         configured ? (
           <>
-            New hotel?{" "}
+            Hotel baru?{" "}
             <Link href="/register" className="font-semibold text-primary hover:underline">
-              Create a property workspace
+              Daftar Hotel Baru — Gratis Trial {TRIAL_DAYS} Hari
             </Link>
           </>
         ) : (
-          <>Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to go live.</>
+          <>Tambahkan NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY untuk go live.</>
         )
       }
     >

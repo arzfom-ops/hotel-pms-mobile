@@ -3,22 +3,33 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getViewer } from "@/lib/auth";
+import { recommendPlanForRooms } from "@/lib/billing";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
-import { readText, type ActionState } from "./_context";
+import { readNumber, readText, type ActionState } from "./_context";
 
 const NOT_CONFIGURED =
   "Supabase is not configured. Copy .env.example to .env.local and fill in your project keys.";
 
+interface BootstrapInput {
+  propertyName: string;
+  fullName: string;
+  email: string;
+  city?: string;
+  plan?: string;
+  extraRooms?: number;
+}
+
 async function bootstrap(
   supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,
-  propertyName: string,
-  fullName: string,
-  email: string,
+  input: BootstrapInput,
 ) {
   const { error } = await supabase.rpc("bootstrap_property", {
-    p_name: propertyName,
-    p_full_name: fullName,
-    p_email: email,
+    p_name: input.propertyName,
+    p_full_name: input.fullName,
+    p_email: input.email,
+    p_city: input.city ?? null,
+    p_plan: input.plan ?? "STARTER",
+    p_extra_rooms: input.extraRooms ?? 0,
   });
   if (error) throw new Error(error.message);
 }
@@ -49,12 +60,14 @@ export async function signIn(_prev: ActionState, formData: FormData): Promise<Ac
   if (!staffRow) {
     const meta = data.user.user_metadata ?? {};
     try {
-      await bootstrap(
-        supabase,
-        String(meta.property_name ?? "My Hotel"),
-        String(meta.full_name ?? email.split("@")[0]),
+      await bootstrap(supabase, {
+        propertyName: String(meta.property_name ?? "My Hotel"),
+        fullName: String(meta.full_name ?? email.split("@")[0]),
         email,
-      );
+        city: meta.property_city ? String(meta.property_city) : undefined,
+        plan: meta.plan ? String(meta.plan) : undefined,
+        extraRooms: Number(meta.extra_rooms ?? 0) || 0,
+      });
     } catch (bootstrapError) {
       return {
         ok: false,
@@ -75,22 +88,39 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
 
   const fullName = readText(formData, "fullName");
   const propertyName = readText(formData, "propertyName");
+  const city = readText(formData, "city");
   const email = readText(formData, "email");
   const password = readText(formData, "password");
+  const roomCount = Math.round(readNumber(formData, "roomCount", 10));
 
   if (!fullName || !propertyName || !email || !password) {
-    return { ok: false, message: "All fields are required." };
+    return { ok: false, message: "Nama hotel, kota, nama owner, email dan password wajib diisi." };
   }
+  if (!city) return { ok: false, message: "Kota hotel wajib diisi." };
   if (password.length < 8) {
-    return { ok: false, message: "Use a password with at least 8 characters." };
+    return { ok: false, message: "Gunakan password minimal 8 karakter." };
   }
+  if (!Number.isFinite(roomCount) || roomCount < 1 || roomCount > 500) {
+    return { ok: false, message: "Jumlah kamar harus antara 1 dan 500." };
+  }
+
+  // Recomputed on the server so the stored plan and add-on always match the
+  // room count; the live preview in the form is only a hint.
+  const quote = recommendPlanForRooms(roomCount);
 
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      data: { full_name: fullName, property_name: propertyName },
+      data: {
+        full_name: fullName,
+        property_name: propertyName,
+        property_city: city,
+        room_count: roomCount,
+        plan: quote.plan,
+        extra_rooms: quote.extraRooms,
+      },
     },
   });
 
@@ -100,19 +130,26 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
     return {
       ok: true,
       message:
-        "Account created. Confirm your email, then sign in — your property and roles will be created automatically.",
+        "Akun berhasil dibuat. Konfirmasi email Anda lalu masuk — properti, peran dan trial 14 hari dibuat otomatis.",
     };
   }
 
   try {
-    await bootstrap(supabase, propertyName, fullName, email);
+    await bootstrap(supabase, {
+      propertyName,
+      fullName,
+      email,
+      city,
+      plan: quote.plan,
+      extraRooms: quote.extraRooms,
+    });
   } catch (bootstrapError) {
     return {
       ok: false,
       message:
         bootstrapError instanceof Error
-          ? `Account created, but property setup failed: ${bootstrapError.message}. Sign in again to retry.`
-          : "Account created, but property setup failed.",
+          ? `Akun dibuat, tetapi setup properti gagal: ${bootstrapError.message}. Masuk lagi untuk mencoba ulang.`
+          : "Akun dibuat, tetapi setup properti gagal.",
     };
   }
 
@@ -131,7 +168,11 @@ export async function createProperty(_prev: ActionState, formData: FormData): Pr
 
   const supabase = await createSupabaseServerClient();
   try {
-    await bootstrap(supabase, propertyName, viewer.staff.full_name, viewer.staff.email);
+    await bootstrap(supabase, {
+      propertyName,
+      fullName: viewer.staff.full_name,
+      email: viewer.staff.email,
+    });
   } catch (bootstrapError) {
     return {
       ok: false,

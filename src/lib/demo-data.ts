@@ -30,6 +30,7 @@ const property: Property = {
   name: "Hotel Melina Nusantara",
   legal_name: "PT Melina Nusantara Hospitality",
   address: "Jl. Kaliurang Km. 5 No. 88, Sleman, Yogyakarta",
+  city: "Yogyakarta",
   phone: "+62 274 881 234",
   email: "frontdesk@melinanusantara.id",
   timezone: "Asia/Jakarta",
@@ -50,6 +51,13 @@ const property: Property = {
     "VIP",
   ],
   default_segment: "WALK_IN",
+  // Demo Mode never runs through the subscription gate (the layout skips
+  // demo viewers) and has no expiry, so the seeded workspace stays usable.
+  subscription_plan: "PRO",
+  extra_rooms: 0,
+  subscription_status: "ACTIVE",
+  trial_ends_at: null,
+  subscription_ends_at: null,
 };
 
 const roles: Role[] = [

@@ -12,7 +12,8 @@ action, and a compact room board that fits 4 rooms per row.
 
 | Route | What it does |
 | --- | --- |
-| `/login`, `/register` | Supabase Auth. First signup seeds a property, 4 system roles (Owner, Front Office, Housekeeping, Finance) and assigns the Owner. |
+| `/login` | Partner login (email + password) with a link to self-registration. |
+| `/register` | Self-registration with a live pricing preview: pick a plan by room count and start a **14-day free trial**. Signup seeds the property (with `city`, `subscription_plan`, `extra_rooms`, `TRIAL` + `trial_ends_at`), 4 system roles (Owner, Front Office, Housekeeping, Finance) and assigns the Owner. |
 | `/dashboard` | Today board: occupancy bar, filter pills (Arrivals, In-House, Departures, Dirty), one-tap check-in / folio / check-out, walk-in + OTA booking drawer. |
 | `/rooms` | Compact room grid with floor, room type and status filters. Bottom sheet drives housekeeping (start/finish cleaning, report OOO) and front-office links. |
 | `/reservations/[id]` | Guest folio: balance summary, add-on drawer, payment drawer (cash, transfer, QRIS, OTA collect, deposit, deposit refund), checkout guard, WhatsApp receipt. |
@@ -20,9 +21,11 @@ action, and a compact room board that fits 4 rooms per row.
 | `/reports` | Five report modules with date range and CSV export at `/api/reports/export`. |
 | `/settings` | Tax configuration, room types, physical rooms, full Rate Plan CRUD (modifier + default segment + activate/deactivate), meal plans, segments, custom role builder and team list. |
 | `/sign/[token]` | Public, login-free guest signature page opened from the check-in QR code. |
+| `/admin/login`, `/admin` | Separate **platform owner** console (guarded by `is_platform_admin()`): subscription KPIs, MRR, room quota per partner, and one-click plan change / renew +30 days / suspend. |
 
-Panduan operasional & arsitektural lengkap (Bahasa Indonesia) untuk kelima pilar — Pricing & Paket,
-Reservasi & Paperless Check-In, Folio Utama/Kedua, Shift Kasir, dan Night Audit — ada di
+Panduan operasional & arsitektural lengkap (Bahasa Indonesia) untuk keenam pilar — Pricing & Paket,
+Reservasi & Paperless Check-In, Folio Utama/Kedua, Shift Kasir, Night Audit, serta Platform SaaS &
+Langganan — ada di
 [`docs/FEATURE_GUIDE.md`](docs/FEATURE_GUIDE.md). Riwayat rilis dan keputusan produk ada di
 [`docs/PRD.md`](docs/PRD.md).
 
@@ -41,7 +44,7 @@ cp .env.example .env.local    # fill in the Supabase values
 npm run dev
 ```
 
-Then apply every file in `supabase/migrations/` in order (0001 → 0015) in the Supabase SQL editor.
+Then apply every file in `supabase/migrations/` in order (0001 → 0016) in the Supabase SQL editor.
 
 The first script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger
 and the RPCs used by the app and the channel manager API. Later migrations are idempotent and can be
@@ -54,6 +57,7 @@ re-run safely.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (RLS enforced) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used by `POST /api/sign/[token]` to upload a guest signature. Never exposed to the browser. |
+| `NEXT_PUBLIC_SUPPORT_WHATSAPP` | WhatsApp number behind **Hubungi Admin via WhatsApp** on the partner billing screen. Digits only; falls back to a placeholder number in `src/lib/billing.ts` when unset. |
 
 The public values are read from `process.env` in `src/lib/supabase/env.ts`. There are no credentials
 in the repository: local development uses `.env.local`, and CI injects them from GitHub Secrets.
@@ -67,7 +71,12 @@ message instead of writing. `isSupabaseConfigured()` is the single switch.
 ## Data model
 
 - `properties` — tenant root, tax config (`pb1_rate`, `service_charge_enabled`, `service_charge_rate`,
-  `tax_mode`), timezone and per-property `cm_api_key`.
+  `tax_mode`), timezone and per-property `cm_api_key`. Since v1.11 it also holds the SaaS
+  subscription: `city`, `subscription_plan` (`STARTER`/`BASIC`/`GROWTH`/`STANDARD`/`PRO`),
+  `extra_rooms`, `subscription_status` (`TRIAL`/`ACTIVE`/`SUSPENDED`), `trial_ends_at`, and
+  `subscription_ends_at`. Only a platform admin can write those columns.
+- `platform_admins` — platform owner identities (`user_id` → `auth.users`) used by
+  `public.is_platform_admin()`, the `/admin` console, and the `admin_*` RPCs.
 - `roles` — custom roles with a `permissions` text array; `is_system_owner` roles are protected from
   edit and delete by a trigger, so an owner can never be locked out.
 - `staff` — auth user ↔ property ↔ role.

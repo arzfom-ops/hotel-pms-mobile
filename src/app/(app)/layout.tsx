@@ -2,6 +2,8 @@ import { Info } from "lucide-react";
 import { AppHeader } from "@/components/shell/app-header";
 import { BottomNav } from "@/components/shell/bottom-nav";
 import { DesktopSidebar, DesktopTopbar } from "@/components/shell/desktop-shell";
+import { SubscriptionBlockedScreen } from "@/components/billing/subscription-gate";
+import { subscriptionBlockReason, subscriptionOf } from "@/lib/billing";
 import { allowedModules, can } from "@/lib/permissions";
 import { requireViewer } from "@/lib/auth";
 import { todayInTz } from "@/lib/format";
@@ -9,6 +11,21 @@ import { getShiftQuickAccess } from "@/lib/data";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();
+
+  // Demo Mode never touches the billing gate: the seeded workspace must stay
+  // fully explorable regardless of any subscription column.
+  const subscription = subscriptionOf(viewer.property);
+  const blocked = viewer.isDemo ? null : subscriptionBlockReason(subscription);
+  if (blocked) {
+    return (
+      <SubscriptionBlockedScreen
+        propertyName={viewer.property.name}
+        subscription={subscription}
+        reason={blocked}
+      />
+    );
+  }
+
   const modules = allowedModules(viewer.permissions);
   const canBook = can(viewer.permissions, "fo.actions");
   const canCashierShift = canBook || can(viewer.permissions, "finance");

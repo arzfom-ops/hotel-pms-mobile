@@ -9,13 +9,13 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10.5**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
-Release v1.10.5 tidak menambah migrasi baru.
+Versi aplikasi: **v1.11.0**. Migrasi terakhir: `supabase/migrations/0016_saas_platform_admin.sql`.
+Release v1.11.0 menambah satu migrasi baru (SaaS partner, langganan, dan konsol Pemilik Sistem).
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
 
-## Peta Cepat Lima Pilar
+## Peta Cepat Pilar
 
 | # | Pilar | Halaman utama | Tabel inti |
 | --- | --- | --- | --- |
@@ -24,6 +24,7 @@ Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 | 3 | Folio Utama & Folio Kedua (dynamic folio, move charges/payments) | `/reservations/[id]` | `folio_charges`, `payments` (`folio_window`) |
 | 4 | Shift Kasir & Rekonsiliasi Transparan | `/finance`, header shift pill | `shifts`, `payments` |
 | 5 | Night Audit & Posting Date Lock | `/finance` tab Night Audit | `night_audits`, `properties.current_business_date`, trigger posting |
+| 6 | Platform SaaS, Langganan & Admin Pemilik Sistem | `/register`, `/login`, `/admin/login`, `/admin`, `/settings` | `properties` (kolom langganan), `platform_admins`, `rooms` |
 
 Aturan besar yang selalu berlaku:
 
@@ -600,16 +601,165 @@ night_audits (rooms_posted, no_shows_marked, total_available_rooms,
 
 ---
 
-## 6. Occupancy Hari Ini & Daftar Sarapan Hari Ini
+## 6. Platform SaaS, Langganan & Admin Pemilik Sistem
 
 ### 6.1 Arti & Definisi
+
+- **Partner** = hotel yang memakai aplikasi ini sebagai tenant (`properties`). Setiap partner punya
+  satu workspace, peran Owner, dan status langganan sendiri.
+- **Paket (Plan)** = kuota dasar kamar + harga dasar bulanan. Lima paket resmi:
+  `STARTER` (5 kamar, Rp 50.000), `BASIC` (10 kamar, Rp 100.000), `GROWTH` (15 kamar, Rp 125.000),
+  `STANDARD` (20 kamar, Rp 150.000), `PRO` (50 kamar, Rp 200.000).
+- **Kamar Tambahan (Add-On)** = `extra_rooms`, berlaku untuk **semua** paket, **Rp 15.000 per kamar
+  per bulan**. Nilainya `>= 0`.
+- **Kuota Kamar** = `plan.baseRooms + extra_rooms`. Ini batas fisik jumlah kamar yang boleh dibuat
+  partner di Settings → Kamar & Kategori.
+- **Status Langganan** = `TRIAL` (14 hari gratis), `ACTIVE` (berbayar / diperpanjang admin),
+  `SUSPENDED` (dihentikan sementara oleh Pemilik Sistem).
+- **Pemilik Sistem** = akun platform (bukan staf hotel) yang terdaftar di `public.platform_admins` dan
+  lolos `public.is_platform_admin()`. Pemilik Sistem memakai pintu masuk terpisah `/admin/login`.
+- **MRR (Monthly Recurring Revenue)** = total `monthlyPrice` dari semua hotel berstatus `ACTIVE`.
+
+Rumus harga (fungsi murni di `src/lib/billing.ts`, dipakai form, action, dan konsol admin):
+
+```
+maxRooms      = plan.baseRooms + extra_rooms
+monthlyPrice  = plan.basePrice + (extra_rooms × 15.000)
+```
+
+Contoh rekomendasi otomatis `recommendPlanForRooms()` — selalu kombinasi termurah:
+
+| Butuh kamar | Kombinasi termurah | Alasan |
+| --- | --- | --- |
+| 11 | `BASIC` + 1 kamar tambahan = **Rp 115.000** | lebih murah dari `GROWTH` Rp 125.000 |
+| 12 | `GROWTH` + 0 kamar tambahan = **Rp 125.000** | lebih murah dari `BASIC` + 2 (Rp 130.000) |
+| 55 | `PRO` + 5 kamar tambahan = **Rp 275.000** | jauh lebih murah dari `STANDARD` + 35 (Rp 675.000) |
+
+### 6.2 Kegunaan
+
+- **Onboarding mandiri**: hotel baru mendaftar sendiri di `/register`, langsung mendapat trial 14 hari
+  tanpa kartu kredit dan tanpa menunggu admin membuatkan akun.
+- **Harga transparan**: form pendaftaran menampilkan paket rekomendasi, kamar tambahan, dan tagihan
+  bulanan **setelah** trial, sehingga partner tidak terkejut saat masa trial berakhir.
+- **Komersial yang adil untuk kamar kecil dan besar**: hotel 8 kamar cukup `STARTER`, hotel 55 kamar
+  memakai `PRO` + 5 kamar tambahan — bukan memaksa satu paket besar yang mahal.
+- **Perlindungan pendapatan platform**: kuota kamar ditegakkan di server action, dan kolom langganan
+  hanya boleh diubah Pemilik Sistem (trigger `guard_property_subscription`). Partner tidak bisa
+  menaikkan paketnya sendiri dari browser.
+- **Kontrol operasional dari satu layar**: Pemilik Sistem melihat seluruh partner, kuota terpakai,
+  tagihan bulanan, status, dan tanggal buku (business date) dalam satu tabel, lalu memperpanjang atau
+  menangguhkan langganan dengan satu klik.
+
+### 6.3 Alur UX
+
+**Pendaftaran partner (`/register`)**:
+
+1. Isi **Nama Hotel**, **Kota**, **Nama Owner**, **Email**, **Password**, dan **Perkiraan Jumlah Kamar**.
+2. Kartu **Rekomendasi paket** langsung menghitung ulang setiap kali jumlah kamar berubah: nama paket,
+   kamar tambahan (bila ada), harga setelah trial, kuota kamar, dan badge **Gratis Trial 14 Hari**.
+   Tautan **Lihat semua paket** menampilkan lima paket resmi beserta kamar dasar dan harga dasarnya.
+3. Submit → Supabase Auth membuat user, lalu `bootstrap_property(p_name, p_full_name, p_email,
+   p_city, p_plan, p_extra_rooms)` membuat properti, meal plan default, rate plan default, 4 peran
+   sistem, dan menetapkan pendaftar sebagai Owner. Rekomendasi dihitung ulang di server, jadi angka
+   yang tersimpan selalu cocok dengan jumlah kamar.
+4. Bila Supabase mewajibkan konfirmasi email, layar menampilkan pesan untuk konfirmasi lalu login
+   (properti dan trial dibuat otomatis saat login pertama). Bila konfirmasi tidak wajib, partner
+   langsung diarahkan ke `/dashboard`.
+
+**Login partner (`/login`)**: email + password. Tautan di bawah kartu login adalah
+**Daftar Hotel Baru — Gratis Trial 14 Hari** menuju `/register`. Halaman ini tidak menautkan
+`/admin/login`; konsol Pemilik Sistem adalah pintu masuk terpisah.
+
+**Gerbang langganan (layout `(app)`)**:
+
+1. Setelah `requireViewer()`, layout menghitung status langganan properti.
+2. Bila `SUSPENDED`, atau `TRIAL` dengan `trial_ends_at < now()`, atau `ACTIVE` dengan
+   `subscription_ends_at < now()`, seluruh modul partner diganti layar **Langganan Ditangguhkan /
+   Berakhir** yang menampilkan nama hotel, paket, tagihan bulanan, jatuh tempo, tombol
+   **Hubungi Admin via WhatsApp**, dan tombol **Logout**. Data tidak dihapus.
+3. **Demo Mode tidak pernah melewati gerbang ini** — viewer demo selalu dianggap aktif, sehingga
+   workspace demo tetap bisa dijelajahi tanpa Supabase.
+
+**Kuota kamar (`/settings` → Kamar & Kategori)**: baris kuota menampilkan `8 / 10 kamar` dan
+`Paket Basic`. Bila kuota penuh, baris berubah merah dan muncul ajakan menghubungi admin
+(+Rp 15.000/kamar) atau upgrade paket. Menekan **Add** saat kuota penuh ditolak oleh server dengan
+pesan *"Kuota kamar paket Anda sudah penuh. Hubungi admin untuk tambah kamar (+Rp 15.000/kamar) atau
+upgrade paket."*
+
+**Login Pemilik Sistem (`/admin/login`)**: halaman gelap terpisah (bukan `AuthShell` partner). Setelah
+`signInWithPassword`, server memanggil `is_platform_admin()`. Bila `false`, sesi langsung di-sign out
+dan pesan **"Akses ditolak — khusus Pemilik Sistem."** ditampilkan.
+
+**Dashboard Pemilik Sistem (`/admin`)**:
+
+1. Proteksi ganda: middleware mengarahkan pengunjung tanpa sesi ke `/admin/login`, dan halaman
+   memanggil `requirePlatformAdmin()` (redirect bila bukan admin).
+2. **KPI cards**: Total Hotel Partner (dengan rincian aktif/trial/suspended), Total Kamar Dikelola,
+   Estimasi MRR bulanan (hanya `ACTIVE`), dan Segera Jatuh Tempo (≤ 7 hari).
+3. **Tabel Manajemen Partner** dengan pencarian (nama hotel / kota) dan filter status. Kolom: Hotel &
+   Kota, Kuota Kamar (`terpakai / max`), Paket & Add-On, Tagihan/Bln, Status, Jatuh Tempo, Tanggal
+   Buku, Aksi.
+4. **Aksi cepat per hotel**: **Ubah Paket / Kamar** (sheet berisi paket, kamar tambahan, status,
+   tanggal berlaku sampai, dan perhitungan `Rp` langsung), **Perpanjang +30 Hari**, serta
+   **Suspend / Aktifkan**.
+
+### 6.4 Relasi Data
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `properties.subscription_plan` | `STARTER`/`BASIC`/`GROWTH`/`STANDARD`/`PRO` | default `STARTER`, dijaga CHECK constraint |
+| `properties.extra_rooms` | kamar tambahan `>= 0` | Rp 15.000/kamar/bulan |
+| `properties.subscription_status` | `TRIAL`/`ACTIVE`/`SUSPENDED` | `TRIAL` untuk properti baru |
+| `properties.trial_ends_at` | `now() + interval '14 days'` saat bootstrap | dipakai gerbang saat status `TRIAL` |
+| `properties.subscription_ends_at` | akhir siklus berbayar | diisi admin saat aktivasi/perpanjangan |
+| `properties.city` | kota hotel | tampil di konsol admin |
+| `platform_admins` | `user_id` (PK), `email`, `full_name`, `created_at` | RLS: hanya baris sendiri yang bisa dibaca |
+| `is_platform_admin()` | `security definer`, `set search_path = public` | satu-satunya sumber kebenaran "apakah dia Pemilik Sistem" |
+| `admin_list_properties()` | semua properti + kolom langganan + `active_rooms`, `monthly_reservations`, `current_business_date` | `raise exception 'FORBIDDEN'` bila bukan admin |
+| `admin_update_property_subscription(...)` | ubah paket, kamar tambahan, status, tanggal berakhir | `raise exception 'FORBIDDEN'` bila bukan admin |
+
+Migrasi `0016_saas_platform_admin.sql` juga:
+
+- **Backfill aman**: properti lama dengan `trial_ends_at` dan `subscription_ends_at` dua-duanya `null`
+  diubah menjadi `ACTIVE` dengan `subscription_ends_at = now() + interval '30 days'` — hotel yang
+  sudah berjalan tidak pernah terkunci karena rilis ini.
+- **Trigger `properties_guard_subscription`**: pada `INSERT` oleh non-admin, status dipaksa `TRIAL`
+  dengan `trial_ends_at` maksimal 14 hari dari sekarang (tidak ada trial abadi, tidak ada properti
+  baru berstatus `ACTIVE` tanpa admin). Pada `UPDATE` oleh non-admin, perubahan kolom langganan
+  ditolak dengan `FORBIDDEN`.
+- **Overload dibersihkan**: `bootstrap_property(text, text, text)` di-drop sebelum versi 6 parameter
+  dibuat, supaya pemanggilan named-argument (supabase-js / PostgREST) tidak ambigu. Semua parameter
+  lama tetap punya default, jadi pemanggil v1.0–v1.10 tetap berjalan.
+
+### 6.5 Pengaruh ke Sistem & Laporan
+
+- **Konsistensi harga di semua permukaan**: form pendaftaran, Settings, layar gerbang, dan konsol
+  admin memakai `src/lib/billing.ts` yang sama (`maxRoomsFor`, `monthlyPriceFor`,
+  `recommendPlanForRooms`). Tidak ada duplikasi rumus di komponen.
+- **MRR dan jatuh tempo dihitung dari data, bukan disimpan**: konsol admin menjumlahkan `monthlyPrice`
+  properti `ACTIVE` setiap kali halaman dibuka, sehingga koreksi paket langsung terlihat di KPI.
+  Hotel `SUSPENDED` tidak dihitung MRR dan tidak masuk "Segera Jatuh Tempo".
+- **Kuota kamar berefek ke operasional**: kamar yang tidak bisa dibuat berarti room board, housekeeping,
+  dan forecast juga tidak bertambah. Upgrade kuota selalu lewat Pemilik Sistem, bukan lewat settings
+  partner.
+- **Laporan akuntansi hotel tidak berubah**: kolom langganan berada di `properties`, bukan di
+  `folio_charges` / `payments`, sehingga laporan revenue, tax, occupancy, receivables, dan shift tidak
+  terpengaruh. Tanggal buku (`current_business_date`) tetap milik Night Audit.
+- **Audit & keamanan**: hanya Pemilik Sistem yang bisa mengubah billing; partner hanya melihat status
+  langganannya sendiri. Gerbang langganan bersifat read-only — tidak menghapus atau menulis data hotel.
+
+---
+
+## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
+
+### 7.1 Arti & Definisi
 
 - **Occupancy Hari Ini** = persentase kamar terjual untuk **malam** tanggal bisnis `D`,
   dibandingkan kamar yang bisa dijual (total kamar − `OUT_OF_ORDER`).
 - **Daftar Sarapan Hari Ini** = tamu yang berhak sarapan pada pagi `D`, yaitu tamu yang
   menginap pada malam sebelumnya (`D − 1`).
 
-### 6.2 Aturan Occupancy Hari Ini (Arrivals + In-House)
+### 7.2 Aturan Occupancy Hari Ini (Arrivals + In-House)
 
 Occupancy memakai aturan yang sama dengan **Rooms → Forecast Ketersediaan / Hari**:
 
@@ -627,7 +777,7 @@ occupancy(D) = terjual(D) / sellable(D) × 100
 - Penyebut memakai kamar sellable, bukan total kamar, sehingga Today Occupancy dan Forecast
   selalu identik untuk tanggal yang sama.
 
-### 6.3 Aturan Daftar Sarapan Hari Ini (In-House + Departures)
+### 7.3 Aturan Daftar Sarapan Hari Ini (In-House + Departures)
 
 ```
 sarapan(D) = reservasi dengan breakfast_pax > 0
@@ -642,7 +792,7 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 - **Arrival dikecualikan** (`check_in = D`) karena hak sarapannya mulai besok pagi (`D + 1`).
 - `CANCELLED`, `NO_SHOW`, dan `CONFIRMED` (belum check-in) tidak pernah masuk daftar.
 
-### 6.4 Alur UX
+### 7.4 Alur UX
 
 - Kartu **Okupansi Hari Ini** di Today menampilkan persentase, jumlah kamar terisi / sellable,
   dan progress bar.
@@ -651,7 +801,7 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 - Badge status per baris: **In-House** (biru), **Departure** (kuning), **Checked-Out** (abu-abu).
   Mobile dan desktop memakai komponen yang sama sehingga badge selalu tampil di keduanya.
 
-### 6.5 Relasi Data
+### 7.5 Relasi Data
 
 - Sumber kebenaran: `reservations.check_in`, `reservations.check_out`,
   `reservations.status`, `reservations.breakfast_pax`, `rooms.status`, dan
@@ -659,7 +809,7 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 - Tidak ada tabel atau migrasi baru. Semua dihitung di `src/lib/selectors.ts`
   (`buildDashboard`) dan dirender oleh `src/app/(app)/dashboard/dashboard-client.tsx`.
 
-### 6.6 Pengaruh ke Sistem & Laporan
+### 7.6 Pengaruh ke Sistem & Laporan
 
 - Today Occupancy dan Forecast tidak bisa berbeda lagi untuk tanggal yang sama.
 - Kitchen menerima pax yang benar: tamu in-house ditambah keberangkatan, tanpa arrival.
@@ -668,9 +818,9 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 
 ---
 
-## 7. Laporan Housekeeping Performance (Revamp v1.10.4)
+## 8. Laporan Housekeeping Performance (Revamp v1.10.4)
 
-### 7.1 Arti & Definisi
+### 8.1 Arti & Definisi
 
 Tab **Reports → Housekeeping Performance** adalah laporan **operasional**, bukan laporan komersial.
 Isinya hanya pekerjaan housekeeping dan kesiapan kamar:
@@ -685,7 +835,7 @@ Isinya hanya pekerjaan housekeeping dan kesiapan kamar:
 **Ringkasan per Segmen Pasar tidak lagi tampil di tab ini.** Segmen pasar dan pendapatan Nett adalah
 milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utuh di sana.
 
-### 7.2 Kegunaan
+### 8.2 Kegunaan
 
 - **Supervisor housekeeping** melihat siapa yang paling banyak menangani kamar dan siapa yang beban
   kerjanya paling ringan, sehingga pembagian tugas shift berikutnya lebih adil.
@@ -696,7 +846,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 - **Halaman tetap ringkas di mobile**: bila tidak ada OOO sama sekali, tabel kosong diganti satu
   banner hijau.
 
-### 7.3 Alur UX
+### 8.3 Alur UX
 
 1. Buka **Reports**, pilih modul **5. Housekeeping Performance**, lalu tentukan rentang tanggal
    (preset `Hari Ini` / `7 Hari` / `30 Hari` / `Bulan Ini` atau input manual).
@@ -714,7 +864,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 5. **Export CSV** dan **Cetak PDF** membawa blok yang sama (produktivitas, kesiapan per lantai, kesiapan
    per tipe, daftar OOO), sehingga angka di layar dan di dokumen tidak pernah berbeda.
 
-### 7.4 Relasi Data
+### 8.4 Relasi Data
 
 - Sumber kebenaran: `housekeeping_logs` (`started_at`, `completed_at`, `staff_id`, `room_id`, `notes`),
   `rooms` (`status`, `floor`, `room_type_id`, `ooo_reason`, `notes`), `room_types` (`name`), dan
@@ -733,7 +883,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
   kebersihan pada periode itu yang catatannya memuat `OOO` / `out of order`. Alasan diambil dari log
   terbaru, lalu `rooms.ooo_reason`, lalu `rooms.notes`.
 
-### 7.5 Pengaruh ke Sistem & Laporan
+### 8.5 Pengaruh ke Sistem & Laporan
 
 - **Revenue, Occupancy, OTA Receivables, dan Tax tidak berubah.** Ringkasan per Segmen Pasar tetap
   tampil di keempat tab komersial itu (layar, print, dan CSV).
@@ -762,7 +912,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0015_rate_plan_alignment.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0016_saas_platform_admin.sql` |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |
 | Selector laporan & folio | `src/lib/selectors.ts` |
@@ -770,6 +920,10 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Server action booking | `src/app/actions/bookings.ts` |
 | Server action edit reservasi & pindah kamar | `src/app/actions/reservation-admin.ts` |
 | Server action settings | `src/app/actions/settings.ts` |
+| Mesin harga langganan (paket, add-on, rekomendasi) | `src/lib/billing.ts` |
+| Registrasi partner + login | `src/app/register/page.tsx`, `src/components/auth/register-form.tsx`, `src/app/actions/auth.ts` |
+| Gerbang langganan partner | `src/app/(app)/layout.tsx`, `src/components/billing/subscription-gate.tsx` |
+| Konsol Pemilik Sistem | `src/app/admin/page.tsx`, `src/app/admin/admin-client.tsx`, `src/app/actions/platform.ts`, `src/lib/platform-admin.ts` |
 | Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |

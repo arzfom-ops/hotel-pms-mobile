@@ -1,3 +1,5 @@
+import type { SubscriptionPlan, SubscriptionStatus } from "./billing";
+
 export type RoomStatus = "CLEAN" | "OCCUPIED" | "DIRTY" | "CLEANING" | "OUT_OF_ORDER";
 export type ReservationStatus = "CONFIRMED" | "IN_HOUSE" | "CHECKED_OUT" | "CANCELLED" | "NO_SHOW";
 export type BookingSource = "WALK_IN" | "DIRECT_WA" | "OTA";
@@ -57,6 +59,7 @@ export interface Property {
   name: string;
   legal_name: string | null;
   address: string | null;
+  city: string | null;
   phone: string | null;
   email: string | null;
   timezone: string;
@@ -69,6 +72,26 @@ export interface Property {
   current_business_date: string;
   active_segments: GuestSegment[];
   default_segment: GuestSegment;
+  subscription_plan: SubscriptionPlan;
+  extra_rooms: number;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at: string | null;
+  subscription_ends_at: string | null;
+}
+
+/** Row returned by the platform owner RPC admin_list_properties(). */
+export interface PlatformProperty {
+  id: string;
+  name: string;
+  city: string | null;
+  subscription_plan: SubscriptionPlan;
+  extra_rooms: number;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at: string | null;
+  subscription_ends_at: string | null;
+  activeRooms: number;
+  monthlyReservations: number;
+  currentBusinessDate: string | null;
 }
 
 export interface Role {
