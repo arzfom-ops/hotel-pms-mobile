@@ -2,6 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { subscriptionOf } from "@/lib/billing";
 import { normalisePermissions } from "@/lib/permissions";
 import { isGuestSegment } from "@/lib/segments";
 import type { AddonCategory, AddonTaxBehavior, GuestSegment, TaxMode } from "@/lib/types";
@@ -136,6 +137,19 @@ export async function createRoom(_prev: ActionState, formData: FormData): Promis
   const floor = Math.round(readNumber(formData, "floor", 1));
   const roomTypeId = readText(formData, "roomTypeId");
   if (!roomNumber || !roomTypeId) return { ok: false, message: "Room number and room type are required." };
+
+  const { count } = await supabase
+    .from("rooms")
+    .select("id", { count: "exact", head: true })
+    .eq("property_id", viewer.property.id);
+  const quota = subscriptionOf(viewer.property).maxRooms;
+  if ((count ?? 0) >= quota) {
+    return {
+      ok: false,
+      message:
+        "Kuota kamar paket Anda sudah penuh. Hubungi admin untuk tambah kamar (+Rp 15.000/kamar) atau upgrade paket.",
+    };
+  }
 
   const { error } = await supabase.from("rooms").insert({
     property_id: viewer.property.id,

@@ -24,6 +24,7 @@ import { Badge, RoomStatusBadge } from "@/components/ui/badge";
 import { EmptyState, Field } from "@/components/ui/primitives";
 import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
+import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
@@ -819,16 +820,40 @@ function RoomSection({
   canManage: boolean;
   onAdd: () => void;
 }) {
+  const subscription = subscriptionOf(data.property);
+  const used = data.rooms.length;
+  const full = used >= subscription.maxRooms;
+
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Physical rooms ({data.rooms.length})</h2>
+        <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Physical rooms ({used})</h2>
         {canManage ? (
           <button type="button" onClick={onAdd} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm">
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
         ) : null}
       </div>
+
+      <div
+        className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-label-md ${
+          full ? "bg-error-container text-on-error-container" : "bg-surface-container-low text-on-surface"
+        }`}
+      >
+        <span className="font-semibold">
+          {used} / {subscription.maxRooms} kamar
+        </span>
+        <span className="truncate text-label-sm">
+          Paket {planLabel(subscription.plan)}
+          {subscription.extraRooms > 0 ? ` + ${subscription.extraRooms} kamar tambahan` : ""}
+        </span>
+      </div>
+      {full ? (
+        <p className="px-1 text-label-sm text-error">
+          Kuota kamar paket Anda sudah penuh. Hubungi admin untuk tambah kamar (+Rp 15.000/kamar) atau upgrade paket.
+        </p>
+      ) : null}
+
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {data.rooms.map((room) => (
           <article key={room.id} className={`${cardClass} p-2.5`}>

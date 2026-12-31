@@ -918,7 +918,7 @@ column stays `0` until one exists), no OOO incident history table (incidents are
 `housekeeping_logs.notes`), no per-staff target/quota configuration, no change to room status
 transitions, and no change to Revenue, Occupancy, Receivables, Tax, or the Night Audit.
 
-### v1.10.5 — UI Copy Cleanup + Cashier Shift Report for Income Audit (Current Release)
+### v1.10.5 — UI Copy Cleanup + Cashier Shift Report for Income Audit (Previous Release)
 
 Release v1.10.5 gives Finance a document it can audit, print, and archive per shift. A new **Cashier
 Shift Report — Income Audit** sheet lists the shift metadata, the cash reconciliation, a payment
@@ -951,6 +951,48 @@ Print → Save as PDF), no automatic email/WhatsApp delivery of the report, no c
 multi-property consolidation, no shift edit/void from the report, and no change to shift close,
 verification, posting date lock, or Night Audit.
 
+### v1.11.0 — Partner Login & Self-Registration (14-Day Trial), Tiered Subscription Billing, Room Quota, Platform Owner Console (Current Release)
+
+Release v1.11.0 turns the product into a sellable SaaS platform. Hotels now register themselves at
+`/register`, immediately receive a **14-day free trial**, and see exactly what they will pay
+afterwards. Pricing is a shared pure engine (`src/lib/billing.ts`) — five plans plus a
+**Rp 15.000 per extra room per month** add-on — with a smart recommendation that always picks the
+cheapest combination for the hotel's room count. Room quota is enforced on the server, an expired or
+suspended subscription swaps the partner workspace for a polite Indonesian billing screen, and the
+system owner gets a separate dark **`/admin/login`** door plus a **`/admin`** console with MRR KPIs
+and one-click renew / suspend. Partner staff can no longer change billing columns: a database trigger
+rejects it. Every v1.0–v1.10.5 behaviour, including **Demo Mode**, is unchanged.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 101 | **Shared pricing engine** | `src/lib/billing.ts` is a pure module (no Supabase, no React) used by the registration form, server actions, Settings, the suspended screen, and the admin console. `PLAN_CATALOG` holds `STARTER` (5 rooms / Rp 50.000), `BASIC` (10 / Rp 100.000), `GROWTH` (15 / Rp 125.000), `STANDARD` (20 / Rp 150.000), `PRO` (50 / Rp 200.000); `EXTRA_ROOM_PRICE = 15_000`; `maxRoomsFor()` = `baseRooms + extraRooms`; `monthlyPriceFor()` = `basePrice + extraRooms × 15.000`. |
+| 102 | **`recommendPlanForRooms(roomCount)`** | Enumerates every plan with `extraRooms = max(0, roomCount − baseRooms)` and returns the cheapest `(plan, extraRooms)` pair, breaking ties by fewer extra rooms. 11 rooms → `BASIC` + 1 (Rp 115.000, beats `GROWTH` Rp 125.000); 12 rooms → `GROWTH` + 0 (Rp 125.000, beats `BASIC` + 2 Rp 130.000); 55 rooms → `PRO` + 5 (Rp 275.000, beats `STANDARD` + 35 Rp 675.000). |
+| 103 | **Partner login `/login`** | Clean email + password screen with one footer link: **Daftar Hotel Baru — Gratis Trial 14 Hari** → `/register`. `/login` deliberately does **not** link `/admin/login`. |
+| 104 | **Self-registration `/register`** | Fields **Nama Hotel**, **Kota**, **Nama Owner**, **Email**, **Password**, **Perkiraan Jumlah Kamar**. A live **Rekomendasi paket** card shows the recommended plan, extra rooms (if any), quota, the price after trial, and a **Gratis Trial 14 Hari** badge, plus a collapsible list of all five plans. On submit the server recomputes the quote (`recommendPlanForRooms`) and calls `bootstrap_property(p_name, p_full_name, p_email, p_city, p_plan, p_extra_rooms)`; with email confirmation enabled the user gets a "confirm then sign in" message and the property is created on first sign-in from the stored metadata. Successful signup redirects to `/dashboard`. |
+| 105 | **Subscription access gate** | `(app)/layout.tsx` evaluates the property subscription for every non-demo viewer. `SUSPENDED`, `TRIAL` past `trial_ends_at`, or `ACTIVE` past `subscription_ends_at` renders `SubscriptionBlockedScreen` (hotel name, plan, monthly amount, due date, **Hubungi Admin via WhatsApp**, **Logout**) instead of the modules. Data is never deleted. **Demo Mode bypasses the gate entirely.** |
+| 106 | **Room quota enforcement** | Settings → Kamar & Kategori shows `8 / 10 kamar • Paket Basic` (red + hint when full). `createRoom` counts `rooms` first and returns *"Kuota kamar paket Anda sudah penuh. Hubungi admin untuk tambah kamar (+Rp 15.000/kamar) atau upgrade paket."* when `count >= maxRooms`. |
+| 107 | **Separate platform owner login `/admin/login`** | Dark, executive console door (not `AuthShell`). After `signInWithPassword`, the server calls `is_platform_admin()`; a `false` result signs the session out and returns **"Akses ditolak — khusus Pemilik Sistem."** |
+| 108 | **Platform owner dashboard `/admin`** | Guarded by middleware (no session → `/admin/login`) **and** by `requirePlatformAdmin()`. Four KPI cards: **Total Hotel Partner** (active/trial/suspended breakdown), **Total Kamar Dikelola**, **Estimasi MRR (Bulanan)** (sum of `monthlyPrice` over `ACTIVE` only), **Segera Jatuh Tempo (≤ 7 Hari)**. Partner table with search + status filter and columns Hotel & Kota, Kuota Kamar (`used / max`), Paket & Add-On, Tagihan/Bln, Status, Jatuh Tempo, Tanggal Buku. Quick actions: **Ubah Paket / Kamar** (sheet with plan, extra rooms, status, expiry date and live `Rp` total), **Perpanjang +30 Hari**, **Suspend / Aktifkan**. |
+| 109 | **Database migration `0016_saas_platform_admin.sql`** | `platform_admins` + RLS (own row only) + `is_platform_admin()` (`security definer`, `set search_path = public`); subscription columns on `properties` with CHECK constraints; safe backfill of live properties to `ACTIVE` + 30 days; `bootstrap_property()` gains `p_city`, `p_plan`, `p_extra_rooms` (old 3-arg signature dropped so named-argument calls stay unambiguous, defaults keep old callers working) and starts new properties on `TRIAL` with `trial_ends_at = now() + interval '14 days'`; `admin_list_properties()` and `admin_update_property_subscription(...)` guarded by `if not public.is_platform_admin() then raise exception 'FORBIDDEN'; end if;`; ends with `notify pgrst, 'reload schema';`. |
+| 110 | **Billing integrity for partners** | `public.guard_property_subscription()` trigger: a non-admin `INSERT` is forced to `TRIAL` with `trial_ends_at` capped at 14 days from now, and a non-admin `UPDATE` that touches `subscription_plan`, `extra_rooms`, `subscription_status`, `trial_ends_at`, or `subscription_ends_at` raises `FORBIDDEN: subscription fields are managed by the platform owner`. Owners keep editing name, tax config, address, and the channel-manager key. |
+
+Implementation lives in `src/lib/billing.ts`, `src/app/login/page.tsx`,
+`src/app/register/page.tsx`, `src/components/auth/register-form.tsx`, `src/app/actions/auth.ts`,
+`src/components/billing/subscription-gate.tsx`, `src/app/(app)/layout.tsx`,
+`src/app/(app)/settings/settings-client.tsx`, `src/app/actions/settings.ts` (`createRoom`),
+`src/app/admin/login/page.tsx`, `src/components/admin/admin-login-form.tsx`, `src/app/admin/page.tsx`,
+`src/app/admin/admin-client.tsx`, `src/app/actions/platform.ts`, `src/lib/platform-admin.ts`,
+`src/lib/supabase/middleware.ts`, `src/lib/types.ts` (`Property`, `PlatformProperty`),
+`src/lib/demo-data.ts`, and `supabase/migrations/0016_saas_platform_admin.sql`.
+
+**Non-goals for v1.11.0**: no automatic payment gateway or invoice generation (the platform owner
+confirms transfers manually and presses **Perpanjang +30 Hari**), no prorating or mid-cycle plan
+changes, no per-property add-on pricing (the Rp 15.000 add-on is global), no self-service downgrade,
+no email/WhatsApp reminder automation (the console only counts hotels due within 7 days), no
+multi-property grouping per owner account, and no change to folio, shift, Night Audit, or reporting
+math. The WhatsApp number is configuration (`NEXT_PUBLIC_SUPPORT_WHATSAPP`), not a messaging
+integration.
+
 ---
 
 ## 2. Roles & Permissions
@@ -962,8 +1004,13 @@ verification, posting date lock, or Night Audit.
 | **Housekeeping** | today, rooms | Start/finish cleaning, report OOO. |
 | **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, night_audit. |
 | **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`, `night_audit`). |
+| **Platform Owner** (v1.11, `is_platform_admin()`) | `/admin` only — no hotel module | Read every property's subscription (`admin_list_properties`), change plan / extra rooms / status / expiry (`admin_update_property_subscription`), renew or suspend a partner. This is a separate platform identity from the hotel **Owner**, lives in `public.platform_admins`, and signs in at `/admin/login`. |
 
 Force Check-Out and blacklist management require `is_system_owner` **or** `settings.manage`.
+Subscription columns on `properties` require a **Platform Owner**: the trigger
+`guard_property_subscription` rejects any non-admin change to `subscription_plan`, `extra_rooms`,
+`subscription_status`, `trial_ends_at`, or `subscription_ends_at`. Hotel staff can read their own
+plan to render the quota and the billing screen, but they cannot upgrade themselves.
 Split-bill move requires `fo.actions`. Hanging-bill settlement requires `finance`,
 `finance.verify`, or Owner.
 
@@ -1645,6 +1692,38 @@ Audit.
   export keeps the staff totals that used to live in the removed `Staff performance` table.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass.
 
+### 4.20 Release v1.11.0 (Partner SaaS Subscriptions)
+
+Commercial release. One migration, three new screens (`/register`, `/admin/login`, `/admin`), one new
+access gate, and server-side room quota enforcement.
+
+- **Pricing library** — `src/lib/billing.ts` exports the plan catalog, `EXTRA_ROOM_PRICE = 15_000`,
+  `TRIAL_DAYS = 14`, `BILLING_CYCLE_DAYS = 30`, `maxRoomsFor(plan, extraRooms)`,
+  `monthlyPriceFor(plan, extraRooms)`, `recommendPlanForRooms(roomCount)`, `formatRupiah` /
+  `formatMonthlyPrice`, `subscriptionOf(property)` (returns status, due date, plan, quota, price),
+  `daysUntil`, and `supportWhatsappUrl()`. It is pure: the same numbers are used by the browser
+  preview, the server action, and the admin console.
+- **Registration** — `src/app/actions/auth.ts` keeps `bootstrap(supabase, input)`; `signUp` stores
+  `property_name`, `full_name`, `city`, `plan`, `extra_rooms`, and `rooms_estimate` in user metadata
+  and calls `bootstrap_property(p_name, p_full_name, p_email, p_city, p_plan, p_extra_rooms)` with a
+  quote recomputed on the server. `register-form.tsx` renders the live preview card.
+- **Gate** — `src/components/billing/subscription-gate.tsx` (`SubscriptionBlockedScreen`) is rendered
+  by `src/app/(app)/layout.tsx` when `subscriptionOf(property)` reports `SUSPENDED`, an expired
+  `TRIAL`, or an expired `ACTIVE`. Demo viewers always pass.
+- **Quota** — `createRoom` in `src/app/actions/settings.ts` reads the property plan + extra rooms,
+  counts `rooms`, and refuses to exceed `maxRoomsFor(...)`;
+  `RoomSection` in `settings-client.tsx` shows `used / max` and `Paket <Plan>`.
+- **Admin console** — `src/lib/platform-admin.ts` (`getPlatformAdmin`, `requirePlatformAdmin`,
+  `getAdminOverview`) wraps the `admin_*` RPCs and derives the KPI payload (totals, MRR, due-soon).
+  `src/app/actions/platform.ts` holds `adminSignIn`, `adminSignOut`, `adminUpdateSubscription`,
+  `adminExtendSubscription` (+30 days, status `ACTIVE`), and `adminToggleSuspension`, all guarded by
+  `requirePlatformAdmin()`. `src/app/admin/page.tsx` + `admin-client.tsx` render the KPIs, the
+  searchable table, and the subscription sheet.
+- **Middleware** — `src/lib/supabase/middleware.ts` sends signed-out `/admin/*` visitors to
+  `/admin/login` (not `/login`), keeping the two doors separate.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass; the demo workspace
+  renders the quota (`24 / 50 kamar • Paket Pro`) and never hits the billing gate.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1670,7 +1749,10 @@ Audit.
   drops, non-cash shift totals, denomination snapshots, an active add-on catalog with NETT and
   FOLLOW_PROPERTY items, sample room-move + rate-override timeline entries, and `id_card_path` on
   guests), so every screen — including the invoice, pro-forma, receipt, WhatsApp confirmation, room
-  move modal, edit modal, KTP scanner, and change history — can be reviewed without a backend.
+  move modal, edit modal, KTP scanner, and change history — can be reviewed without a backend. Demo
+  mode also carries a subscription (`PRO`, `ACTIVE`) and is **never** blocked by the v1.11 billing
+  gate, so `/register` pricing, the Settings room quota, and every partner module stay explorable
+  while `/admin` redirects to `/admin/login` (no platform identity exists in the demo dataset).
 - **Timezone correctness**: the 6 PM release badge and every "today" comparison use the property
   timezone (`properties.timezone`), never the browser clock or the server locale.
 
@@ -1700,6 +1782,8 @@ Audit.
 | `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservations` (v1.7) | No new columns. `room_id`, `room_type_id`, `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount`, and `breakfast_allocation` are updated by the `move_room` RPC and the state-aware edit action; `folio_charges` are never rewritten. |
 | `reservations` (v1.9) | `signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`), `signature_token_expires_at` (`TIMESTAMPTZ`), plus partial index `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`. The token columns are single-use capability fields cleared by `complete_guest_signature`. |
+| `properties` (v1.11) | `city` (`TEXT`, nullable), `subscription_plan` (`TEXT NOT NULL DEFAULT 'STARTER'`, `CHECK IN ('STARTER','BASIC','GROWTH','STANDARD','PRO')`), `extra_rooms` (`INTEGER NOT NULL DEFAULT 0`, `CHECK >= 0`), `subscription_status` (`TEXT NOT NULL DEFAULT 'TRIAL'`, `CHECK IN ('TRIAL','ACTIVE','SUSPENDED')`), `trial_ends_at` / `subscription_ends_at` (`TIMESTAMPTZ`, nullable). Existing rows with both dates `null` are backfilled to `ACTIVE` + `now() + interval '30 days'`. Trigger `guard_property_subscription` (`BEFORE INSERT OR UPDATE`) keeps billing admin-only. |
+| `platform_admins` (v1.11) | `user_id` (`UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE`), `email` (`TEXT`), `full_name` (`TEXT`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`). RLS enabled with a select policy limited to the caller's own row; grants are `SELECT` only, so admins are provisioned by SQL (service role), never from the app. Helper `public.is_platform_admin()` (`SECURITY DEFINER`, `SET search_path = public`) answers the guard question. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---

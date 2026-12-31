@@ -4,6 +4,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { RegisterForm } from "@/components/auth/register-form";
 import { DemoEntry } from "@/components/auth/login-form";
 import { getViewer } from "@/lib/auth";
+import { TRIAL_DAYS } from "@/lib/billing";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -18,22 +19,22 @@ export default async function RegisterPage() {
 
   return (
     <AuthShell
-      title="Create your property workspace"
+      title="Daftar Hotel Baru"
       subtitle={
         configured
-          ? "We create the property, its four default roles and make you the Owner."
-          : "Supabase is not connected yet, so signup is disabled in demo mode."
+          ? `Buat workspace hotel Anda dalam 1 menit — gratis trial ${TRIAL_DAYS} hari, tanpa kartu kredit.`
+          : "Supabase belum terhubung, jadi pendaftaran dinonaktifkan pada mode demo."
       }
       footer={
         configured ? (
           <>
-            Already have an account?{" "}
+            Sudah punya akun?{" "}
             <Link href="/login" className="font-semibold text-primary hover:underline">
-              Sign in
+              Login Partner
             </Link>
           </>
         ) : (
-          <>Add Supabase keys to .env.local to enable onboarding.</>
+          <>Tambahkan kunci Supabase di .env.local untuk mengaktifkan pendaftaran.</>
         )
       }
     >
