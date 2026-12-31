@@ -951,7 +951,7 @@ Print → Save as PDF), no automatic email/WhatsApp delivery of the report, no c
 multi-property consolidation, no shift edit/void from the report, and no change to shift close,
 verification, posting date lock, or Night Audit.
 
-### v1.11.0 — Partner Login & Self-Registration (14-Day Trial), Tiered Subscription Billing, Room Quota, Platform Owner Console (Current Release)
+### v1.11.0 — Partner Login & Self-Registration (14-Day Trial), Tiered Subscription Billing, Room Quota, Platform Owner Console
 
 Release v1.11.0 turns the product into a sellable SaaS platform. Hotels now register themselves at
 `/register`, immediately receive a **14-day free trial**, and see exactly what they will pay
@@ -993,6 +993,50 @@ multi-property grouping per owner account, and no change to folio, shift, Night 
 math. The WhatsApp number is configuration (`NEXT_PUBLIC_SUPPORT_WHATSAPP`), not a messaging
 integration.
 
+### v1.12.0 — Multi-Property Switcher, Platform Assisted Onboarding, Owner Staff Account Management (Current Release)
+
+Release v1.12.0 makes one login able to run **several hotel branches**. A new membership table links an
+account to many properties, the header gains a **Property Switcher**, the platform owner can open a
+hotel (or a 2nd/3rd branch) from `/admin` with **+ Tambah Hotel Partner**, and the hotel Owner creates,
+re-roles and deactivates staff accounts from Settings instead of the Supabase dashboard. Everything is
+one migration (`0017_multi_property_and_staff_management.sql`), the legacy `staff` row is kept in sync
+so every v1.0–v1.11 query keeps working, and **Demo Mode** is untouched.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 111 | **`property_memberships`** | `id`, `user_id` (→ `auth.users`, cascade), `property_id` (→ `properties`, cascade), `role_id` (→ `roles`), `full_name`, `email`, `is_active` (default true), `created_at`, `UNIQUE (user_id, property_id)`. RLS `SELECT` for the caller's own rows **and** rows of `current_property_id()` so an Owner can read the branch team. |
+| 112 | **`user_active_property`** | `user_id` (PK → `auth.users`, cascade), `property_id` (→ `properties`, cascade), `updated_at`. RLS `SELECT` / `UPDATE` limited to `user_id = auth.uid()`. |
+| 113 | **Zero-breakage backfill** | Every existing `staff` row is copied into `property_memberships` (`ON CONFLICT (user_id, property_id) DO NOTHING`) and `user_active_property` (`ON CONFLICT (user_id) DO NOTHING`), so no deployment loses access on upgrade. |
+| 114 | **`current_property_id()` (v1.12)** | Resolves `user_active_property` **verified against an active membership**, then the first active `property_memberships.property_id` (ordered by `created_at`), then `staff.property_id`. A suspended/deactivated branch can never trap a user. |
+| 115 | **`list_my_properties()`** | `SECURITY DEFINER`, `SET search_path = public`. Returns `property_id`, `name`, `city`, `role_name`, `subscription_status`, `is_current` for every **active** membership of `auth.uid()`, ordered by hotel name. |
+| 116 | **`switch_active_property(p_property_id)`** | Verifies an active membership, upserts `user_active_property`, and syncs `staff.property_id` / `staff.role_id` (inserting the row when the user had none) so every legacy query and RLS policy follows the selected branch. Raises `FORBIDDEN` for a branch the caller does not belong to. |
+| 117 | **Property Switcher UI** | `src/lib/properties.ts` (`getMyProperties`, cached per request) feeds `PropertySwitcher` in the mobile header and the desktop sidebar/topbar. It renders **only when the account has 2+ active memberships**, shows name, city, role, an **Aktif** badge and a warning for a branch whose subscription is not active. Selecting a branch calls `switchActiveProperty` then `router.refresh()`, so Today, Rooms, Finance, Reports and Settings all switch without logging out. |
+| 118 | **Subscription gate + branches** | The gate still evaluates the **currently active** property, and the blocked screen now offers the switcher when another active branch exists — a suspended hotel no longer locks the whole account. |
+| 119 | **`+ Tambah Hotel Partner` (`/admin`)** | Sheet with Nama Hotel, Kota, Nama Owner, Email Owner, Password Awal (optional), Paket (`STARTER`–`PRO`), Extra Rooms with a live `Rp` monthly preview from `src/lib/billing.ts`, and Status Awal (`TRIAL` 14 days / `ACTIVE` 30 days). The password field is annotated *"Kosongkan jika ingin menambahkan cabang baru ke akun Owner yang sudah terdaftar"*. |
+| 120 | **`adminProvisionProperty` action** | Guarded by `getPlatformAdmin()`; uses `supabaseAdmin` (`SUPABASE_SERVICE_ROLE_KEY`, server-only in `src/lib/supabase/admin.ts`) to find the auth user by email or create a confirmed one (`email_confirm: true`), calls `admin_provision_property(...)`, revalidates `/admin`, and returns a success toast with the login details. A missing service-role key returns a clear Indonesian message instead of a 500. |
+| 121 | **`admin_provision_property(...)` RPC** | Guarded by `is_platform_admin()` **or** service role (`auth.uid()` null). Creates the property with the requested subscription, seeds Meal Plans `RO`/`RB`, Rate Plans `BAR`/`CORP`/`PROMO`, Roles `Owner`/`Front Office`/`Housekeeping`/`Finance`, links `p_owner_user_id` as Owner in `property_memberships`, upserts `staff` only when absent, and sets `user_active_property` only when the user has no active branch — so a 2nd/3rd branch never hijacks the branch in use. |
+| 122 | **`bootstrap_property(...)` (v1.12)** | Still self-registers a brand-new hotel (now also writing `property_memberships` + `user_active_property`), but an account that already holds an active membership **joins that branch** instead of opening a second hotel — the invited-staff first login path. |
+| 123 | **Owner staff management (`/settings`)** | **Tim / Staf** lists the active property's memberships (name, email, role, `Aktif` / `Nonaktif`, `Anda` badge). **+ Tambah Staf** (Nama Lengkap, Email, Password Awal ≥ 6 chars, Role of this property) creates or reuses the auth account through the service role and links it with `owner_upsert_membership(...)`. Each row offers **Ubah Role** and **Nonaktifkan / Aktifkan**. |
+| 124 | **`owner_upsert_membership(...)` RPC** | `SECURITY DEFINER`; requires `has_permission('settings.manage')` on `current_property_id()` and a role that belongs to that property (`ROLE_NOT_FOUND` otherwise). Keeps `staff` / `user_active_property` consistent when a membership is added, re-roled or deactivated, and refuses `CANNOT_DEACTIVATE_SELF` / `CANNOT_DEMOTE_SELF`. |
+
+Implementation lives in `supabase/migrations/0017_multi_property_and_staff_management.sql`,
+`src/lib/properties.ts`, `src/lib/team.ts`, `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`,
+`findAuthUserByEmail`, `ensureAuthAccount`, `SERVICE_ROLE_MISSING_MESSAGE`),
+`src/app/actions/property.ts`, `src/app/actions/settings.ts` (`createStaffMember`, `updateStaffRole`,
+`setStaffActive`), `src/app/actions/platform.ts` (`adminProvisionProperty`),
+`src/components/shell/property-switcher.tsx`, `src/components/shell/app-header.tsx`,
+`src/components/shell/desktop-shell.tsx`, `src/components/billing/subscription-gate.tsx`,
+`src/app/(app)/layout.tsx`, `src/app/(app)/settings/page.tsx`,
+`src/app/(app)/settings/settings-client.tsx` (`TeamSection`), and `src/app/admin/admin-client.tsx`
+(`ProvisionPartnerForm`).
+
+**Non-goals for v1.12.0**: no cross-property consolidated reporting or MRR roll-up per owner group
+(each branch keeps its own reports), no shared guest database across branches, no per-property billing
+invoice grouping, no role inheritance between branches (each property keeps its own `roles`), no staff
+invitation email (the Owner shares the credentials), no bulk staff import, no branch deletion or transfer
+of ownership from the app, and no change to folio, shift, Night Audit, subscription pricing, or
+reporting math.
+
 ---
 
 ## 2. Roles & Permissions
@@ -1005,6 +1049,11 @@ integration.
 | **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, night_audit. |
 | **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`, `night_audit`). |
 | **Platform Owner** (v1.11, `is_platform_admin()`) | `/admin` only — no hotel module | Read every property's subscription (`admin_list_properties`), change plan / extra rooms / status / expiry (`admin_update_property_subscription`), renew or suspend a partner. This is a separate platform identity from the hotel **Owner**, lives in `public.platform_admins`, and signs in at `/admin/login`. |
+
+The hotel **Owner** (or any role holding `settings.manage`) can also create staff accounts, change a
+staff member's role, and deactivate a membership — always scoped to `current_property_id()` through
+`owner_upsert_membership(...)`, and never for their own account. The **Platform Owner** provisions whole
+hotels and extra branches through `admin_provision_property(...)`.
 
 Force Check-Out and blacklist management require `is_system_owner` **or** `settings.manage`.
 Subscription columns on `properties` require a **Platform Owner**: the trigger
@@ -1724,6 +1773,35 @@ access gate, and server-side room quota enforcement.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass; the demo workspace
   renders the quota (`24 / 50 kamar • Paket Pro`) and never hits the billing gate.
 
+### 4.21 Release v1.12.0 (Multi-Property, Assisted Onboarding & Owner Staff Accounts)
+
+- **Membership model** — `supabase/migrations/0017_multi_property_and_staff_management.sql` creates
+  `public.property_memberships` (unique per user + property) and `public.user_active_property`
+  (one active branch per user), backfills both from `public.staff`, and rewrites
+  `public.current_property_id()` to resolve the active branch with three fallbacks.
+- **Switcher** — `getMyProperties()` in `src/lib/properties.ts` wraps `list_my_properties()` and returns
+  `[]` when the RPC is missing, so an older database still renders. `PropertySwitcher` is a client
+  component that calls the `switchActiveProperty` server action (→ `switch_active_property` RPC) and
+  then `router.refresh()`; it is mounted in `AppHeader`, `DesktopSidebar`, `DesktopTopbar`, and the
+  blocked-subscription screen when the account owns more than one active branch.
+- **Assisted onboarding** — `adminProvisionProperty` in `src/app/actions/platform.ts` requires a
+  platform admin, resolves or creates the Owner's auth account with `ensureAuthAccount()`
+  (`email_confirm: true`), then calls `admin_provision_property(...)`. The admin console renders the
+  form inside `ProvisionPartnerForm` with a live price preview and shows a success toast with the login
+  details. Missing `SUPABASE_SERVICE_ROLE_KEY` yields
+  `SERVICE_ROLE_MISSING_MESSAGE` ("…Tambahkan kunci service role pada .env.local…").
+- **Owner staff accounts** — `getPropertyTeam()` in `src/lib/team.ts` reads the active property's
+  memberships (falling back to `staff` rows in Demo Mode / pre-migration databases). `createStaffMember`,
+  `updateStaffRole`, and `setStaffActive` in `src/app/actions/settings.ts` all require
+  `settings.manage` and delegate the write to `owner_upsert_membership(...)`, which keeps `staff` and
+  `user_active_property` in sync and blocks self-deactivation / self-demotion.
+- **Safety rails** — an invited staff member who signs in for the first time joins their existing
+  membership instead of creating a hotel; a deactivated branch is skipped by `current_property_id()`;
+  and a branch whose subscription is suspended can be left with one click instead of logging out.
+- **Verification** — the full migration chain (0001 → 0017) was applied twice on a real Postgres
+  instance (idempotent), and the switcher, provisioning, staff lifecycle and guard paths were exercised
+  end to end. `npx tsc --noEmit`, `npm run lint`, and `npm run build` all pass.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1784,6 +1862,9 @@ access gate, and server-side room quota enforcement.
 | `reservations` (v1.9) | `signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`), `signature_token_expires_at` (`TIMESTAMPTZ`), plus partial index `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`. The token columns are single-use capability fields cleared by `complete_guest_signature`. |
 | `properties` (v1.11) | `city` (`TEXT`, nullable), `subscription_plan` (`TEXT NOT NULL DEFAULT 'STARTER'`, `CHECK IN ('STARTER','BASIC','GROWTH','STANDARD','PRO')`), `extra_rooms` (`INTEGER NOT NULL DEFAULT 0`, `CHECK >= 0`), `subscription_status` (`TEXT NOT NULL DEFAULT 'TRIAL'`, `CHECK IN ('TRIAL','ACTIVE','SUSPENDED')`), `trial_ends_at` / `subscription_ends_at` (`TIMESTAMPTZ`, nullable). Existing rows with both dates `null` are backfilled to `ACTIVE` + `now() + interval '30 days'`. Trigger `guard_property_subscription` (`BEFORE INSERT OR UPDATE`) keeps billing admin-only. |
 | `platform_admins` (v1.11) | `user_id` (`UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE`), `email` (`TEXT`), `full_name` (`TEXT`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`). RLS enabled with a select policy limited to the caller's own row; grants are `SELECT` only, so admins are provisioned by SQL (service role), never from the app. Helper `public.is_platform_admin()` (`SECURITY DEFINER`, `SET search_path = public`) answers the guard question. |
+| `property_memberships` (v1.12) | `id` (`UUID PK`), `user_id` (`UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `role_id` (`UUID NOT NULL REFERENCES roles(id)`), `full_name` (`TEXT NOT NULL`), `email` (`TEXT NOT NULL`), `is_active` (`BOOLEAN NOT NULL DEFAULT true`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`), `UNIQUE (user_id, property_id)`; indexes on `user_id` and `(property_id, is_active)`. RLS `SELECT` for `user_id = auth.uid()` **or** `property_id = current_property_id()`; writes only through `SECURITY DEFINER` RPCs. |
+| `user_active_property` (v1.12) | `user_id` (`UUID PK REFERENCES auth.users(id) ON DELETE CASCADE`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `updated_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`). RLS `SELECT` / `UPDATE` limited to the caller's own row. |
+| `current_property_id()` (v1.12) | Replaces the single `staff` lookup: active branch from `user_active_property` verified against an active membership → first active `property_memberships` row → legacy `staff.property_id`. Every RLS policy on every table keeps using this function, so one switch moves the whole workspace. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---

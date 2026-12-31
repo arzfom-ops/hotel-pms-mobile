@@ -9,8 +9,9 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.11.0**. Migrasi terakhir: `supabase/migrations/0016_saas_platform_admin.sql`.
-Release v1.11.0 menambah satu migrasi baru (SaaS partner, langganan, dan konsol Pemilik Sistem).
+Versi aplikasi: **v1.12.0**. Migrasi terakhir: `supabase/migrations/0017_multi_property_and_staff_management.sql`.
+Release v1.12.0 menambah satu migrasi baru (multi-properti, onboarding terbantu, dan manajemen akun
+staf oleh Owner). Release v1.11.0 membawa SaaS partner, langganan, dan konsol Pemilik Sistem.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -25,6 +26,7 @@ Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 | 4 | Shift Kasir & Rekonsiliasi Transparan | `/finance`, header shift pill | `shifts`, `payments` |
 | 5 | Night Audit & Posting Date Lock | `/finance` tab Night Audit | `night_audits`, `properties.current_business_date`, trigger posting |
 | 6 | Platform SaaS, Langganan & Admin Pemilik Sistem | `/register`, `/login`, `/admin/login`, `/admin`, `/settings` | `properties` (kolom langganan), `platform_admins`, `rooms` |
+| 7 | Multi-Properti, Onboarding Terbantu & Manajemen Staf (v1.12) | header aplikasi, `/admin` (+ Tambah Hotel Partner), `/settings` → Peran & Tim | `property_memberships`, `user_active_property`, `staff`, `roles` |
 
 Aturan besar yang selalu berlaku:
 
@@ -748,6 +750,120 @@ Migrasi `0016_saas_platform_admin.sql` juga:
 - **Audit & keamanan**: hanya Pemilik Sistem yang bisa mengubah billing; partner hanya melihat status
   langganannya sendiri. Gerbang langganan bersifat read-only — tidak menghapus atau menulis data hotel.
 
+### 6.6 Multi-Properti & Property Switcher (v1.12)
+
+**Arti & Definisi**
+
+- **Membership** = satu baris `public.property_memberships` yang menghubungkan satu akun login
+  (`auth.users.id`) dengan satu properti beserta perannya. Satu akun boleh punya beberapa membership —
+  inilah yang membuat satu Owner bisa mengelola beberapa cabang.
+- **Properti Aktif** = cabang yang sedang dilihat. Disimpan di `public.user_active_property` (satu baris
+  per user) dan dipakai oleh `public.current_property_id()`, sehingga **semua** RLS, modul, dan laporan
+  membaca cabang yang sama.
+- **Property Switcher** = dropdown di header (mobile) dan topbar/sidebar (desktop) yang muncul **hanya
+  bila akun punya 2 membership aktif atau lebih**.
+
+**Kegunaan**
+
+- Owner grup hotel bisa berpindah cabang tanpa logout dan tanpa membuka browser lain.
+- Semua angka (Today, Rooms, Finance, Reports, Settings) langsung mengikuti cabang yang dipilih.
+- Cabang yang langganannya ditangguhkan **tidak** mengunci akun: gerbang langganan menampilkan pilihan
+  pindah ke cabang lain yang masih aktif.
+
+**Alur UX**
+
+1. `(app)/layout.tsx` memanggil `getMyProperties()` (`src/lib/properties.ts`) → RPC
+   `list_my_properties()` untuk viewer non-demo. Demo Mode tidak memanggil RPC (switcher tidak muncul).
+2. Bila hasilnya ≥ 2 properti, header menampilkan tombol nama hotel + ikon chevron. Klik → daftar
+   properti (nama, kota, peran, badge **Aktif**, dan peringatan bila langganan cabang itu tidak aktif).
+3. Memilih cabang lain menjalankan server action `switchActiveProperty(propertyId)`
+   (`src/app/actions/property.ts`) → RPC `switch_active_property(p_property_id)` → `router.refresh()`.
+   Layout, halaman, dan data langsung dirender ulang untuk cabang baru tanpa logout.
+4. RPC menolak properti yang tidak punya membership aktif (`FORBIDDEN`), sehingga URL/aksi tidak bisa
+   dipakai untuk mengintip cabang lain.
+
+**Relasi Data**
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `property_memberships` | `user_id`, `property_id`, `role_id`, `full_name`, `email`, `is_active`, `unique (user_id, property_id)` | RLS `SELECT` untuk baris sendiri **dan** baris properti aktif (agar Owner bisa melihat daftar tim). |
+| `user_active_property` | `user_id` (PK), `property_id`, `updated_at` | RLS `SELECT`/`UPDATE` hanya baris sendiri. |
+| `current_property_id()` | `user_active_property` → verifikasi membership aktif → membership aktif pertama → `staff.property_id` | Fallback berlapis: bila cabang aktif dinonaktifkan, user otomatis kembali ke cabang lain yang masih aktif. |
+| `list_my_properties()` | `property_id`, `name`, `city`, `role_name`, `subscription_status`, `is_current` | `security definer`, `set search_path = public`, hanya membership `is_active = true`. |
+| `switch_active_property(p_property_id)` | upsert `user_active_property` + sinkron `staff.property_id` / `staff.role_id` | Menjaga query lama yang masih membaca `public.staff` tetap konsisten. |
+| `staff` (legacy) | tetap satu baris per user | Ditulis ulang oleh switch/bootstrap agar v1.0–v1.11 tidak berubah perilaku. |
+
+**Backfill tanpa pemutusan**: migrasi menyalin semua baris `staff` yang sudah ada menjadi
+`property_memberships` dan `user_active_property` (`on conflict do nothing`). Deployment lama langsung
+punya satu membership per akun, jadi tidak ada hotel yang kehilangan akses setelah upgrade.
+
+### 6.7 Onboarding Terbantu: "+ Tambah Hotel Partner" (v1.12)
+
+**Kegunaan** — Pemilik Sistem bisa membuka hotel untuk partner tanpa menunggu partner mendaftar
+sendiri, dan bisa menambah cabang ke akun Owner yang sudah ada (email sama, tanpa membuat akun baru).
+
+**Alur UX (`/admin`)**
+
+1. Tombol **+ Tambah Hotel Partner** di header tabel membuka sheet berisi: **Nama Hotel**, **Kota**,
+   **Nama Owner**, **Email Owner**, **Password Awal** (opsional), **Paket** (`STARTER`–`PRO`),
+   **Extra Rooms** dengan pratinjau `Rp` bulanan langsung dari `src/lib/billing.ts`, dan
+   **Status Awal** (`TRIAL` 14 hari atau `ACTIVE` 30 hari).
+2. Catatan di field password: *"Kosongkan jika ingin menambahkan cabang baru ke akun Owner yang sudah
+   terdaftar."*
+3. Server action `adminProvisionProperty` (`src/app/actions/platform.ts`):
+   - menolak bila bukan Pemilik Sistem (`getPlatformAdmin()`),
+   - memakai `supabaseAdmin` (`SUPABASE_SERVICE_ROLE_KEY`) untuk mencari user berdasarkan email atau
+     membuat user baru **auto-confirmed** (`email_confirm: true`),
+   - memanggil RPC `admin_provision_property(...)`,
+   - `revalidatePath("/admin")` lalu menampilkan toast sukses berisi detail login.
+4. Bila `SUPABASE_SERVICE_ROLE_KEY` belum diisi, action mengembalikan pesan Indonesia yang jelas
+   (bukan error 500).
+
+**Isi RPC `admin_provision_property(p_owner_user_id, p_owner_full_name, p_owner_email, p_name, p_city,
+p_plan, p_extra_rooms, p_status, p_ends_at)`** — dijaga `is_platform_admin()` atau service role
+(`auth.uid()` null):
+
+- membuat properti + kolom langganan (`TRIAL` → `trial_ends_at`, `ACTIVE` → `subscription_ends_at`),
+- mengisi `current_business_date`,
+- seed Meal Plan `RO` / `RB`, Rate Plan `BAR` / `CORP` / `PROMO`, dan 4 peran (`Owner`,
+  `Front Office`, `Housekeeping`, `Finance`),
+- menautkan Owner sebagai `Owner` di `property_memberships`,
+- membuat baris `staff` bila user belum punya, dan mengisi `user_active_property` **hanya** bila user
+  belum punya cabang aktif (menambah cabang ke-2 tidak memindahkan cabang yang sedang dipakai).
+
+### 6.8 Manajemen Akun Staf oleh Owner (v1.12)
+
+**Kegunaan** — Owner tidak perlu lagi membuat akun di dashboard Supabase. Semua akun staf dibuat,
+diubah perannya, dan dinonaktifkan dari `/settings` → **Peran & Hak Akses** → **Tim / Staf**.
+
+**Alur UX**
+
+1. Daftar **Tim / Staf** menampilkan seluruh `property_memberships` milik **properti aktif**:
+   nama, email, role, dan status **Aktif** / **Nonaktif**. Baris akun sendiri diberi badge **Anda**.
+2. **+ Tambah Staf** membuka sheet berisi **Nama Lengkap**, **Email**, **Password Awal**
+   (minimal 6 karakter, opsional bila email sudah punya akun), dan **Role** (dropdown peran properti
+   ini saja).
+3. Server action `createStaffMember` (`src/app/actions/settings.ts`) wajib lolos
+   `actionContext("settings.manage")`, membuat user auto-confirmed lewat `SUPABASE_SERVICE_ROLE_KEY`
+   (atau memakai ulang user yang sudah ada), lalu memanggil `owner_upsert_membership(...)`.
+4. **Ubah Role** menyimpan peran baru pada membership properti ini; **Nonaktifkan / Aktifkan**
+   mengubah `is_active`. Keduanya juga menyinkronkan `staff` dan `user_active_property` agar query
+   legacy tetap benar.
+5. Owner **tidak bisa** menonaktifkan atau menurunkan peran akunnya sendiri (RPC melempar
+   `CANNOT_DEACTIVATE_SELF` / `CANNOT_DEMOTE_SELF`).
+
+**Relasi Data**
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `owner_upsert_membership(p_user_id, p_role_id, p_full_name, p_email, p_is_active)` | tambah / ubah membership properti aktif | `security definer`; guard `has_permission('settings.manage')` + role harus milik properti ini |
+| `property_memberships` | sumber kebenaran daftar tim | nonaktif = `is_active = false`, riwayat transaksi tetap utuh |
+| `staff` | disinkronkan otomatis | bila staf punya cabang lain, baris `staff` dipindah ke cabang itu; bila tidak, `is_active = false` |
+
+**Login pertama staf**: `bootstrap_property()` pada login berikutnya mendeteksi membership aktif dan
+langsung membuat baris `staff` untuk cabang tersebut — staf baru **tidak** pernah membuat hotel baru
+secara tidak sengaja.
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -906,13 +1022,17 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Verifikasi shift, settle OTA receivable | `finance.verify` atau `finance` |
 | Jalankan Night Audit | `night_audit` |
 | Kelola rate plan, meal plan, segmen, pajak, kamar, role | `settings.manage` |
+| Tambah staf, ubah role staf, aktif/nonaktifkan staf (properti aktif) | `settings.manage` |
 | Force Check-Out & blacklist | `is_system_owner` atau `settings.manage` |
 
 ## Lampiran B — Berkas Kunci
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0016_saas_platform_admin.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0017_multi_property_and_staff_management.sql` |
+| Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
+| Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
+| Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |
 | Selector laporan & folio | `src/lib/selectors.ts` |
@@ -923,7 +1043,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Mesin harga langganan (paket, add-on, rekomendasi) | `src/lib/billing.ts` |
 | Registrasi partner + login | `src/app/register/page.tsx`, `src/components/auth/register-form.tsx`, `src/app/actions/auth.ts` |
 | Gerbang langganan partner | `src/app/(app)/layout.tsx`, `src/components/billing/subscription-gate.tsx` |
-| Konsol Pemilik Sistem | `src/app/admin/page.tsx`, `src/app/admin/admin-client.tsx`, `src/app/actions/platform.ts`, `src/lib/platform-admin.ts` |
+| Konsol Pemilik Sistem & "+ Tambah Hotel Partner" | `src/app/admin/page.tsx`, `src/app/admin/admin-client.tsx`, `src/app/actions/platform.ts`, `src/lib/platform-admin.ts` |
 | Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |

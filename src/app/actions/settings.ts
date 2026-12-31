@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { subscriptionOf } from "@/lib/billing";
 import { normalisePermissions } from "@/lib/permissions";
 import { isGuestSegment } from "@/lib/segments";
+import { ensureAuthAccount, type AuthAccount } from "@/lib/supabase/admin";
 import type { AddonCategory, AddonTaxBehavior, GuestSegment, TaxMode } from "@/lib/types";
 import {
   actionContext,
@@ -12,9 +13,12 @@ import {
   readNumber,
   readText,
   type ActionState,
+  type Supabase,
 } from "./_context";
 
 const SETTINGS_PATHS = ["/settings", "/dashboard", "/rooms", "/finance", "/reports"];
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function revalidateSettings() {
   for (const path of SETTINGS_PATHS) revalidatePath(path);
@@ -659,5 +663,170 @@ export async function regenerateCmApiKey(): Promise<ActionState> {
   return {
     ok: true,
     message: "Channel manager API key regenerated. Update every connected channel manager with the new key.",
+  };
+}
+
+/* ------------------------------------------------------------------ team ---- */
+
+function membershipErrorMessage(message: string): string {
+  if (message.includes("CANNOT_DEACTIVATE_SELF")) {
+    return "Anda tidak dapat menonaktifkan akun Anda sendiri.";
+  }
+  if (message.includes("CANNOT_DEMOTE_SELF")) {
+    return "Anda tidak dapat mengubah peran akun Owner sendiri.";
+  }
+  if (message.includes("FORBIDDEN")) {
+    return "Hanya Owner atau peran dengan izin “Manage property & master data” yang dapat mengubah tim.";
+  }
+  if (message.includes("ROLE_NOT_FOUND")) return "Peran tidak ditemukan pada properti ini.";
+  if (message.includes("USER_NOT_FOUND")) return "Akun login staf tidak ditemukan.";
+  if (message.includes("NO_ACTIVE_PROPERTY")) return "Tidak ada properti aktif. Pilih properti terlebih dahulu.";
+  if (message.includes("does not exist")) {
+    return "Migrasi 0017_multi_property_and_staff_management.sql belum dijalankan pada database ini.";
+  }
+  return message;
+}
+
+interface MembershipInput {
+  userId: string;
+  roleId: string;
+  fullName: string;
+  email: string;
+  isActive: boolean;
+}
+
+async function upsertMembership(
+  supabase: Supabase,
+  input: MembershipInput,
+): Promise<{ roleName: string | null; error: string | null }> {
+  const { data, error } = await supabase.rpc("owner_upsert_membership", {
+    p_user_id: input.userId,
+    p_role_id: input.roleId,
+    p_full_name: input.fullName,
+    p_email: input.email,
+    p_is_active: input.isActive,
+  });
+  if (error) return { roleName: null, error: membershipErrorMessage(error.message) };
+  return { roleName: (data as { role_name?: string } | null)?.role_name ?? null, error: null };
+}
+
+/** "+ Tambah Staf" — creates (or reuses) the login and links it to this property. */
+export async function createStaffMember(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const fullName = readText(formData, "fullName");
+  const email = readText(formData, "email").toLowerCase();
+  const password = readText(formData, "password");
+  const roleId = readText(formData, "roleId");
+
+  if (!fullName) return { ok: false, message: "Nama lengkap wajib diisi." };
+  if (!EMAIL_PATTERN.test(email)) return { ok: false, message: "Email tidak valid." };
+  if (password && password.length < 6) return { ok: false, message: "Password awal minimal 6 karakter." };
+  if (!roleId) return { ok: false, message: "Pilih peran untuk staf ini." };
+
+  const { data: role } = await supabase
+    .from("roles")
+    .select("id, name")
+    .eq("id", roleId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!role) return { ok: false, message: "Peran tidak ditemukan pada properti ini." };
+
+  let account: AuthAccount;
+  try {
+    account = await ensureAuthAccount({ email, password, fullName });
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : "Gagal menyiapkan akun login staf.",
+    };
+  }
+
+  const result = await upsertMembership(supabase, {
+    userId: account.id,
+    roleId,
+    fullName,
+    email,
+    isActive: true,
+  });
+  if (result.error) return { ok: false, message: result.error };
+
+  revalidateSettings();
+  return {
+    ok: true,
+    message: account.created
+      ? `${fullName} ditambahkan sebagai ${role.name}. Login ${email}${password ? ` / password: ${password}` : ""}.`
+      : `${fullName} ditambahkan sebagai ${role.name}. Email ${email} sudah punya akun, password lama tetap berlaku.`,
+  };
+}
+
+async function loadMembership(supabase: Supabase, userId: string, propertyId: string) {
+  const { data } = await supabase
+    .from("property_memberships")
+    .select("user_id, role_id, full_name, email, is_active")
+    .eq("property_id", propertyId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  return data as
+    | { user_id: string; role_id: string; full_name: string; email: string; is_active: boolean }
+    | null;
+}
+
+/** Ubah Role — same membership, new role from this property's role list. */
+export async function updateStaffRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const userId = readText(formData, "userId");
+  const roleId = readText(formData, "roleId");
+  if (!userId || !roleId) return { ok: false, message: "Staf dan peran wajib dipilih." };
+
+  const membership = await loadMembership(supabase, userId, viewer.property.id);
+  if (!membership) return { ok: false, message: "Staf tidak ditemukan pada properti ini." };
+
+  const result = await upsertMembership(supabase, {
+    userId,
+    roleId,
+    fullName: membership.full_name,
+    email: membership.email,
+    isActive: membership.is_active,
+  });
+  if (result.error) return { ok: false, message: result.error };
+
+  revalidateSettings();
+  return { ok: true, message: `Peran ${membership.full_name} diubah menjadi ${result.roleName ?? "peran baru"}.` };
+}
+
+/** Nonaktifkan / Aktifkan a staff membership for this property only. */
+export async function setStaffActive(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const userId = readText(formData, "userId");
+  const active = readText(formData, "active") === "1";
+  if (!userId) return { ok: false, message: "Staf tidak ditemukan." };
+
+  const membership = await loadMembership(supabase, userId, viewer.property.id);
+  if (!membership) return { ok: false, message: "Staf tidak ditemukan pada properti ini." };
+
+  const result = await upsertMembership(supabase, {
+    userId,
+    roleId: membership.role_id,
+    fullName: membership.full_name,
+    email: membership.email,
+    isActive: active,
+  });
+  if (result.error) return { ok: false, message: result.error };
+
+  revalidateSettings();
+  return {
+    ok: true,
+    message: active
+      ? `${membership.full_name} diaktifkan kembali di properti ini.`
+      : `${membership.full_name} dinonaktifkan. Akses ke properti ini dicabut, data tetap tersimpan.`,
   };
 }

@@ -12,9 +12,11 @@ import {
 } from "lucide-react";
 import { MODULES } from "@/lib/permissions";
 import type { ModuleKey } from "@/lib/types";
+import type { MyProperty } from "@/lib/properties";
 import { initials } from "@/lib/format";
 import { NAV_ICONS } from "@/components/shell/bottom-nav";
 import { BusinessDateBadge } from "@/components/shell/business-date-badge";
+import { PropertySwitcher } from "@/components/shell/property-switcher";
 import { ShiftStatusPill } from "@/components/shell/shift-status-pill";
 import type { ShiftQuickAccess } from "@/lib/shift";
 
@@ -27,11 +29,13 @@ export function DesktopSidebar({
   staffName,
   roleName,
   modules,
+  properties = [],
 }: {
   propertyName: string;
   staffName: string;
   roleName: string;
   modules: ModuleKey[];
+  properties?: MyProperty[];
 }) {
   const pathname = usePathname();
   const items = MODULES.filter((item) => modules.includes(item.key));
@@ -51,6 +55,11 @@ export function DesktopSidebar({
               </div>
             </div>
           </div>
+          {properties.length > 1 ? (
+            <div className="mb-space-xs">
+              <PropertySwitcher properties={properties} variant="desktop" />
+            </div>
+          ) : null}
           <div className="mt-space-sm flex items-center justify-between gap-2 rounded-lg bg-surface-container-low px-space-sm py-space-xs">
             <div className="flex min-w-0 items-center gap-space-xs">
               <span className="h-2 w-2 flex-shrink-0 rounded-full bg-tertiary-container" />
@@ -127,6 +136,7 @@ export function DesktopTopbar({
   wallClockDate,
   timezone,
   shiftAccess = null,
+  properties = [],
 }: {
   propertyName: string;
   staffName: string;
@@ -136,6 +146,7 @@ export function DesktopTopbar({
   wallClockDate: string;
   timezone: string;
   shiftAccess?: ShiftQuickAccess | null;
+  properties?: MyProperty[];
 }) {
   return (
     <header className="fixed left-0 right-0 top-0 z-40 hidden h-16 items-center justify-between gap-space-md bg-surface/80 px-margin shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:left-64 lg:flex">
@@ -152,6 +163,7 @@ export function DesktopTopbar({
       </div>
 
       <div className="flex flex-shrink-0 items-center gap-space-md">
+        {properties.length > 1 ? <PropertySwitcher properties={properties} variant="desktop" /> : null}
         <BusinessDateBadge businessDate={businessDate} wallClockDate={wallClockDate} />
         {shiftAccess ? (
           <ShiftStatusPill

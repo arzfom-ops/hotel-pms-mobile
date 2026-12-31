@@ -17,6 +17,9 @@ import {
   Star,
   Tags,
   Trash2,
+  UserMinus,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
@@ -27,6 +30,7 @@ import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import type { TeamMember } from "@/lib/team";
 import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
@@ -36,10 +40,12 @@ import {
   createRole,
   createRoom,
   createRoomType,
+  createStaffMember,
   deleteAddonItem,
   deleteRole,
   regenerateCmApiKey,
   setDefaultMealPlan,
+  setStaffActive,
   toggleAddonItem,
   toggleMealPlan,
   toggleRatePlan,
@@ -49,6 +55,7 @@ import {
   updatePropertyProfile,
   updateRole,
   updateSegments,
+  updateStaffRole,
   updateTaxConfig,
 } from "@/app/actions/settings";
 
@@ -78,15 +85,17 @@ const ADDON_TAX_LABEL: Record<string, string> = {
 
 export function SettingsClient({
   data,
+  team,
   permissions,
   isDemo,
 }: {
   data: SettingsData;
+  team: TeamMember[];
   permissions: string[];
   isDemo: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("profile");
-  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role" | "addonItem">(null);
+  const [sheet, setSheet] = useState<null | "roomType" | "room" | "ratePlan" | "mealPlan" | "role" | "addonItem" | "staff">(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
   const [editingRatePlan, setEditingRatePlan] = useState<RatePlan | null>(null);
@@ -120,7 +129,12 @@ export function SettingsClient({
             onCreate={() => setSheet("role")}
             onEdit={(role) => setEditingRole(role)}
           />
-          <TeamSection data={data} />
+          <TeamSection
+            data={data}
+            team={team}
+            canManage={canManage}
+            onAdd={() => setSheet("staff")}
+          />
         </>
       ) : null}
       {tab === "rooms" ? (
@@ -426,6 +440,59 @@ export function SettingsClient({
             <AddonItemFields item={editingAddonItem} />
           </ActionForm>
         ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        open={sheet === "staff"}
+        onClose={() => setSheet(null)}
+        title="Tambah Staf"
+        subtitle={`Akun baru untuk ${data.property.name}`}
+      >
+        <ActionForm
+          action={createStaffMember}
+          submitLabel="Buat Akun Staf"
+          pendingLabel="Menyiapkan akun…"
+          resetOnSuccess
+          onSuccess={() => setSheet(null)}
+        >
+          <Field label="Nama Lengkap">
+            <input className={inputClass} name="fullName" placeholder="Siti Rahma" required />
+          </Field>
+          <Field label="Email">
+            <input
+              className={inputClass}
+              name="email"
+              type="email"
+              placeholder="siti@hotel.com"
+              autoComplete="off"
+              required
+            />
+          </Field>
+          <Field
+            label="Password Awal (opsional)"
+            hint="Minimal 6 karakter. Kosongkan bila email ini sudah punya akun — password lama tetap berlaku."
+          >
+            <input
+              className={inputClass}
+              name="password"
+              type="text"
+              placeholder="••••••"
+              autoComplete="new-password"
+            />
+          </Field>
+          <Field label="Role" hint="Hanya peran milik properti ini yang dapat dipilih.">
+            <select className={inputClass} name="roleId" required defaultValue="">
+              <option value="" disabled>
+                Pilih peran…
+              </option>
+              {data.roles.map((role) => (
+                <option key={role.id} value={role.id}>
+                  {role.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </ActionForm>
       </BottomSheet>
 
       <BottomSheet open={sheet === "role"} onClose={() => setSheet(null)} title="New custom role">
@@ -1386,30 +1453,144 @@ function RoleSection({
   );
 }
 
-function TeamSection({ data }: { data: SettingsData }) {
+function TeamSection({
+  data,
+  team,
+  canManage,
+  onAdd,
+}: {
+  data: SettingsData;
+  team: TeamMember[];
+  canManage: boolean;
+  onAdd: () => void;
+}) {
+  const roleName = (roleId: string) => data.roles.find((role) => role.id === roleId)?.name ?? "—";
+  const activeCount = team.filter((member) => member.isActive).length;
+
   return (
     <section className="space-y-2">
-      <h2 className="px-1 text-label-sm uppercase tracking-wider text-on-surface-variant">Team ({data.staff.length})</h2>
-      {data.staff.map((member) => {
-        const role = data.roles.find((item) => item.id === member.role_id);
-        return (
-          <article key={member.id} className={`${cardClass} flex items-center justify-between p-3`}>
+      <div className="flex items-center justify-between px-1">
+        <h2 className="flex items-center gap-1.5 text-label-sm uppercase tracking-wider text-on-surface-variant">
+          <Users className="h-3.5 w-3.5" strokeWidth={2} /> Tim / Staf ({team.length})
+        </h2>
+        {canManage ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+          >
+            <UserPlus className="h-3.5 w-3.5" /> Tambah Staf
+          </button>
+        ) : null}
+      </div>
+
+      <p className="px-1 text-[10px] text-on-surface-variant">
+        {activeCount} aktif • {team.length - activeCount} nonaktif di properti{" "}
+        <span className="font-semibold text-on-surface">{data.property.name}</span>. Akun staf hanya
+        berlaku untuk properti ini; cabang lain dikelola dari propertinya masing-masing.
+      </p>
+
+      {team.length === 0 ? (
+        <EmptyState
+          title="Belum ada staf"
+          hint="Tambahkan akun staf pertama agar front office bisa mulai bekerja."
+          icon={<Users className="h-5 w-5" />}
+        />
+      ) : null}
+
+      {team.map((member) => (
+        <article key={member.membershipId} className={`${cardClass} p-3`}>
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-on-surface">{member.full_name}</p>
+              <p className="truncate text-xs font-bold text-on-surface">
+                {member.fullName}
+                {member.isSelf ? (
+                  <span className="ml-1.5 rounded bg-primary-soft px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">
+                    Anda
+                  </span>
+                ) : null}
+              </p>
               <p className="truncate text-[10px] text-on-surface-variant">{member.email}</p>
             </div>
             <div className="flex flex-col items-end gap-1">
-              <Badge tone={role?.is_system_owner ? "indigo" : "blue"}>{role?.name ?? "—"}</Badge>
-              <span className="text-[9px] font-semibold uppercase tracking-wide text-on-surface-variant">
-                {member.is_active ? "Active" : "Inactive"}
+              <Badge tone={member.isActive ? "blue" : "slate"}>{roleName(member.roleId)}</Badge>
+              <span
+                className={`text-[9px] font-semibold uppercase tracking-wide ${
+                  member.isActive ? "text-tertiary" : "text-error"
+                }`}
+              >
+                {member.isActive ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-          </article>
-        );
-      })}
+          </div>
+
+          {canManage ? (
+            <div className="mt-2.5 space-y-2 border-t border-surface-container pt-2.5">
+              {member.isSelf ? (
+                <p className="text-[10px] text-on-surface-variant">
+                  Ini akun Anda sendiri. Peran dan statusnya tidak dapat diubah dari sini agar Owner
+                  tidak bisa terkunci dari propertinya.
+                </p>
+              ) : (
+                <>
+                  <ActionForm
+                    action={updateStaffRole}
+                    submitLabel="Ubah Role"
+                    pendingLabel="Menyimpan…"
+                    submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-surface-container-low text-label-sm text-on-surface"
+                    className="space-y-2"
+                    confirmMessage={`Ubah peran ${member.fullName}?`}
+                  >
+                    <input type="hidden" name="userId" value={member.userId} />
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] uppercase tracking-wide text-on-surface-variant">
+                        Role di properti ini
+                      </span>
+                      <select className={inputClass} name="roleId" defaultValue={member.roleId}>
+                        {data.roles.map((role) => (
+                          <option key={role.id} value={role.id}>
+                            {role.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </ActionForm>
+
+                  <ActionForm
+                    action={setStaffActive}
+                    submitLabel={member.isActive ? "Nonaktifkan" : "Aktifkan"}
+                    pendingLabel="Memproses…"
+                    submitIcon={
+                      member.isActive ? (
+                        <UserMinus className="h-3.5 w-3.5" />
+                      ) : (
+                        <UserPlus className="h-3.5 w-3.5" />
+                      )
+                    }
+                    submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg text-label-sm ${
+                      member.isActive
+                        ? "bg-error-container text-on-error-container"
+                        : "bg-tertiary-fixed text-on-tertiary-fixed"
+                    }`}
+                    confirmMessage={
+                      member.isActive
+                        ? `Nonaktifkan ${member.fullName}? Akses ke properti ini dicabut, data tetap tersimpan.`
+                        : undefined
+                    }
+                  >
+                    <input type="hidden" name="userId" value={member.userId} />
+                    <input type="hidden" name="active" value={member.isActive ? "0" : "1"} />
+                  </ActionForm>
+                </>
+              )}
+            </div>
+          ) : null}
+        </article>
+      ))}
+
       <p className="px-1 text-[10px] text-on-surface-variant">
-        Staff accounts are created in Supabase Auth; assign the matching role to each account in the
-        <code className="mx-1 rounded bg-surface px-1">staff</code> table.
+        Password staf dibuat oleh Owner saat menambah akun (otomatis terkonfirmasi, tanpa email
+        verifikasi). Email yang sudah punya akun akan dipakai ulang dengan password lama.
       </p>
     </section>
   );

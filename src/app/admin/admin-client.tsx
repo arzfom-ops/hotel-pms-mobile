@@ -1,22 +1,27 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Ban,
   BedDouble,
   CalendarClock,
   CheckCircle2,
+  Hotel,
   Pencil,
   PlusCircle,
   Search,
   ShieldCheck,
   Wallet,
+  X,
 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import {
+  BILLING_CYCLE_DAYS,
   PLAN_CATALOG,
   PLAN_KEYS,
+  TRIAL_DAYS,
   daysUntil,
   formatMonthlyPrice,
   formatRupiah,
@@ -32,6 +37,7 @@ import type { PlatformProperty } from "@/lib/types";
 import type { AdminKpi } from "@/lib/platform-admin";
 import {
   adminExtendSubscription,
+  adminProvisionProperty,
   adminSignOut,
   adminToggleSuspension,
   adminUpdateSubscription,
@@ -68,9 +74,18 @@ export function AdminDashboard({
   properties: PlatformProperty[];
   loadError?: string | null;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [editing, setEditing] = useState<PlatformProperty | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const finishProvisioning = (message: string) => {
+    setAdding(false);
+    setToast(message);
+    router.refresh();
+  };
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -157,6 +172,13 @@ export function AdminDashboard({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
             <h2 className="text-headline-sm text-white">Manajemen Partner</h2>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAdding(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#67f4b7] px-3 text-label-sm font-semibold text-[#0b1c30] transition hover:bg-[#8ff8cb]"
+              >
+                <PlusCircle className="h-3.5 w-3.5" strokeWidth={2.2} /> + Tambah Hotel Partner
+              </button>
               <div className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2 ring-1 ring-white/10">
                 <Search className="h-4 w-4 text-white/40" />
                 <input
@@ -324,6 +346,36 @@ export function AdminDashboard({
       >
         {editing ? <SubscriptionEditor property={editing} onSaved={() => setEditing(null)} /> : null}
       </BottomSheet>
+
+      <BottomSheet
+        open={adding}
+        onClose={() => setAdding(false)}
+        title="Tambah Hotel Partner"
+        subtitle="Buat hotel baru, atau tambahkan cabang ke akun Owner yang sudah terdaftar."
+      >
+        <ProvisionPartnerForm onProvisioned={finishProvisioning} />
+      </BottomSheet>
+
+      {toast ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[70] flex justify-center px-4">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto flex w-full max-w-2xl items-start gap-2.5 rounded-xl bg-[#67f4b7]/15 p-3 shadow-xl ring-1 ring-[#67f4b7]/40"
+          >
+            <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#67f4b7]" strokeWidth={2.2} />
+            <p className="min-w-0 flex-1 text-body-sm text-white">{toast}</p>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Tutup notifikasi"
+              className="-mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -463,6 +515,148 @@ function SubscriptionEditor({
             {PLAN_CATALOG[plan].baseRooms} kamar paket + {extraRooms} × Rp 15.000 = {formatRupiah(price)}
           </p>
         ) : null}
+      </div>
+    </ActionForm>
+  );
+}
+
+const sheetFieldClass =
+  "w-full rounded-xl bg-surface-container-low px-3.5 py-2.5 text-body-md text-on-surface outline-none focus:ring-2 focus:ring-primary";
+
+const sheetLabelClass = "mb-1.5 block text-label-md text-on-surface-variant";
+
+/**
+ * "+ Tambah Hotel Partner". The password is optional on purpose: an Owner that
+ * already exists (2nd/3rd branch) keeps their old credentials.
+ */
+function ProvisionPartnerForm({ onProvisioned }: { onProvisioned: (message: string) => void }) {
+  const [plan, setPlan] = useState<SubscriptionPlan>("STARTER");
+  const [extraRooms, setExtraRooms] = useState(0);
+  const [initialStatus, setInitialStatus] = useState<"TRIAL" | "ACTIVE">("TRIAL");
+
+  const price = monthlyPriceFor(plan, extraRooms);
+  const maxRooms = maxRoomsFor(plan, extraRooms);
+
+  return (
+    <ActionForm
+      action={adminProvisionProperty}
+      submitLabel="Buat Hotel Partner"
+      pendingLabel="Menyiapkan hotel…"
+      resetOnSuccess
+      onSuccess={(state) => onProvisioned(state.message)}
+      className="space-y-3"
+    >
+      <div className="flex items-start gap-2 rounded-xl bg-surface-container-low p-3">
+        <Hotel className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" strokeWidth={1.9} />
+        <p className="text-label-sm text-on-surface-variant">
+          Properti baru langsung mendapat Meal Plan (RO/RB), Rate Plan (BAR/CORP/PROMO), empat peran
+          standar, dan Owner sebagai pemilik properti.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className={sheetLabelClass}>Nama Hotel</span>
+          <input className={sheetFieldClass} name="propertyName" placeholder="Hotel Melati" required />
+        </label>
+        <label className="block">
+          <span className={sheetLabelClass}>Kota</span>
+          <input className={sheetFieldClass} name="city" placeholder="Bandung" required />
+        </label>
+      </div>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Nama Owner</span>
+        <input className={sheetFieldClass} name="ownerName" placeholder="Budi Santoso" required />
+      </label>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Email Owner</span>
+        <input
+          className={sheetFieldClass}
+          name="ownerEmail"
+          type="email"
+          placeholder="owner@hotel.com"
+          autoComplete="off"
+          required
+        />
+        <span className="mt-1 block text-label-sm text-on-surface-variant">
+          Email ini menjadi akun login Owner ke aplikasi partner.
+        </span>
+      </label>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Password Awal (opsional)</span>
+        <input
+          className={sheetFieldClass}
+          name="password"
+          type="text"
+          placeholder="Minimal 6 karakter"
+          autoComplete="new-password"
+        />
+        <span className="mt-1 block text-label-sm text-on-surface-variant">
+          Kosongkan jika ingin menambahkan cabang baru ke akun Owner yang sudah terdaftar.
+        </span>
+      </label>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Paket</span>
+        <select
+          className={sheetFieldClass}
+          name="plan"
+          value={plan}
+          onChange={(event) => setPlan(event.target.value as SubscriptionPlan)}
+        >
+          {PLAN_KEYS.map((key) => (
+            <option key={key} value={key}>
+              {PLAN_CATALOG[key].label} — {PLAN_CATALOG[key].baseRooms} kamar ·{" "}
+              {formatRupiah(PLAN_CATALOG[key].basePrice)}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className={sheetLabelClass}>Extra Rooms</span>
+          <input
+            className={sheetFieldClass}
+            type="number"
+            name="extraRooms"
+            min={0}
+            max={500}
+            value={extraRooms}
+            onChange={(event) => setExtraRooms(Math.max(0, Math.min(500, Number(event.target.value) || 0)))}
+          />
+        </label>
+        <label className="block">
+          <span className={sheetLabelClass}>Status Awal</span>
+          <select
+            className={sheetFieldClass}
+            name="initialStatus"
+            value={initialStatus}
+            onChange={(event) => setInitialStatus(event.target.value as "TRIAL" | "ACTIVE")}
+          >
+            <option value="TRIAL">TRIAL — {TRIAL_DAYS} hari</option>
+            <option value="ACTIVE">ACTIVE — {BILLING_CYCLE_DAYS} hari</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="rounded-xl bg-surface-container-low p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-label-md text-on-surface-variant">Kuota kamar</span>
+          <span className="tnum text-body-md font-semibold text-on-surface">{maxRooms} kamar</span>
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-2">
+          <span className="text-label-md text-on-surface-variant">Tagihan bulanan</span>
+          <span className="tnum text-body-md font-semibold text-primary">{formatMonthlyPrice(price)}</span>
+        </div>
+        <p className="mt-1 text-label-sm text-on-surface-variant">
+          {PLAN_CATALOG[plan].baseRooms} kamar paket
+          {extraRooms > 0 ? ` + ${extraRooms} × Rp 15.000` : " · tanpa kamar tambahan"} ={" "}
+          {formatRupiah(price)}
+        </p>
       </div>
     </ActionForm>
   );
