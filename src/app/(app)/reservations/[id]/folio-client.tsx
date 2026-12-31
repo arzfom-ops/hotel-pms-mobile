@@ -14,6 +14,7 @@ import {
   Clock3,
   CreditCard,
   Hotel,
+  IdCard,
   Info,
   KeyRound,
   Landmark,
@@ -61,6 +62,7 @@ import type {
   PaymentMethod,
 } from "@/lib/types";
 import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
+import { RegistrationCardSheet } from "./registration-card-sheet";
 import { EditReservationSheet } from "@/components/reservations/edit-reservation-sheet";
 import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 import { ReservationTimeline } from "@/components/reservations/reservation-timeline";
@@ -180,6 +182,7 @@ export function FolioClient({
   const [moveOpen, setMoveOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [registrationCardOpen, setRegistrationCardOpen] = useState(false);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [receiptSequence, setReceiptSequence] = useState(0);
   const [activeWindow, setActiveWindow] = useState<FolioWindow>("A");
@@ -193,7 +196,6 @@ export function FolioClient({
   const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
   const [signatureLoading, setSignatureLoading] = useState(false);
   const [signatureError, setSignatureError] = useState<string | null>(null);
-  const [invoiceSignatureUrl, setInvoiceSignatureUrl] = useState<string | null>(null);
   const router = useRouter();
 
   const { reservation, guest, room, roomType, summary, charges, payments, postingDate } = folio;
@@ -303,17 +305,6 @@ export function FolioClient({
     if (reservation.status === "CONFIRMED" && canCashier) setSignatureOpen(true);
   }, [checkin, reservation.status, canCashier]);
 
-  useEffect(() => {
-    if (!invoiceOpen || !reservation.signature_path || invoiceSignatureUrl) return;
-    let active = true;
-    void getGuestSignatureUrl(reservation.id).then((result) => {
-      if (active && result.ok && result.url) setInvoiceSignatureUrl(result.url);
-    });
-    return () => {
-      active = false;
-    };
-  }, [invoiceOpen, reservation.id, reservation.signature_path, invoiceSignatureUrl]);
-
   return (
     <div className="pb-32 lg:pb-12">
       <div className="mx-auto flex max-w-[1280px] flex-col gap-space-md">
@@ -380,6 +371,13 @@ export function FolioClient({
               className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
             >
               <Printer className="h-[18px] w-[18px]" strokeWidth={1.9} /> Cetak / PDF Invoice
+            </button>
+            <button
+              type="button"
+              onClick={() => setRegistrationCardOpen(true)}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
+            >
+              <IdCard className="h-[18px] w-[18px] text-primary" strokeWidth={1.9} /> Cetak Reg. Card
             </button>
             {canCashier ? (
               <button
@@ -1206,8 +1204,12 @@ export function FolioClient({
         open={invoiceOpen}
         onClose={() => setInvoiceOpen(false)}
         folio={folio}
-        signatureUrl={invoiceSignatureUrl}
         showSecondWindow={showFolioB}
+      />
+      <RegistrationCardSheet
+        open={registrationCardOpen}
+        onClose={() => setRegistrationCardOpen(false)}
+        folio={folio}
       />
       <PaymentReceiptSheet
         open={receiptPayment !== null}
