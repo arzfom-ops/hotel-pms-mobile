@@ -162,10 +162,160 @@ export async function createRoom(_prev: ActionState, formData: FormData): Promis
     room_type_id: roomTypeId,
     status: "CLEAN",
   });
-  if (error) return { ok: false, message: error.message };
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("duplicate")
+        ? "Nomor kamar sudah digunakan di properti ini."
+        : error.message,
+    };
+  }
 
   revalidateSettings();
   return { ok: true, message: `Room ${roomNumber} added.` };
+}
+
+const DUPLICATE_ROOM_NUMBER_MESSAGE = "Nomor kamar sudah digunakan di properti ini.";
+const ROOM_EDIT_FORBIDDEN_MESSAGE =
+  "Peran Anda tidak diizinkan mengubah data kamar. Minta Owner memberikan izin “Manage property & master data”.";
+const ROOM_HAS_HISTORY_MESSAGE =
+  "Kamar sudah memiliki riwayat transaksi dan tidak dapat dihapus permanen. Ubah nomor/tipe atau set Out of Order jika sedang renovasi.";
+
+export async function updateRoom(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const roomId = readText(formData, "roomId");
+  if (!roomId) return { ok: false, message: "Kamar tidak ditemukan." };
+
+  const roomNumber = readText(formData, "roomNumber");
+  const floor = Math.max(1, Math.round(readNumber(formData, "floor", 1)));
+  const roomTypeId = readText(formData, "roomTypeId");
+
+  if (!roomNumber) return { ok: false, message: "Nomor kamar wajib diisi." };
+  if (!roomTypeId) return { ok: false, message: "Kategori kamar wajib dipilih." };
+
+  const { data: room } = await supabase
+    .from("rooms")
+    .select("id")
+    .eq("id", roomId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!room) return { ok: false, message: "Kamar tidak ditemukan pada properti ini." };
+
+  const { data: duplicate } = await supabase
+    .from("rooms")
+    .select("id")
+    .eq("property_id", viewer.property.id)
+    .eq("room_number", roomNumber)
+    .neq("id", roomId)
+    .maybeSingle();
+  if (duplicate) return { ok: false, message: DUPLICATE_ROOM_NUMBER_MESSAGE };
+
+  const { data: roomType } = await supabase
+    .from("room_types")
+    .select("id")
+    .eq("id", roomTypeId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!roomType) return { ok: false, message: "Kategori kamar tidak ditemukan di properti ini." };
+
+  const { data: updated, error } = await supabase
+    .from("rooms")
+    .update({
+      room_number: roomNumber,
+      floor,
+      room_type_id: roomTypeId,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", roomId)
+    .eq("property_id", viewer.property.id)
+    .select("id");
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("duplicate") ? DUPLICATE_ROOM_NUMBER_MESSAGE : error.message,
+    };
+  }
+  if (!updated || updated.length === 0) {
+    return { ok: false, message: ROOM_EDIT_FORBIDDEN_MESSAGE };
+  }
+
+  revalidateSettings();
+  return { ok: true, message: `Kamar ${roomNumber} diperbarui.` };
+}
+
+/**
+ * Permanently removes a room that was never used. Any reservation — active or
+ * historical — blocks the delete so folio, shift, and report history stay
+ * readable; a renovation is an Out of Order status, not a delete.
+ */
+export async function deleteRoom(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const roomId = readText(formData, "roomId");
+  if (!roomId) return { ok: false, message: "Kamar tidak ditemukan." };
+
+  const { data: room } = await supabase
+    .from("rooms")
+    .select("id, room_number")
+    .eq("id", roomId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!room) return { ok: false, message: "Kamar tidak ditemukan pada properti ini." };
+
+  const { data: reservations } = await supabase
+    .from("reservations")
+    .select("status")
+    .eq("property_id", viewer.property.id)
+    .eq("room_id", roomId);
+
+  const statuses = ((reservations ?? []) as { status: string }[]).map((row) => row.status);
+  if (statuses.some((status) => status === "CONFIRMED" || status === "IN_HOUSE")) {
+    return { ok: false, message: "Kamar tidak dapat dihapus karena masih memiliki reservasi aktif." };
+  }
+  if (statuses.length > 0) return { ok: false, message: ROOM_HAS_HISTORY_MESSAGE };
+
+  // A reservation that moved on keeps a room_moves row pointing at this room,
+  // so the move log alone also counts as transaction history.
+  const { count: moveCount } = await supabase
+    .from("room_moves")
+    .select("id", { count: "exact", head: true })
+    .eq("property_id", viewer.property.id)
+    .or(`from_room_id.eq.${roomId},to_room_id.eq.${roomId}`);
+  if ((moveCount ?? 0) > 0) return { ok: false, message: ROOM_HAS_HISTORY_MESSAGE };
+
+  const { error: logError } = await supabase
+    .from("housekeeping_logs")
+    .delete()
+    .eq("property_id", viewer.property.id)
+    .eq("room_id", roomId);
+  if (logError) return { ok: false, message: logError.message };
+
+  const { data: deleted, error } = await supabase
+    .from("rooms")
+    .delete()
+    .eq("id", roomId)
+    .eq("property_id", viewer.property.id)
+    .select("id");
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("foreign key") ? ROOM_HAS_HISTORY_MESSAGE : error.message,
+    };
+  }
+  if (!deleted || deleted.length === 0) {
+    return { ok: false, message: ROOM_EDIT_FORBIDDEN_MESSAGE };
+  }
+
+  revalidateSettings();
+  return {
+    ok: true,
+    message: `Kamar ${room.room_number} dihapus permanen. Kuota kamar bertambah 1.`,
+  };
 }
 
 type RatePlanInput = {
@@ -681,6 +831,13 @@ function membershipErrorMessage(message: string): string {
   if (message.includes("ROLE_NOT_FOUND")) return "Peran tidak ditemukan pada properti ini.";
   if (message.includes("USER_NOT_FOUND")) return "Akun login staf tidak ditemukan.";
   if (message.includes("NO_ACTIVE_PROPERTY")) return "Tidak ada properti aktif. Pilih properti terlebih dahulu.";
+  if (
+    message.includes("owner_upsert_branch_membership") ||
+    message.includes("list_manageable_properties") ||
+    message.includes("has_property_permission")
+  ) {
+    return "Migrasi 0018_multi_branch_staff_assign.sql belum dijalankan pada database ini.";
+  }
   if (message.includes("does not exist")) {
     return "Migrasi 0017_multi_property_and_staff_management.sql belum dijalankan pada database ini.";
   }
@@ -710,6 +867,45 @@ async function upsertMembership(
   return { roleName: (data as { role_name?: string } | null)?.role_name ?? null, error: null };
 }
 
+interface BranchAssignment {
+  propertyId: string;
+  roleId: string;
+}
+
+/**
+ * Reads the "Assign Cabang" checkboxes. The active branch is always included
+ * with the primary role, so a form without the branch section (Owner of a
+ * single hotel) submits exactly the v1.12 payload.
+ */
+function readBranchAssignments(
+  formData: FormData,
+  currentPropertyId: string,
+  primaryRoleId: string,
+): BranchAssignment[] {
+  const assignments = new Map<string, string>([[currentPropertyId, primaryRoleId]]);
+  for (const propertyId of readList(formData, "branchIds")) {
+    const roleId = readText(formData, `branchRole_${propertyId}`);
+    if (!roleId) continue;
+    assignments.set(propertyId, roleId);
+  }
+  return [...assignments].map(([propertyId, roleId]) => ({ propertyId, roleId }));
+}
+
+async function upsertBranchMembership(
+  supabase: Supabase,
+  input: MembershipInput & { propertyId: string },
+): Promise<{ error: string | null }> {
+  const { error } = await supabase.rpc("owner_upsert_branch_membership", {
+    p_property_id: input.propertyId,
+    p_user_id: input.userId,
+    p_role_id: input.roleId,
+    p_full_name: input.fullName,
+    p_email: input.email,
+    p_is_active: input.isActive,
+  });
+  return { error: error ? membershipErrorMessage(error.message) : null };
+}
+
 /** "+ Tambah Staf" — creates (or reuses) the login and links it to this property. */
 export async function createStaffMember(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const ctx = await actionContext("settings.manage");
@@ -734,6 +930,8 @@ export async function createStaffMember(_prev: ActionState, formData: FormData):
     .maybeSingle();
   if (!role) return { ok: false, message: "Peran tidak ditemukan pada properti ini." };
 
+  const assignments = readBranchAssignments(formData, viewer.property.id, roleId);
+
   let account: AuthAccount;
   try {
     account = await ensureAuthAccount({ email, password, fullName });
@@ -744,21 +942,48 @@ export async function createStaffMember(_prev: ActionState, formData: FormData):
     };
   }
 
-  const result = await upsertMembership(supabase, {
-    userId: account.id,
-    roleId,
-    fullName,
-    email,
-    isActive: true,
-  });
-  if (result.error) return { ok: false, message: result.error };
+  if (assignments.length === 1) {
+    const result = await upsertMembership(supabase, {
+      userId: account.id,
+      roleId,
+      fullName,
+      email,
+      isActive: true,
+    });
+    if (result.error) return { ok: false, message: result.error };
+
+    revalidateSettings();
+    return {
+      ok: true,
+      message: account.created
+        ? `${fullName} ditambahkan sebagai ${role.name}. Login ${email}${password ? ` / password: ${password}` : ""}.`
+        : `${fullName} ditambahkan sebagai ${role.name}. Email ${email} sudah punya akun, password lama tetap berlaku.`,
+    };
+  }
+
+  let assigned = 0;
+  for (const assignment of assignments) {
+    const result = await upsertBranchMembership(supabase, {
+      propertyId: assignment.propertyId,
+      userId: account.id,
+      roleId: assignment.roleId,
+      fullName,
+      email,
+      isActive: true,
+    });
+    if (result.error) {
+      return {
+        ok: false,
+        message: `${result.error}${assigned > 0 ? ` ${assigned} cabang sudah tersimpan.` : ""}`,
+      };
+    }
+    assigned += 1;
+  }
 
   revalidateSettings();
   return {
     ok: true,
-    message: account.created
-      ? `${fullName} ditambahkan sebagai ${role.name}. Login ${email}${password ? ` / password: ${password}` : ""}.`
-      : `${fullName} ditambahkan sebagai ${role.name}. Email ${email} sudah punya akun, password lama tetap berlaku.`,
+    message: `Staf berhasil ditambahkan ke ${assigned} cabang. Login ${email}${password ? ` / password: ${password}` : ""}.`,
   };
 }
 
@@ -829,4 +1054,63 @@ export async function setStaffActive(_prev: ActionState, formData: FormData): Pr
       ? `${membership.full_name} diaktifkan kembali di properti ini.`
       : `${membership.full_name} dinonaktifkan. Akses ke properti ini dicabut, data tetap tersimpan.`,
   };
+}
+
+/**
+ * "Edit Staf" for a multi-branch Owner: changes the role in the active branch
+ * and assigns the same login to every additionally ticked branch. Unticking a
+ * branch never removes access — deactivation stays an explicit per-branch
+ * action so a mis-click cannot revoke a colleague's login.
+ */
+export async function saveStaffBranches(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const userId = readText(formData, "userId");
+  if (!userId) return { ok: false, message: "Staf tidak ditemukan." };
+
+  const membership = await loadMembership(supabase, userId, viewer.property.id);
+  if (!membership) return { ok: false, message: "Staf tidak ditemukan pada properti ini." };
+
+  const fullName = readText(formData, "fullName") || membership.full_name;
+  const currentRoleId = readText(formData, `branchRole_${viewer.property.id}`) || membership.role_id;
+  const assignments = readBranchAssignments(formData, viewer.property.id, currentRoleId);
+  const extraBranches = assignments.filter((item) => item.propertyId !== viewer.property.id);
+
+  const current = await upsertMembership(supabase, {
+    userId,
+    roleId: currentRoleId,
+    fullName,
+    email: membership.email,
+    isActive: membership.is_active,
+  });
+  if (current.error) return { ok: false, message: current.error };
+
+  if (extraBranches.length === 0) {
+    revalidateSettings();
+    return {
+      ok: true,
+      message: `Peran ${fullName} diubah menjadi ${current.roleName ?? "peran baru"}.`,
+    };
+  }
+
+  let assigned = 1;
+  for (const branch of extraBranches) {
+    const result = await upsertBranchMembership(supabase, {
+      propertyId: branch.propertyId,
+      userId,
+      roleId: branch.roleId,
+      fullName,
+      email: membership.email,
+      isActive: true,
+    });
+    if (result.error) {
+      return { ok: false, message: `${result.error} ${assigned} cabang sudah tersimpan.` };
+    }
+    assigned += 1;
+  }
+
+  revalidateSettings();
+  return { ok: true, message: `${fullName} kini terdaftar di ${assigned} cabang.` };
 }

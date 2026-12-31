@@ -30,6 +30,7 @@ import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import type { ManageableProperty } from "@/lib/properties";
 import type { TeamMember } from "@/lib/team";
 import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
@@ -42,8 +43,10 @@ import {
   createRoomType,
   createStaffMember,
   deleteAddonItem,
+  deleteRoom,
   deleteRole,
   regenerateCmApiKey,
+  saveStaffBranches,
   setDefaultMealPlan,
   setStaffActive,
   toggleAddonItem,
@@ -54,6 +57,7 @@ import {
   updateRatePlan,
   updatePropertyProfile,
   updateRole,
+  updateRoom,
   updateSegments,
   updateStaffRole,
   updateTaxConfig,
@@ -83,14 +87,18 @@ const ADDON_TAX_LABEL: Record<string, string> = {
   FOLLOW_PROPERTY: "Ikuti PB1 & Service",
 };
 
+type RoomRow = SettingsData["rooms"][number];
+
 export function SettingsClient({
   data,
   team,
+  manageableProperties,
   permissions,
   isDemo,
 }: {
   data: SettingsData;
   team: TeamMember[];
+  manageableProperties: ManageableProperty[];
   permissions: string[];
   isDemo: boolean;
 }) {
@@ -100,8 +108,15 @@ export function SettingsClient({
   const [editingMealPlan, setEditingMealPlan] = useState<MealPlan | null>(null);
   const [editingRatePlan, setEditingRatePlan] = useState<RatePlan | null>(null);
   const [editingAddonItem, setEditingAddonItem] = useState<AddonItem | null>(null);
+  const [editingRoom, setEditingRoom] = useState<RoomRow | null>(null);
+  const [deletingRoom, setDeletingRoom] = useState<RoomRow | null>(null);
+  const [editingStaff, setEditingStaff] = useState<TeamMember | null>(null);
 
   const canManage = can(permissions, "settings.manage");
+  const multiBranch = manageableProperties.length >= 2;
+  const editingStaffRoleName = editingStaff
+    ? data.roles.find((role) => role.id === editingStaff.roleId)?.name ?? ""
+    : "";
 
   const tabContent = (
     <div className="flex flex-col gap-space-md">
@@ -133,14 +148,22 @@ export function SettingsClient({
             data={data}
             team={team}
             canManage={canManage}
+            multiBranch={multiBranch}
             onAdd={() => setSheet("staff")}
+            onEditBranches={(member) => setEditingStaff(member)}
           />
         </>
       ) : null}
       {tab === "rooms" ? (
         <>
           <RoomTypeSection data={data} canManage={canManage} onAdd={() => setSheet("roomType")} />
-          <RoomSection data={data} canManage={canManage} onAdd={() => setSheet("room")} />
+          <RoomSection
+            data={data}
+            canManage={canManage}
+            onAdd={() => setSheet("room")}
+            onEdit={(room) => setEditingRoom(room)}
+            onDelete={(room) => setDeletingRoom(room)}
+          />
           <RatePlanSection
             data={data}
             canManage={canManage}
@@ -308,6 +331,79 @@ export function SettingsClient({
       </BottomSheet>
 
       <BottomSheet
+        open={editingRoom !== null}
+        onClose={() => setEditingRoom(null)}
+        title={editingRoom ? `Edit Kamar ${editingRoom.room_number}` : "Edit kamar"}
+        subtitle="Nomor, lantai, dan kategori kamar dapat diubah kapan saja. Riwayat transaksi tetap tersimpan."
+      >
+        {editingRoom ? (
+          <ActionForm
+            action={updateRoom}
+            submitLabel="Simpan Perubahan"
+            pendingLabel="Menyimpan…"
+            onSuccess={() => setEditingRoom(null)}
+          >
+            <input type="hidden" name="roomId" value={editingRoom.id} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Nomor Kamar">
+                <input
+                  className={inputClass}
+                  name="roomNumber"
+                  defaultValue={editingRoom.room_number}
+                  required
+                />
+              </Field>
+              <Field label="Lantai">
+                <input
+                  className={inputClass}
+                  type="number"
+                  name="floor"
+                  min={1}
+                  defaultValue={editingRoom.floor}
+                />
+              </Field>
+            </div>
+            <Field label="Kategori / Tipe Kamar" hint="Hanya kategori milik properti ini yang dapat dipilih.">
+              <select className={inputClass} name="roomTypeId" defaultValue={editingRoom.room_type_id} required>
+                {data.roomTypes.map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {type.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </ActionForm>
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        open={deletingRoom !== null}
+        onClose={() => setDeletingRoom(null)}
+        title={deletingRoom ? `Hapus Kamar ${deletingRoom.room_number}?` : "Hapus kamar"}
+        subtitle="Tindakan ini tidak dapat dibatalkan."
+      >
+        {deletingRoom ? (
+          <div className="space-y-3">
+            <p className="rounded-xl bg-error-container px-3 py-2.5 text-body-sm text-on-error-container">
+              Kamar tanpa reservasi akan dihapus permanen dan kuota kamar paket Anda langsung bertambah 1.
+              Kamar yang sudah punya reservasi aktif atau riwayat transaksi akan ditolak — ubah nomor/tipe
+              atau set <span className="font-semibold">Out of Order</span> bila sedang renovasi.
+            </p>
+            <ActionForm
+              action={deleteRoom}
+              submitLabel="Hapus Kamar Permanen"
+              pendingLabel="Menghapus…"
+              submitClassName="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-error text-on-error px-4 text-label-lg shadow-sm transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
+              confirmMessage={`Hapus kamar ${deletingRoom.room_number} secara permanen?`}
+              onSuccess={() => setDeletingRoom(null)}
+            >
+              <input type="hidden" name="roomId" value={deletingRoom.id} />
+            </ActionForm>
+          </div>
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
         open={sheet === "ratePlan"}
         onClose={() => setSheet(null)}
         title="Rate Plan Baru"
@@ -446,7 +542,11 @@ export function SettingsClient({
         open={sheet === "staff"}
         onClose={() => setSheet(null)}
         title="Tambah Staf"
-        subtitle={`Akun baru untuk ${data.property.name}`}
+        subtitle={
+          multiBranch
+            ? `Akun baru + pilih cabang tempat staf ini bekerja (${manageableProperties.length} cabang dikelola).`
+            : `Akun baru untuk ${data.property.name}`
+        }
       >
         <ActionForm
           action={createStaffMember}
@@ -455,44 +555,41 @@ export function SettingsClient({
           resetOnSuccess
           onSuccess={() => setSheet(null)}
         >
-          <Field label="Nama Lengkap">
-            <input className={inputClass} name="fullName" placeholder="Siti Rahma" required />
-          </Field>
-          <Field label="Email">
-            <input
-              className={inputClass}
-              name="email"
-              type="email"
-              placeholder="siti@hotel.com"
-              autoComplete="off"
-              required
-            />
-          </Field>
-          <Field
-            label="Password Awal (opsional)"
-            hint="Minimal 6 karakter. Kosongkan bila email ini sudah punya akun — password lama tetap berlaku."
-          >
-            <input
-              className={inputClass}
-              name="password"
-              type="text"
-              placeholder="••••••"
-              autoComplete="new-password"
-            />
-          </Field>
-          <Field label="Role" hint="Hanya peran milik properti ini yang dapat dipilih.">
-            <select className={inputClass} name="roleId" required defaultValue="">
-              <option value="" disabled>
-                Pilih peran…
-              </option>
-              {data.roles.map((role) => (
-                <option key={role.id} value={role.id}>
-                  {role.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <AddStaffFields data={data} branches={manageableProperties} />
         </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editingStaff !== null}
+        onClose={() => setEditingStaff(null)}
+        title={editingStaff ? `Edit Staf — ${editingStaff.fullName}` : "Edit staf"}
+        subtitle="Ubah peran di cabang ini dan tugaskan staf yang sama ke cabang lain yang Anda kelola."
+      >
+        {editingStaff ? (
+          <ActionForm
+            action={saveStaffBranches}
+            submitLabel="Simpan Perubahan"
+            pendingLabel="Menyimpan…"
+            onSuccess={() => setEditingStaff(null)}
+          >
+            <input type="hidden" name="userId" value={editingStaff.userId} />
+            <Field label="Nama Lengkap">
+              <input className={inputClass} name="fullName" defaultValue={editingStaff.fullName} required />
+            </Field>
+            <p className="rounded-xl bg-surface-container-low px-3 py-2 text-[11px] text-on-surface-variant">
+              Email login <span className="font-semibold text-on-surface">{editingStaff.email}</span> tidak
+              berubah. Menghapus centang tidak mencabut akses — gunakan tombol Nonaktifkan di cabang tersebut.
+            </p>
+            <BranchAssignmentFields
+              branches={manageableProperties}
+              primaryPropertyId={data.property.id}
+              roleName={editingStaffRoleName}
+              defaultChecked={[data.property.id]}
+              primaryRoleId={editingStaff.roleId}
+              showPrimaryRoleSelect
+            />
+          </ActionForm>
+        ) : null}
       </BottomSheet>
 
       <BottomSheet open={sheet === "role"} onClose={() => setSheet(null)} title="New custom role">
@@ -882,10 +979,14 @@ function RoomSection({
   data,
   canManage,
   onAdd,
+  onEdit,
+  onDelete,
 }: {
   data: SettingsData;
   canManage: boolean;
   onAdd: () => void;
+  onEdit: (room: RoomRow) => void;
+  onDelete: (room: RoomRow) => void;
 }) {
   const subscription = subscriptionOf(data.property);
   const used = data.rooms.length;
@@ -920,22 +1021,236 @@ function RoomSection({
           Kuota kamar paket Anda sudah penuh. Hubungi admin untuk tambah kamar (+Rp 15.000/kamar) atau upgrade paket.
         </p>
       ) : null}
+      {canManage ? (
+        <p className="px-1 text-[10px] text-on-surface-variant">
+          Ikon pensil mengubah nomor, lantai, dan kategori. Ikon hapus hanya untuk kamar yang belum pernah
+          dipakai reservasi — kamar dengan riwayat tetap disimpan agar laporan lama tidak rusak.
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {data.rooms.map((room) => (
           <article key={room.id} className={`${cardClass} p-2.5`}>
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-on-surface">{room.room_number}</p>
+            <div className="flex items-start justify-between gap-1">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-on-surface">{room.room_number}</p>
+                <p className="mt-0.5 truncate text-[10px] text-on-surface-variant">{room.roomTypeName}</p>
+              </div>
               <span className="text-[9px] font-semibold uppercase tracking-wide text-on-surface-variant">F{room.floor}</span>
             </div>
-            <p className="mt-0.5 truncate text-[10px] text-on-surface-variant">{room.roomTypeName}</p>
-            <div className="mt-1.5">
+            <div className="mt-1.5 flex items-center justify-between gap-1">
               <RoomStatusBadge status={room.status} />
+              {canManage ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onEdit(room)}
+                    aria-label={`Edit kamar ${room.room_number}`}
+                    title="Edit kamar"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-surface-container-low text-on-surface-variant transition hover:bg-surface-container hover:text-on-surface"
+                  >
+                    <Pencil className="h-3 w-3" strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(room)}
+                    aria-label={`Hapus kamar ${room.room_number}`}
+                    title="Hapus kamar"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-error-container text-on-error-container transition hover:opacity-80"
+                  >
+                    <Trash2 className="h-3 w-3" strokeWidth={2} />
+                  </button>
+                </div>
+              ) : null}
             </div>
           </article>
         ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * "Assign Cabang" block. A branch is submitted only while its checkbox is
+ * checked, and its role is the branch role with the same name as the primary
+ * role — the Owner only sees a picker when that name does not exist there.
+ */
+function BranchAssignmentFields({
+  branches,
+  primaryPropertyId,
+  roleName,
+  defaultChecked,
+  primaryRoleId,
+  showPrimaryRoleSelect = false,
+}: {
+  branches: ManageableProperty[];
+  primaryPropertyId: string;
+  roleName: string;
+  defaultChecked: string[];
+  primaryRoleId?: string;
+  showPrimaryRoleSelect?: boolean;
+}) {
+  const [checked, setChecked] = useState<string[]>(defaultChecked);
+
+  function toggle(propertyId: string) {
+    setChecked((previous) =>
+      previous.includes(propertyId)
+        ? previous.filter((item) => item !== propertyId)
+        : [...previous, propertyId],
+    );
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl bg-surface-container-low p-3">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-on-surface-variant">Assign Cabang</p>
+      <p className="text-[10px] text-on-surface-variant">
+        Pilih cabang tempat staf ini bekerja. Peran disamakan otomatis dengan peran
+        {roleName ? ` “${roleName}”` : " utama"}; cabang yang tidak punya peran bernama sama menampilkan
+        pilihan peran sendiri.
+      </p>
+      {branches.map((branch) => {
+        const matched = branch.roles.find(
+          (role) => role.name.toLowerCase() === roleName.trim().toLowerCase(),
+        );
+        const isChecked = checked.includes(branch.propertyId);
+        const isPrimary = branch.propertyId === primaryPropertyId;
+        const roleSelectValue = isPrimary ? primaryRoleId ?? matched?.id ?? branch.roles[0]?.id ?? "" : matched?.id ?? branch.roles[0]?.id ?? "";
+
+        return (
+          <div key={branch.propertyId} className="rounded-lg bg-surface-container-lowest p-2.5">
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                name="branchIds"
+                value={branch.propertyId}
+                checked={isChecked}
+                onChange={() => toggle(branch.propertyId)}
+                className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-semibold text-on-surface">
+                  {branch.name}
+                  {isPrimary ? (
+                    <span className="ml-1.5 rounded bg-primary-soft px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">
+                      Aktif
+                    </span>
+                  ) : null}
+                </span>
+                <span className="block truncate text-[10px] text-on-surface-variant">
+                  {branch.city ?? "Tanpa kota"} • {branch.roles.length} peran
+                </span>
+              </span>
+            </label>
+
+            {isChecked ? (
+              isPrimary && !showPrimaryRoleSelect ? (
+                <p className="mt-1.5 pl-6 text-[10px] text-on-surface-variant">
+                  Memakai peran utama{matched ? ` “${matched.name}”` : ""}.
+                </p>
+              ) : matched ? (
+                <>
+                  <input type="hidden" name={`branchRole_${branch.propertyId}`} value={roleSelectValue} />
+                  <p className="mt-1.5 pl-6 text-[10px] text-on-surface-variant">Peran: {matched.name}</p>
+                </>
+              ) : (
+                <label className="mt-1.5 block pl-6">
+                  <span className="mb-1 block text-[10px] uppercase tracking-wide text-on-surface-variant">
+                    Peran di cabang ini
+                  </span>
+                  <select
+                    className={inputClass}
+                    name={`branchRole_${branch.propertyId}`}
+                    defaultValue={roleSelectValue}
+                    required
+                  >
+                    {branch.roles.map((role) => (
+                      <option key={role.id} value={role.id}>
+                        {role.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function AddStaffFields({
+  data,
+  branches,
+}: {
+  data: SettingsData;
+  branches: ManageableProperty[];
+}) {
+  const [roleId, setRoleId] = useState("");
+  const roleName = data.roles.find((role) => role.id === roleId)?.name ?? "";
+  const multiBranch = branches.length >= 2;
+
+  return (
+    <>
+      <Field label="Nama Lengkap">
+        <input className={inputClass} name="fullName" placeholder="Siti Rahma" required />
+      </Field>
+      <Field label="Email">
+        <input
+          className={inputClass}
+          name="email"
+          type="email"
+          placeholder="siti@hotel.com"
+          autoComplete="off"
+          required
+        />
+      </Field>
+      <Field
+        label="Password Awal (opsional)"
+        hint="Minimal 6 karakter. Kosongkan bila email ini sudah punya akun — password lama tetap berlaku."
+      >
+        <input
+          className={inputClass}
+          name="password"
+          type="text"
+          placeholder="••••••"
+          autoComplete="new-password"
+        />
+      </Field>
+      <Field
+        label="Role"
+        hint={
+          multiBranch
+            ? "Peran utama di cabang aktif. Cabang lain memakai peran dengan nama yang sama."
+            : "Hanya peran milik properti ini yang dapat dipilih."
+        }
+      >
+        <select
+          className={inputClass}
+          name="roleId"
+          required
+          defaultValue=""
+          onChange={(event) => setRoleId(event.target.value)}
+        >
+          <option value="" disabled>
+            Pilih peran…
+          </option>
+          {data.roles.map((role) => (
+            <option key={role.id} value={role.id}>
+              {role.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {multiBranch ? (
+        <BranchAssignmentFields
+          branches={branches}
+          primaryPropertyId={data.property.id}
+          roleName={roleName}
+          defaultChecked={[data.property.id]}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -1457,12 +1772,16 @@ function TeamSection({
   data,
   team,
   canManage,
+  multiBranch,
   onAdd,
+  onEditBranches,
 }: {
   data: SettingsData;
   team: TeamMember[];
   canManage: boolean;
+  multiBranch: boolean;
   onAdd: () => void;
+  onEditBranches: (member: TeamMember) => void;
 }) {
   const roleName = (roleId: string) => data.roles.find((role) => role.id === roleId)?.name ?? "—";
   const activeCount = team.filter((member) => member.isActive).length;
@@ -1486,8 +1805,10 @@ function TeamSection({
 
       <p className="px-1 text-[10px] text-on-surface-variant">
         {activeCount} aktif • {team.length - activeCount} nonaktif di properti{" "}
-        <span className="font-semibold text-on-surface">{data.property.name}</span>. Akun staf hanya
-        berlaku untuk properti ini; cabang lain dikelola dari propertinya masing-masing.
+        <span className="font-semibold text-on-surface">{data.property.name}</span>.{" "}
+        {multiBranch
+          ? "Akun yang sama dapat ditugaskan ke beberapa cabang yang Anda kelola lewat tombol Edit Staf & Cabang."
+          : "Akun staf hanya berlaku untuk properti ini; cabang lain dikelola dari propertinya masing-masing."}
       </p>
 
       {team.length === 0 ? (
@@ -1533,6 +1854,15 @@ function TeamSection({
                 </p>
               ) : (
                 <>
+                  {multiBranch ? (
+                    <button
+                      type="button"
+                      onClick={() => onEditBranches(member)}
+                      className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-primary-soft text-label-sm font-semibold text-primary transition hover:opacity-80"
+                    >
+                      <Building2 className="h-3.5 w-3.5" strokeWidth={2} /> Edit Staf &amp; Cabang
+                    </button>
+                  ) : null}
                   <ActionForm
                     action={updateStaffRole}
                     submitLabel="Ubah Role"
