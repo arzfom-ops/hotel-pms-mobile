@@ -5,7 +5,9 @@ import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
 import { initials } from "@/lib/format";
 import type { ShiftQuickAccess } from "@/lib/shift";
+import type { MyProperty } from "@/lib/properties";
 import { BusinessDateBadge } from "@/components/shell/business-date-badge";
+import { PropertySwitcher } from "@/components/shell/property-switcher";
 import { ShiftStatusPill } from "@/components/shell/shift-status-pill";
 
 const TITLES: { match: string; title: string }[] = [
@@ -24,6 +26,7 @@ export function AppHeader({
   wallClockDate,
   timezone,
   shiftAccess = null,
+  properties = [],
   unread = true,
 }: {
   propertyName: string;
@@ -32,18 +35,24 @@ export function AppHeader({
   wallClockDate: string;
   timezone: string;
   shiftAccess?: ShiftQuickAccess | null;
+  properties?: MyProperty[];
   unread?: boolean;
 }) {
   const pathname = usePathname();
   const title = TITLES.find((item) => pathname.startsWith(item.match))?.title ?? "Hotel PMS";
+  const canSwitch = properties.length > 1;
 
   return (
     <header className="fixed left-1/2 top-0 z-50 w-full max-w-[430px] -translate-x-1/2 bg-surface-container-lowest/90 pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:hidden">
       <div className="flex h-14 items-center justify-between gap-space-sm px-margin-mobile">
         <div className="flex min-w-0 flex-col justify-center">
-          <span className="truncate text-label-sm uppercase tracking-wider text-on-surface-variant">
-            {propertyName}
-          </span>
+          {canSwitch ? (
+            <PropertySwitcher properties={properties} variant="mobile" />
+          ) : (
+            <span className="truncate text-label-sm uppercase tracking-wider text-on-surface-variant">
+              {propertyName}
+            </span>
+          )}
           <h1 className="truncate text-headline-sm text-on-surface">{title}</h1>
         </div>
         <div className="flex flex-shrink-0 items-center gap-space-xs">

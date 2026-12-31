@@ -1,6 +1,8 @@
 import { AlarmClock, BedDouble, LogOut, MessageCircle } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
+import { PropertySwitcher } from "@/components/shell/property-switcher";
 import { formatDate } from "@/lib/format";
+import type { MyProperty } from "@/lib/properties";
 import {
   formatMonthlyPrice,
   planLabel,
@@ -29,13 +31,16 @@ export function SubscriptionBlockedScreen({
   propertyName,
   subscription,
   reason,
+  properties = [],
 }: {
   propertyName: string;
   subscription: SubscriptionSnapshot;
   reason: SubscriptionBlockReason;
+  properties?: MyProperty[];
 }) {
   const copy = COPY[reason];
   const dueAt = subscriptionDueAt(subscription);
+  const otherBranches = properties.filter((property) => !property.isCurrent);
   const whatsappMessage = `Halo Admin Hotel PMS, saya Owner ${propertyName}. Mohon bantu aktivasi/perpanjangan langganan paket ${planLabel(
     subscription.plan,
   )} (${formatMonthlyPrice(subscription.monthlyPrice)}).`;
@@ -82,6 +87,18 @@ export function SubscriptionBlockedScreen({
             </div>
           ) : null}
         </dl>
+
+        {otherBranches.length > 0 ? (
+          <div className="mt-4 rounded-xl bg-surface-container-low p-3">
+            <p className="text-body-sm text-on-surface-variant">
+              Akun Anda masih memiliki cabang lain yang aktif. Pindah properti untuk melanjutkan operasional
+              tanpa logout:
+            </p>
+            <div className="mt-2">
+              <PropertySwitcher properties={properties} variant="billing" />
+            </div>
+          </div>
+        ) : null}
 
         <a
           href={supportWhatsappUrl(whatsappMessage)}

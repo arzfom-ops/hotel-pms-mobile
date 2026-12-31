@@ -7,10 +7,15 @@ import { subscriptionBlockReason, subscriptionOf } from "@/lib/billing";
 import { allowedModules, can } from "@/lib/permissions";
 import { requireViewer } from "@/lib/auth";
 import { todayInTz } from "@/lib/format";
+import { getMyProperties } from "@/lib/properties";
 import { getShiftQuickAccess } from "@/lib/data";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();
+
+  // Branches this account may work in. Demo Mode has no memberships, so the
+  // switcher stays hidden and the seeded workspace is unchanged.
+  const properties = viewer.isDemo ? [] : await getMyProperties();
 
   // Demo Mode never touches the billing gate: the seeded workspace must stay
   // fully explorable regardless of any subscription column.
@@ -22,6 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         propertyName={viewer.property.name}
         subscription={subscription}
         reason={blocked}
+        properties={properties}
       />
     );
   }
@@ -40,6 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         staffName={viewer.staff.full_name}
         roleName={viewer.role.name}
         modules={modules}
+        properties={properties}
       />
 
       <div className="lg:pl-64">
@@ -50,6 +57,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           wallClockDate={wallClockDate}
           timezone={viewer.property.timezone}
           shiftAccess={shiftAccess}
+          properties={properties}
         />
         <DesktopTopbar
           propertyName={viewer.property.name}
@@ -60,6 +68,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           wallClockDate={wallClockDate}
           timezone={viewer.property.timezone}
           shiftAccess={shiftAccess}
+          properties={properties}
         />
 
         <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)] lg:mx-0 lg:min-h-0 lg:max-w-none lg:shadow-none">

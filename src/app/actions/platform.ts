@@ -2,8 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { BILLING_CYCLE_DAYS, isSubscriptionPlan, isSubscriptionStatus } from "@/lib/billing";
+import {
+  BILLING_CYCLE_DAYS,
+  TRIAL_DAYS,
+  formatMonthlyPrice,
+  isSubscriptionPlan,
+  isSubscriptionStatus,
+  monthlyPriceFor,
+  planLabel,
+} from "@/lib/billing";
 import { getAdminProperties, getPlatformAdmin, propertyDueAt } from "@/lib/platform-admin";
+import { ensureAuthAccount, type AuthAccount } from "@/lib/supabase/admin";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { readNumber, readText, type ActionState } from "./_context";
 
@@ -12,6 +21,8 @@ const NOT_CONFIGURED =
 
 const DENIED = "Akses ditolak — khusus Pemilik Sistem.";
 const EXPIRED_SESSION = "Sesi admin berakhir. Silakan login ulang.";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function addDaysIso(from: Date, days: number): string {
   const next = new Date(from.getTime() + days * 86_400_000);
@@ -172,5 +183,87 @@ export async function adminToggleSuspension(
     message: suspending
       ? `${property.name} ditangguhkan sementara.`
       : `${property.name} diaktifkan kembali.`,
+  };
+}
+
+/**
+ * "+ Tambah Hotel Partner": provisions a property for an Owner, creating the
+ * auth account when the email is new and reusing it when the Owner already
+ * exists (a 2nd/3rd branch). Strictly verified through is_platform_admin().
+ */
+export async function adminProvisionProperty(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  if (!isSupabaseConfigured()) return { ok: false, message: NOT_CONFIGURED };
+  const admin = await getPlatformAdmin();
+  if (!admin) return { ok: false, message: EXPIRED_SESSION };
+
+  const name = readText(formData, "propertyName");
+  const city = readText(formData, "city");
+  const ownerName = readText(formData, "ownerName");
+  const ownerEmail = readText(formData, "ownerEmail").toLowerCase();
+  const password = readText(formData, "password");
+  const plan = readText(formData, "plan").toUpperCase();
+  const extraRooms = Math.round(readNumber(formData, "extraRooms", 0));
+  const initialStatus = readText(formData, "initialStatus").toUpperCase();
+
+  if (!name) return { ok: false, message: "Nama hotel wajib diisi." };
+  if (!city) return { ok: false, message: "Kota hotel wajib diisi." };
+  if (!ownerName) return { ok: false, message: "Nama Owner wajib diisi." };
+  if (!EMAIL_PATTERN.test(ownerEmail)) return { ok: false, message: "Email Owner tidak valid." };
+  if (password && password.length < 6) {
+    return { ok: false, message: "Password awal minimal 6 karakter." };
+  }
+  if (!isSubscriptionPlan(plan)) return { ok: false, message: "Paket langganan tidak dikenal." };
+  if (!Number.isFinite(extraRooms) || extraRooms < 0 || extraRooms > 500) {
+    return { ok: false, message: "Jumlah kamar tambahan harus antara 0 dan 500." };
+  }
+  if (initialStatus !== "TRIAL" && initialStatus !== "ACTIVE") {
+    return { ok: false, message: "Status awal harus TRIAL atau ACTIVE." };
+  }
+
+  const days = initialStatus === "TRIAL" ? TRIAL_DAYS : BILLING_CYCLE_DAYS;
+  const endsAt = addDaysIso(new Date(), days);
+
+  let account: AuthAccount;
+  try {
+    account = await ensureAuthAccount({ email: ownerEmail, password, fullName: ownerName });
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "Gagal menyiapkan akun Owner." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("admin_provision_property", {
+    p_owner_user_id: account.id,
+    p_owner_full_name: ownerName,
+    p_owner_email: ownerEmail,
+    p_name: name,
+    p_city: city,
+    p_plan: plan,
+    p_extra_rooms: extraRooms,
+    p_status: initialStatus,
+    p_ends_at: endsAt,
+  });
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.includes("FORBIDDEN")
+        ? DENIED
+        : `Gagal membuat hotel partner: ${error.message}`,
+    };
+  }
+
+  revalidatePath("/admin");
+
+  const credentials = account.created
+    ? `Login ${ownerEmail}${password ? ` / password: ${password}` : ""}`
+    : `Email ${ownerEmail} sudah terdaftar — password lama tetap berlaku`;
+
+  return {
+    ok: true,
+    message: `Hotel ${name}${city ? ` (${city})` : ""} siap dipakai. ${credentials}. Paket ${planLabel(plan)} · ${formatMonthlyPrice(
+      monthlyPriceFor(plan, extraRooms),
+    )} · status ${initialStatus}.`,
   };
 }
