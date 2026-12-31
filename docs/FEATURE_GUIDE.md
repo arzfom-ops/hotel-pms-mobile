@@ -9,8 +9,8 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.10.3**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
-Release v1.10.3 tidak menambah migrasi baru.
+Versi aplikasi: **v1.10.4**. Migrasi terakhir: `supabase/migrations/0015_rate_plan_alignment.sql`.
+Release v1.10.4 tidak menambah migrasi baru.
 Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
 ---
@@ -596,6 +596,85 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 
 ---
 
+## 7. Laporan Housekeeping Performance (Revamp v1.10.4)
+
+### 7.1 Arti & Definisi
+
+Tab **Reports → Housekeeping Performance** adalah laporan **operasional**, bukan laporan komersial.
+Isinya hanya pekerjaan housekeeping dan kesiapan kamar:
+
+- **Produktivitas per staf** = berapa kamar yang diselesaikan tiap staf housekeeping pada rentang
+  tanggal yang dipilih, plus porsi beban kerjanya.
+- **Kesiapan kamar** = sebaran status kamar (`CLEAN`, `DIRTY`/`CLEANING`, `OUT_OF_ORDER`) per lantai
+  atau per kategori kamar, beserta **% Siap Jual**.
+- **OOO (Out of Order)** = kamar yang tidak bisa dijual karena kerusakan, beserta alasan terakhir dan
+  frekuensi kejadiannya pada periode tersebut.
+
+**Ringkasan per Segmen Pasar tidak lagi tampil di tab ini.** Segmen pasar dan pendapatan Nett adalah
+milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utuh di sana.
+
+### 7.2 Kegunaan
+
+- **Supervisor housekeeping** melihat siapa yang paling banyak menangani kamar dan siapa yang beban
+  kerjanya paling ringan, sehingga pembagian tugas shift berikutnya lebih adil.
+- **Bottleneck per lantai** langsung terlihat: lantai dengan `Dirty` tinggi dan `% Siap Jual` rendah
+  adalah prioritas pemeriksaan.
+- **Kerusakan kamar tidak hilang**: kamar OOO tetap tercatat dengan alasan dan frekuensinya, sehingga
+  teknisi dan manajer bisa menagih perbaikan yang berulang.
+- **Halaman tetap ringkas di mobile**: bila tidak ada OOO sama sekali, tabel kosong diganti satu
+  banner hijau.
+
+### 7.3 Alur UX
+
+1. Buka **Reports**, pilih modul **5. Housekeeping Performance**, lalu tentukan rentang tanggal
+   (preset `Hari Ini` / `7 Hari` / `30 Hari` / `Bulan Ini` atau input manual).
+2. Kartu **Produktivitas per Staf Housekeeping** (atas) menampilkan `Staf`, `Kamar Dibersihkan`,
+   `Kamar Diinspeksi`, dan `Porsi Beban Kerja` dengan progress bar ringkas. Urutan menurun berdasarkan
+   jumlah kamar, dan baris **Total** ada di footer. Bila tidak ada log kebersihan pada rentang itu,
+   kartu menampilkan pesan kosong, bukan tabel kosong.
+3. Kartu **Kesiapan Kamar** (tengah) punya toggle segmented **`Per Lantai` | `Per Tipe`** di header.
+   Kolomnya: `Lantai`/`Kategori`, `Total Kamar`, `Clean`, `Dirty`, `OOO`, dan `% Siap Jual` (progress
+   bar: hijau ≥ 80%, biru 50–79%, merah < 50%). Baris **Total** menutup tabel.
+4. Kartu **Ringkasan Kamar Out of Order (OOO)** (bawah) menampilkan `Kamar` (nomor + tipe),
+   `Status Saat Ini` (`OOO` atau `Sudah Kembali Aktif`), `Alasan / Catatan Kendala`, dan
+   `Frekuensi OOO`. Bila tidak ada kamar OOO pada periode itu, seluruh kartu diganti satu banner
+   hijau `✓ Tidak ada kamar Out of Order pada periode ini`.
+5. **Export CSV** dan **Cetak PDF** membawa blok yang sama (produktivitas, kesiapan per lantai, kesiapan
+   per tipe, daftar OOO), sehingga angka di layar dan di dokumen tidak pernah berbeda.
+
+### 7.4 Relasi Data
+
+- Sumber kebenaran: `housekeeping_logs` (`started_at`, `completed_at`, `staff_id`, `room_id`, `notes`),
+  `rooms` (`status`, `floor`, `room_type_id`, `ooo_reason`, `notes`), `room_types` (`name`), dan
+  `staff` (`full_name`).
+- Semua agregasi dihitung di `src/lib/selectors.ts` → `buildHousekeepingSummary(dataset, from, to)`
+  dan dikirim ke UI sebagai `ReportData.housekeeping`. Tidak ada tabel, kolom, atau migrasi baru.
+- Log disaring memakai tanggal kalender properti (`property.timezone`), sama seperti log kebersihan
+  pada tabel detail.
+- **Kamar Dibersihkan** = jumlah log dengan `completed_at` terisi (transisi kamar ke `CLEAN`).
+  **Kamar Diinspeksi** tampil `0` karena `housekeeping_logs` belum menyimpan aksi inspeksi terpisah;
+  kolom tetap ditampilkan agar konsisten saat aksi inspeksi ditambahkan.
+- **Kesiapan kamar** membaca status kamar saat ini: `CLEAN` = clean, `DIRTY` + `CLEANING` = dirty,
+  `OUT_OF_ORDER` = OOO, sisanya (`OCCUPIED`) dihitung sebagai kamar terjual.
+  `% Siap Jual = clean / (total kamar − OOO)`.
+- **OOO** menggabungkan kamar yang statusnya `OUT_OF_ORDER` sekarang dengan kamar yang punya log
+  kebersihan pada periode itu yang catatannya memuat `OOO` / `out of order`. Alasan diambil dari log
+  terbaru, lalu `rooms.ooo_reason`, lalu `rooms.notes`.
+
+### 7.5 Pengaruh ke Sistem & Laporan
+
+- **Revenue, Occupancy, OTA Receivables, dan Tax tidak berubah.** Ringkasan per Segmen Pasar tetap
+  tampil di keempat tab komersial itu (layar, print, dan CSV).
+- **Tab Housekeeping tidak lagi mengirim `segmentSummary`**, sehingga kartu segmen pasar, blok print,
+  dan blok CSV segmen hilang dari modul ini saja.
+- **Angka OOO** pada KPI (`OOO rooms`) dan pada kartu OOO memakai definisi berbeda yang disengaja: KPI
+  menghitung kamar yang statusnya OOO **saat ini**, kartu menghitung kamar OOO saat ini **plus**
+  kejadian OOO pada periode terpilih.
+- **Tidak ada perubahan izin**: tab ini tetap butuh izin modul `reports`, dan `Export CSV` tetap butuh
+  `reports.export`.
+
+---
+
 ## Lampiran A — Matriks Izin yang Sering Dipakai
 
 | Aksi | Izin |
@@ -615,6 +694,7 @@ sarapan(D) = reservasi dengan breakfast_pax > 0
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |
 | Selector laporan & folio | `src/lib/selectors.ts` |
+| Laporan & analisis (5 modul, termasuk Housekeeping v1.10.4) | `src/app/(app)/reports/page.tsx`, `src/app/(app)/reports/reports-client.tsx` |
 | Server action booking | `src/app/actions/bookings.ts` |
 | Server action edit reservasi & pindah kamar | `src/app/actions/reservation-admin.ts` |
 | Server action settings | `src/app/actions/settings.ts` |
