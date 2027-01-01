@@ -11,7 +11,7 @@ import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { saveGuestIdCard } from "@/lib/guest-id";
 import { DEFAULT_BOOKING_SOURCE, isBookingSource } from "@/lib/booking-sources";
 import { can } from "@/lib/permissions";
-import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import { ZERO_RATE_SEGMENTS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   AddonTaxBehavior,
@@ -262,8 +262,18 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     }
   }
 
-  const baseRate = readNumber(formData, "roomRate", 0) || Number(roomTypeRow.base_rate);
-  if (baseRate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+  // A Rp 0 room rate is only legal for segments flagged `allow_zero_rate`
+  // (complimentary / house use). Anything else keeps the v1.0 guard.
+  const zeroRateAllowed = await segmentAllowsZeroRate(supabase, viewer.property.id, segment);
+  const typedRate =
+    readText(formData, "roomRate") === ""
+      ? Number(roomTypeRow.base_rate)
+      : readNumber(formData, "roomRate", 0);
+  const baseRate =
+    typedRate > 0 || zeroRateAllowed ? Math.max(typedRate, 0) : Number(roomTypeRow.base_rate);
+  if (baseRate <= 0 && !zeroRateAllowed) {
+    return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+  }
 
   const nights = nightsBetween(checkIn, checkOut);
   // Per-night pricing is authoritative when the desk sets different prices:
@@ -279,7 +289,9 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     nights,
   );
   const rate = pricing.roomRate;
-  if (rate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+  if (rate <= 0 && !zeroRateAllowed) {
+    return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+  }
 
   const breakdown = computeChargesFromTotal(pricing.roomGross, {
     pb1Rate: Number(viewer.property.pb1_rate),
@@ -551,7 +563,7 @@ export async function checkOut(_prev: ActionState, formData: FormData): Promise<
   }
 
   const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
-    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("folio_charges").select("amount, tax_amount, is_voided").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
 
@@ -779,7 +791,7 @@ export async function postRoomNightAndCheckOut(
   if (chargeError) return { ok: false, message: postingErrorMessage(chargeError.message) };
 
   const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
-    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("folio_charges").select("amount, tax_amount, is_voided").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
   const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
@@ -1158,7 +1170,7 @@ export async function forceCheckOut(_prev: ActionState, formData: FormData): Pro
   }
 
   const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
-    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("folio_charges").select("amount, tax_amount, is_voided").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
   const chargesTotal = chargesTotalOfRows(chargeRows ?? []);
@@ -1269,4 +1281,118 @@ export async function releaseSixPmRoom(_prev: ActionState, formData: FormData): 
 
   revalidateStay(reservationId);
   return { ok: true, message: `${reservation.code} dirilis. Kamar kembali siap dijual.` };
+}
+
+/**
+ * True when the property segment is flagged `allow_zero_rate`. A database that
+ * has not applied migration 0023 yet falls back to the built-in complimentary
+ * vocabulary so the modal keeps working.
+ */
+async function segmentAllowsZeroRate(
+  supabase: ServerSupabase,
+  propertyId: string,
+  segment: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("market_segments")
+    .select("allow_zero_rate")
+    .eq("property_id", propertyId)
+    .eq("code", segment)
+    .maybeSingle();
+  if (error) return ZERO_RATE_SEGMENTS.includes(segment);
+  return Boolean(data?.allow_zero_rate);
+}
+
+const VOID_ERRORS: Record<string, string> = {
+  REASON_REQUIRED: "Alasan void wajib diisi.",
+  ALREADY_VOIDED: "Tagihan ini sudah di-void sebelumnya.",
+  CHARGE_NOT_FOUND: "Tagihan tidak ditemukan pada properti ini.",
+  POSTING_DATE_LOCKED_USE_REBATE:
+    "Tagihan dari tanggal buku yang sudah ditutup tidak dapat di-void. Gunakan Rebate.",
+  FORBIDDEN: "Role Anda tidak memiliki izin verifikasi Finance.",
+};
+
+const REBATE_ERRORS: Record<string, string> = {
+  REASON_REQUIRED: "Alasan rebate wajib diisi.",
+  INVALID_REBATE_AMOUNT: "Nominal rebate harus lebih besar dari nol.",
+  CHARGE_NOT_FOUND: "Tagihan tidak ditemukan pada properti ini.",
+  CHARGE_VOIDED: "Tagihan sudah di-void, tidak dapat direbate.",
+  REBATE_NOT_REBATABLE: "Baris rebate tidak dapat direbate ulang.",
+  NOTHING_TO_REBATE: "Tagihan ini tidak memiliki nilai yang bisa direbate.",
+  ALREADY_FULLY_REBATED: "Tagihan ini sudah direbate penuh.",
+  REBATE_EXCEEDS_REMAINING: "Nominal rebate melebihi sisa tagihan yang bisa direbate.",
+  FORBIDDEN: "Role Anda tidak memiliki izin verifikasi Finance.",
+};
+
+function rpcErrorMessage(message: string, table: Record<string, string>): string {
+  for (const [code, copy] of Object.entries(table)) {
+    if (message.includes(code)) return copy;
+  }
+  return message;
+}
+
+/** Hospitality void: same-business-date charge cancelled with a mandatory reason. */
+export async function voidFolioCharge(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext();
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  if (
+    !viewer.role.is_system_owner &&
+    !can(viewer.permissions, "finance.verify") &&
+    !can(viewer.permissions, "settings.manage")
+  ) {
+    return { ok: false, message: "Void hanya untuk Finance yang memverifikasi atau Owner." };
+  }
+
+  const chargeId = readText(formData, "chargeId");
+  const reason = readText(formData, "reason");
+  const reservationId = readText(formData, "reservationId");
+  if (!chargeId) return { ok: false, message: "Tagihan tidak ditemukan." };
+  if (!reason) return { ok: false, message: "Alasan void wajib diisi." };
+
+  const { error } = await supabase.rpc("void_folio_charge", {
+    p_charge_id: chargeId,
+    p_reason: reason,
+  });
+  if (error) return { ok: false, message: rpcErrorMessage(error.message, VOID_ERRORS) };
+
+  revalidateStay(reservationId || undefined);
+  return { ok: true, message: "Tagihan di-void. Nominal tidak lagi dihitung di folio." };
+}
+
+/** Rebate: negative adjustment for a charge locked on a closed business date. */
+export async function rebateFolioCharge(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const ctx = await actionContext();
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  if (
+    !viewer.role.is_system_owner &&
+    !can(viewer.permissions, "finance.verify") &&
+    !can(viewer.permissions, "settings.manage")
+  ) {
+    return { ok: false, message: "Rebate hanya untuk Finance yang memverifikasi atau Owner." };
+  }
+
+  const chargeId = readText(formData, "chargeId");
+  const reason = readText(formData, "reason");
+  const amount = readNumber(formData, "amount", 0);
+  const reservationId = readText(formData, "reservationId");
+  if (!chargeId) return { ok: false, message: "Tagihan tidak ditemukan." };
+  if (!reason) return { ok: false, message: "Alasan rebate wajib diisi." };
+  if (amount <= 0) return { ok: false, message: "Nominal rebate harus lebih besar dari nol." };
+
+  const { error } = await supabase.rpc("rebate_folio_charge", {
+    p_charge_id: chargeId,
+    p_amount: amount,
+    p_reason: reason,
+  });
+  if (error) return { ok: false, message: rpcErrorMessage(error.message, REBATE_ERRORS) };
+
+  revalidateStay(reservationId || undefined);
+  return { ok: true, message: `Rebate ${formatIDR(amount)} dicatat sebagai baris negatif.` };
 }

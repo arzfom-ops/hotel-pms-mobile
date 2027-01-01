@@ -49,11 +49,17 @@ export function balanceDueOf(chargesTotal: number, credits: number): number {
   return Math.max(0, round2(chargesTotal - credits));
 }
 
+/**
+ * Net charge total. Voided rows are kept in the ledger for the audit trail but
+ * never move a balance, and rebate rows already carry a negative amount.
+ */
 export function chargesTotalOfRows(
-  charges: { amount: number; tax_amount: number | null }[],
+  charges: { amount: number; tax_amount: number | null; is_voided?: boolean }[],
 ): number {
   return round2(
-    charges.reduce((total, charge) => total + Number(charge.amount) + Number(charge.tax_amount ?? 0), 0),
+    charges
+      .filter((charge) => !charge.is_voided)
+      .reduce((total, charge) => total + Number(charge.amount) + Number(charge.tax_amount ?? 0), 0),
   );
 }
 

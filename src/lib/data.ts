@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { addDays, todayInTz } from "./format";
 import { createDemoDataset } from "./demo-data";
+import { fallbackMarketSegments } from "./segments";
 import { isSupabaseConfigured, createSupabaseServerClient } from "./supabase/server";
 import {
   buildDashboard,
@@ -20,6 +21,7 @@ import type {
   FolioData,
   Guest,
   HousekeepingLog,
+  MarketSegment,
   MealPlan,
   NightAudit,
   OtaReceivable,
@@ -91,11 +93,13 @@ const RESERVATION_COLUMNS = [
   "force_checked_out_at",
   "signature_path",
   "signed_at",
+  "signature_reused_from",
+  "signature_verified_by",
   "created_at",
 ].join(", ");
 
 const FOLIO_CHARGE_COLUMNS =
-  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, business_date, is_room_night_charge, created_at";
+  "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, business_date, is_room_night_charge, is_voided, voided_at, voided_by, void_reason, rebate_of_charge_id, is_rebate, created_at";
 
 const PAYMENT_COLUMNS =
   "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, business_date, created_at";
@@ -122,53 +126,62 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
   const to = addDays(today, 365);
 
   const propertyId = viewer.property.id;
-  const results = await Promise.all([
-    supabase.from("roles").select("*").eq("property_id", propertyId).order("created_at"),
-    supabase.from("staff").select("*").eq("property_id", propertyId).order("created_at"),
-    supabase.from("room_types").select("*").eq("property_id", propertyId).order("name"),
-    supabase.from("rooms").select("*").eq("property_id", propertyId).order("room_number"),
-    supabase.from("rate_plans").select("*").eq("property_id", propertyId).order("name"),
-    supabase.from("guests").select("*").eq("property_id", propertyId).limit(1000),
+  const [results, marketSegmentResult] = await Promise.all([
+    Promise.all([
+      supabase.from("roles").select("*").eq("property_id", propertyId).order("created_at"),
+      supabase.from("staff").select("*").eq("property_id", propertyId).order("created_at"),
+      supabase.from("room_types").select("*").eq("property_id", propertyId).order("name"),
+      supabase.from("rooms").select("*").eq("property_id", propertyId).order("room_number"),
+      supabase.from("rate_plans").select("*").eq("property_id", propertyId).order("name"),
+      supabase.from("guests").select("*").eq("property_id", propertyId).limit(1000),
+      supabase
+        .from("reservations")
+        .select(RESERVATION_COLUMNS)
+        .eq("property_id", propertyId)
+        .gte("check_in", from)
+        .lte("check_in", to)
+        .order("created_at", { ascending: false })
+        .limit(1000),
+      supabase
+        .from("folio_charges")
+        .select(FOLIO_CHARGE_COLUMNS)
+        .eq("property_id", propertyId)
+        .gte("created_at", `${from}T00:00:00`)
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      supabase
+        .from("payments")
+        .select(PAYMENT_COLUMNS)
+        .eq("property_id", propertyId)
+        .gte("created_at", `${from}T00:00:00`)
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      supabase.from("shifts").select("*").eq("property_id", propertyId).order("opened_at", { ascending: false }).limit(120),
+      supabase.from("ota_receivables").select("*").eq("property_id", propertyId).order("created_at", { ascending: false }).limit(500),
+      supabase
+        .from("housekeeping_logs")
+        .select(HOUSEKEEPING_LOG_COLUMNS)
+        .eq("property_id", propertyId)
+        .gte("started_at", `${from}T00:00:00`)
+        .order("started_at", { ascending: false })
+        .limit(1000),
+      supabase.from("daily_ari").select("*").eq("property_id", propertyId).gte("date", today).lte("date", addDays(today, 90)).limit(3000),
+      supabase.from("meal_plans").select("*").eq("property_id", propertyId).order("code"),
+      supabase.from("addon_items").select("*").eq("property_id", propertyId).order("name"),
+      supabase
+        .from("night_audits")
+        .select("*")
+        .eq("property_id", propertyId)
+        .order("business_date", { ascending: false })
+        .limit(60),
+    ]),
+    // v1.14 segment master data. A database that has not applied 0023 yet keeps
+    // working through the properties.active_segments fallback.
     supabase
-      .from("reservations")
-      .select(RESERVATION_COLUMNS)
+      .from("market_segments")
+      .select("id, property_id, code, label, hint, allow_zero_rate, is_active, is_default, sort_order")
       .eq("property_id", propertyId)
-      .gte("check_in", from)
-      .lte("check_in", to)
-      .order("created_at", { ascending: false })
-      .limit(1000),
-    supabase
-      .from("folio_charges")
-      .select(FOLIO_CHARGE_COLUMNS)
-      .eq("property_id", propertyId)
-      .gte("created_at", `${from}T00:00:00`)
-      .order("created_at", { ascending: false })
-      .limit(5000),
-    supabase
-      .from("payments")
-      .select(PAYMENT_COLUMNS)
-      .eq("property_id", propertyId)
-      .gte("created_at", `${from}T00:00:00`)
-      .order("created_at", { ascending: false })
-      .limit(5000),
-    supabase.from("shifts").select("*").eq("property_id", propertyId).order("opened_at", { ascending: false }).limit(120),
-    supabase.from("ota_receivables").select("*").eq("property_id", propertyId).order("created_at", { ascending: false }).limit(500),
-    supabase
-      .from("housekeeping_logs")
-      .select(HOUSEKEEPING_LOG_COLUMNS)
-      .eq("property_id", propertyId)
-      .gte("started_at", `${from}T00:00:00`)
-      .order("started_at", { ascending: false })
-      .limit(1000),
-    supabase.from("daily_ari").select("*").eq("property_id", propertyId).gte("date", today).lte("date", addDays(today, 90)).limit(3000),
-    supabase.from("meal_plans").select("*").eq("property_id", propertyId).order("code"),
-    supabase.from("addon_items").select("*").eq("property_id", propertyId).order("name"),
-    supabase
-      .from("night_audits")
-      .select("*")
-      .eq("property_id", propertyId)
-      .order("business_date", { ascending: false })
-      .limit(60),
+      .order("sort_order"),
   ]);
 
   const firstError = results.find((result) => result.error)?.error;
@@ -176,8 +189,13 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
 
   const rows = <T,>(index: number): T[] => (results[index].data ?? []) as unknown as T[];
 
+  const marketSegments = marketSegmentResult.error
+    ? fallbackMarketSegments(viewer.property)
+    : (marketSegmentResult.data as unknown as MarketSegment[]);
+
   return {
     property: viewer.property,
+    marketSegments,
     roles: rows<Role>(0),
     staff: rows<StaffMember>(1),
     currentStaff: viewer.staff,

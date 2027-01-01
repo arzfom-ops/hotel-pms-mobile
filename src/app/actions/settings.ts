@@ -102,30 +102,242 @@ export async function updatePropertyProfile(
   return { ok: true, message: "Profil properti disimpan." };
 }
 
-export async function updateSegments(_prev: ActionState, formData: FormData): Promise<ActionState> {
+function segmentCodeFrom(input: string, fallbackLabel: string): string {
+  const raw = input.trim() || fallbackLabel;
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
+}
+
+/**
+ * properties.active_segments stays the v1.13 source of truth for the modal, so
+ * every market_segments mutation mirrors the active codes and the default back
+ * onto the property row.
+ */
+async function syncPropertySegments(supabase: Supabase, propertyId: string): Promise<void> {
+  const { data } = await supabase
+    .from("market_segments")
+    .select("code, is_active, is_default, sort_order")
+    .eq("property_id", propertyId)
+    .order("sort_order");
+
+  const rows = (data ?? []) as { code: string; is_active: boolean; is_default: boolean }[];
+  const active = rows.filter((row) => row.is_active).map((row) => row.code);
+  const defaultSegment =
+    rows.find((row) => row.is_default && row.is_active)?.code ?? active[0] ?? "WALK_IN";
+
+  await supabase
+    .from("properties")
+    .update({
+      active_segments: active.length > 0 ? active : ["WALK_IN"],
+      default_segment: defaultSegment,
+    })
+    .eq("id", propertyId);
+}
+
+function segmentWriteError(message: string, code: string): string {
+  if (message.includes("market_segments_property_code_idx") || message.includes("duplicate key")) {
+    return `Kode segmen ${code} sudah dipakai. Gunakan kode lain atau edit segmen yang sudah ada.`;
+  }
+  return message;
+}
+
+export async function createMarketSegment(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
   const ctx = await actionContext("settings.manage");
   if ("error" in ctx) return { ok: false, message: ctx.error };
   const { supabase, viewer } = ctx;
 
-  const active = [
-    ...new Set(readList(formData, "activeSegments").filter((segment) => isGuestSegment(segment))),
-  ];
-  if (active.length === 0) {
-    return { ok: false, message: "Pilih minimal satu segmen pasar yang aktif." };
+  const label = readText(formData, "label");
+  const hint = readText(formData, "hint");
+  const code = segmentCodeFrom(readText(formData, "code"), label);
+  const allowZeroRate = readText(formData, "allowZeroRate") === "on";
+  const isActive = readText(formData, "isActive") !== "off";
+
+  if (!label) return { ok: false, message: "Nama segmen wajib diisi." };
+  if (!isGuestSegment(code)) {
+    return { ok: false, message: "Kode segmen 2–32 karakter: huruf, angka, atau garis bawah." };
   }
 
-  const defaultInput = readText(formData, "defaultSegment");
-  const defaultSegment =
-    isGuestSegment(defaultInput) && active.includes(defaultInput) ? defaultInput : active[0];
+  const { data: last } = await supabase
+    .from("market_segments")
+    .select("sort_order")
+    .eq("property_id", viewer.property.id)
+    .order("sort_order", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error } = await supabase.from("market_segments").insert({
+    property_id: viewer.property.id,
+    code,
+    label,
+    hint: hint || null,
+    allow_zero_rate: allowZeroRate,
+    is_active: isActive,
+    is_default: false,
+    sort_order: Number(last?.sort_order ?? 0) + 1,
+  });
+  if (error) return { ok: false, message: segmentWriteError(error.message, code) };
+
+  await syncPropertySegments(supabase, viewer.property.id);
+  revalidateSettings();
+  return { ok: true, message: `Segmen ${label} dibuat.` };
+}
+
+export async function updateMarketSegment(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const segmentId = readText(formData, "segmentId");
+  if (!segmentId) return { ok: false, message: "Segmen tidak ditemukan." };
+
+  const { data: current } = await supabase
+    .from("market_segments")
+    .select("id, code, label, hint, allow_zero_rate, is_active, is_default")
+    .eq("id", segmentId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!current) return { ok: false, message: "Segmen tidak ditemukan." };
+
+  // The form may only flip one of the two switches; every other field keeps its
+  // stored value when it is not present in the payload.
+  const hasLabel = formData.has("label");
+  const label = hasLabel ? readText(formData, "label") : (current.label as string);
+  if (!label) return { ok: false, message: "Nama segmen wajib diisi." };
+
+  const hint = formData.has("hint") ? readText(formData, "hint") : (current.hint as string | null);
+  const allowZeroRate = formData.has("allowZeroRate")
+    ? readText(formData, "allowZeroRate") === "on"
+    : Boolean(current.allow_zero_rate);
+  const isActive = formData.has("isActive")
+    ? readText(formData, "isActive") === "on"
+    : Boolean(current.is_active);
+  const makeDefault = readText(formData, "makeDefault") === "on";
+
+  if (!isActive && !makeDefault) {
+    const { count } = await supabase
+      .from("market_segments")
+      .select("id", { count: "exact", head: true })
+      .eq("property_id", viewer.property.id)
+      .eq("is_active", true)
+      .neq("id", segmentId);
+    if (!count) {
+      return { ok: false, message: "Minimal satu segmen harus aktif." };
+    }
+  }
 
   const { error } = await supabase
-    .from("properties")
-    .update({ active_segments: active, default_segment: defaultSegment })
-    .eq("id", viewer.property.id);
+    .from("market_segments")
+    .update({
+      label,
+      hint: hint || null,
+      allow_zero_rate: allowZeroRate,
+      is_active: isActive || makeDefault,
+    })
+    .eq("id", segmentId)
+    .eq("property_id", viewer.property.id);
   if (error) return { ok: false, message: error.message };
 
+  if (makeDefault) {
+    await supabase
+      .from("market_segments")
+      .update({ is_default: false })
+      .eq("property_id", viewer.property.id)
+      .neq("id", segmentId);
+    await supabase
+      .from("market_segments")
+      .update({ is_default: true, is_active: true })
+      .eq("id", segmentId)
+      .eq("property_id", viewer.property.id);
+  } else if (current.is_default && !isActive) {
+    await supabase
+      .from("market_segments")
+      .update({ is_default: false })
+      .eq("id", segmentId)
+      .eq("property_id", viewer.property.id);
+  }
+
+  await syncPropertySegments(supabase, viewer.property.id);
   revalidateSettings();
-  return { ok: true, message: "Segmen pasar properti diperbarui." };
+  return { ok: true, message: `Segmen ${label} diperbarui.` };
+}
+
+export async function deleteMarketSegment(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const segmentId = readText(formData, "segmentId");
+  if (!segmentId) return { ok: false, message: "Segmen tidak ditemukan." };
+
+  const { data: segment } = await supabase
+    .from("market_segments")
+    .select("id, code, label, is_default")
+    .eq("id", segmentId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!segment) return { ok: false, message: "Segmen tidak ditemukan." };
+
+  // Historical reports read reservations.segment, so a segment in use stays.
+  const { count } = await supabase
+    .from("reservations")
+    .select("id", { count: "exact", head: true })
+    .eq("property_id", viewer.property.id)
+    .eq("segment", segment.code);
+  if (count && count > 0) {
+    return {
+      ok: false,
+      message: `SEGMENT_IN_USE: ${segment.label} masih dipakai ${count} reservasi. Nonaktifkan segmen ini agar tidak muncul di modal reservasi.`,
+    };
+  }
+
+  const { error } = await supabase
+    .from("market_segments")
+    .delete()
+    .eq("id", segmentId)
+    .eq("property_id", viewer.property.id);
+  if (error) {
+    if (error.message.includes("SEGMENT_IN_USE")) {
+      return {
+        ok: false,
+        message: `SEGMENT_IN_USE: ${segment.label} masih dipakai reservasi lama dan tidak dapat dihapus.`,
+      };
+    }
+    return { ok: false, message: error.message };
+  }
+
+  if (segment.is_default) {
+    const { data: next } = await supabase
+      .from("market_segments")
+      .select("id")
+      .eq("property_id", viewer.property.id)
+      .eq("is_active", true)
+      .order("sort_order")
+      .limit(1)
+      .maybeSingle();
+    if (next?.id) {
+      await supabase
+        .from("market_segments")
+        .update({ is_default: true })
+        .eq("id", next.id)
+        .eq("property_id", viewer.property.id);
+    }
+  }
+
+  await syncPropertySegments(supabase, viewer.property.id);
+  revalidateSettings();
+  return { ok: true, message: `Segmen ${segment.label} dihapus.` };
 }
 
 export async function createRoomType(_prev: ActionState, formData: FormData): Promise<ActionState> {

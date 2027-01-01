@@ -9,7 +9,20 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.13.2**. Migrasi terakhir: `supabase/migrations/0022_booking_sources.sql`.
+Versi aplikasi: **v1.14.0**. Migrasi terakhir: `supabase/migrations/0023_repeater_sig_segments_void_rebate.sql`.
+Release v1.14.0 menutup empat friksi harian front office. Pertama, **tamu repeater** tidak perlu tanda
+tangan dua kali: kartu **Gunakan TTD Tersimpan (Tamu Repeater)** memakai ulang `signature_path` yang
+sudah ada (tanpa mengunggah file baru) setelah FO memverifikasi KTP/ID fisik lewat checkbox wajib —
+`signature_reused_from` dan `signature_verified_by` mencatat asal tanda tangan dan staf yang
+memverifikasi. Kedua, **Tarif per Malam** tidak lagi bertabrakan dengan input tarif datar: begitu
+**Atur Harga per Malam** dibuka (atau malam-malamnya sudah berbeda), input tarif datar diganti pil
+read-only **Tarif Kustom per Malam • Rata-rata Rp X/malam** sehingga daftar `Malam 1`, `Malam 2`, …
+menjadi satu-satunya sumber kebenaran. Ketiga, **Segmen Pasar** menjadi master data penuh: Owner dapat
+**membuat, mengubah, dan menghapus** semua segmen (termasuk tujuh segmen default) plus toggle
+**Izinkan Tarif Rp 0 (Complimentary / House Use)**; segmen yang masih dipakai reservasi ditolak dengan
+pesan `SEGMENT_IN_USE`. Keempat, **Folio** mendapat dua koreksi standar hospitality: **Void** untuk
+tagihan hari ini (wajib alasan, tidak pernah dihapus permanen) dan **Rebate** berupa baris negatif
+untuk tagihan yang sudah terkunci Night Audit, lengkap dengan badge `VOID` / `REBATE` di layar.
 Release v1.13.2 menyeragamkan **Sumber Booking** menjadi delapan sumber standar industri perhotelan —
 `Walk-In`, `Phone / WA`, `Email`, `Direct Website`, `Social Media`, `Sales`, `Travel Agent`, dan `OTA`
 (nama channel seperti `Tiket.com` atau `Traveloka`). Front office memilih sumber di modal Reservasi
@@ -48,6 +61,8 @@ v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputu
 | 10 | Harga per Malam, Konfirmasi Reservasi (PDF) & Kerahasiaan Tarif OTA (v1.13) | modal Reservasi Baru & Edit Reservasi, `/reservations/[id]` (Konfirmasi, Reg. Card, Print Bill, Kirim Bill WA) | `reservations.nightly_rates`, `reservations.room_rate`, `reservations.room_total` |
 | 11 | Mode Night Audit Manual vs Otomatis & Zona Waktu WIB/WITA/WIT (v1.13.1) | `/register`, `/admin` (+ Tambah Hotel Partner), `/settings` → Profil properti, `/finance` tab Night Audit | `properties.night_audit_mode`, `properties.timezone`, `night_audits.run_by_label` |
 | 12 | Sumber Booking Terstandar — 8 sumber + label seragam (v1.13.2) | modal Reservasi Baru & Edit Reservasi, `/dashboard` (Today cards), `/reservations/[id]`, `/reports` → **Komposisi Sumber Tamu** | `reservations.source`, `reservations.ota_name` |
+| 13 | Tamu Repeater — Pakai Ulang TTD Tersimpan (v1.14.0) | `/dashboard` → **Tanda Tangan Check-In**, `/reservations/[id]` | `reservations.signature_path`, `reservations.signature_reused_from`, `reservations.signature_verified_by`, `get_guest_latest_signature()` |
+| 14 | Segmen Pasar Dinamis, Tarif Rp 0 & Folio Void/Rebate (v1.14.0) | `/settings` → Segmen Pasar, modal Reservasi Baru, `/reservations/[id]` tab Folio | `market_segments`, `folio_charges.is_voided` / `is_rebate`, `void_folio_charge()`, `rebate_folio_charge()` |
 
 Aturan besar yang selalu berlaku:
 
@@ -190,6 +205,34 @@ reservations.segment
 - **Channel Manager**: payload OTA boleh mengirim `rate_plan_code`, `meal_plan_code`, dan
   `breakfast_pax`. Bila meal plan tidak dikenal, `cm_ingest_booking()` jatuh ke default properti
   (perilaku lama `RO`/`0` tetap aman untuk integrasi yang belum diperbarui).
+
+---
+
+### 1.6 Segmen Pasar Dinamis + `Izinkan Tarif Rp 0` (v1.14.0)
+
+Sejak v1.14.0 segmen pasar bukan lagi enum tertutup di kode, melainkan **master data per properti** di
+`public.market_segments`. Owner (`settings.manage`) membuka **Settings → Segmen Pasar** dan dapat:
+
+- **Tambah** segmen baru (nama + kode otomatis `HURUF_BESAR_GARIS_BAWAH`, keterangan).
+- **Edit** nama dan keterangan semua segmen, termasuk tujuh segmen default v1.4.
+- **Hapus** segmen — ditolak dengan pesan `SEGMENT_IN_USE` bila segmen itu masih dipakai reservasi,
+  karena laporan historis membaca `reservations.segment`. Solusi yang disarankan: **nonaktifkan**.
+- **Nonaktifkan / aktifkan** segmen: hanya segmen aktif yang muncul di modal reservasi, tetapi nilai
+  lama tetap valid di reservasi historis.
+- **Toggle `Izinkan Tarif Rp 0 (Complimentary / House Use)`**: hanya segmen dengan flag ini yang boleh
+  menyimpan tarif kamar Rp 0.
+
+Aturan penting:
+
+1. Minimal satu segmen harus aktif dan tepat satu segmen menjadi **default** per properti.
+2. Setiap perubahan disalin ke `properties.active_segments` / `properties.default_segment` sehingga
+   modal reservasi, rate plan, dan laporan tetap membaca satu sumber kebenaran.
+3. `reservations_segment_check`, `properties_default_segment_check`, dan
+   `rate_plans_default_segment_check` sekarang hanya memeriksa format slug (`^[A-Z][A-Z0-9_]{1,31}$`),
+   bukan daftar tertutup.
+4. Segmen `VIP`, `COMPLIMENTARY`, dan `HOUSE_USE` lahir dengan `allow_zero_rate = true`.
+5. **Night Audit** (manual maupun otomatis) memposting kamar Rp 0 dengan bersih dan mengembalikan
+   `zero_rate_nights` pada hasil RPC-nya, sehingga tamu kompliman tidak pernah memblokir tutup buku.
 
 ---
 
@@ -361,6 +404,41 @@ efektivitas channel penjualan; segmen dipakai untuk strategi harga. Keduanya dis
 
 ---
 
+### 2.7 Tamu Repeater: Pakai Ulang TTD Tersimpan (v1.14.0)
+
+Tamu yang pernah menginap sudah menandatangani registration card. Sejak v1.14.0 front office tidak
+meminta tanda tangan kedua kali.
+
+**Alur UX**
+
+1. FO menekan **Check-In** seperti biasa. Modal **Tanda Tangan Check-In** memanggil
+   `get_guest_latest_signature(guest_id)`.
+2. Bila ada tanda tangan tersimpan, kartu **Gunakan TTD Tersimpan (Tamu Repeater)** muncul **di atas**
+   tab `TTD di Layar Ini` dan `Scan QR di HP Tamu`, lengkap dengan tanggal tanda tangan aslinya.
+3. FO **wajib** mencentang *"Saya sudah verifikasi KTP/ID fisik — tamu yang hadir benar [Nama Tamu]."*
+   Tombol **Setuju & Check-In (Pakai TTD Tersimpan)** tetap disabled sampai centang diberikan.
+4. Menekan tombol itu menjalankan `reuseCheckInSignature()`: `signature_path` lama **disalin** ke
+   reservasi baru (tidak ada upload PNG kedua ke bucket `guest-signatures`), `signed_at` diisi,
+   `signature_reused_from` menunjuk reservasi sumber, `signature_verified_by` menyimpan staf yang
+   memverifikasi, token QR dibersihkan, lalu check-in difinalisasi seperti biasa.
+5. Bila yang datang adalah **kolega/perwakilan**, FO cukup **mengabaikan** kartu repeater dan memakai
+   `TTD di Layar Ini` atau `Scan QR di HP Tamu`. Tanda tangan baru hanya menempel di reservasi ini dan
+   **tidak menimpa** tanda tangan tamu di reservasi lama.
+6. Folio menampilkan badge **TTD Reuse** di samping **TTD Tamu ✓** agar audit mudah dibaca.
+
+**Aturan data**
+
+| Kolom | Arti |
+| --- | --- |
+| `signature_path` | Path PNG di bucket privat `guest-signatures`. Untuk tamu repeater, nilainya sama dengan reservasi sumber. |
+| `signature_reused_from` | `UUID` reservasi sumber tanda tangan; `NULL` = tanda tangan baru. |
+| `signature_verified_by` | `UUID` staf yang memverifikasi KTP/ID fisik sebelum memakai TTD tersimpan. |
+
+`get_guest_latest_signature()` adalah `security definer` dengan `search_path = public`, dibatasi
+`current_property_id()`, dan hanya memberi hasil untuk pemegang izin `fo.actions` atau `today`.
+
+---
+
 ## 3. Folio Utama & Folio Kedua (Dynamic Folio & Move Charges/Payments)
 
 ### 3.1 Arti & Definisi
@@ -474,6 +552,33 @@ Alur UX:
 
 > Catatan: `signature_path` tetap satu-satunya sumber kebenaran tanda tangan. v1.10.3 hanya
 > mengubah **di dokumen mana** gambar itu boleh muncul, bukan cara penyimpanannya.
+
+---
+
+### 3.8 Void & Rebate Tagihan Folio (v1.14.0)
+
+Dua koreksi standar hospitality, dengan aturan berbeda sesuai tanggal buku:
+
+| Aksi | Kapan muncul | Efek | Izin |
+| --- | --- | --- | --- |
+| **Void** | Tagihan aktif yang `business_date`-nya **= `current_business_date`** | `is_voided = true`, `voided_at`, `voided_by`, `void_reason`. Baris **tidak dihapus**, dicoret di layar dengan badge `VOID` + tooltip alasan, dan **tidak dihitung** di saldo/total folio. | `finance.verify` atau Owner (`settings.manage`) |
+| **Rebate** | Tagihan aktif mana pun (terutama yang tanggal bukunya sudah ditutup Night Audit), atau untuk potongan sebagian | Baris **negatif** baru di `folio_charges` dengan `is_rebate = true`, `rebate_of_charge_id`, `business_date = current_business_date`, `tax_amount` negatif proporsional, deskripsi `Rebate: <deskripsi asli> — <alasan>`. Tampil merah dengan badge `REBATE`. | `finance.verify` atau Owner (`settings.manage`) |
+
+**Alur UX**
+
+1. Di tab **Folio**, setiap tagihan aktif menampilkan tombol **Void** (hari ini) dan **Rebate**.
+2. **Void** membuka modal ringkas: ringkasan tagihan + **Alasan Void (wajib)**. Server menolak alasan
+   kosong (`REASON_REQUIRED`), tagihan yang sudah di-void (`ALREADY_VOIDED`), dan tagihan dari tanggal
+   buku lama (`POSTING_DATE_LOCKED_USE_REBATE`).
+3. **Rebate** membuka modal dengan **Nominal Rebate (Rp)** yang otomatis terisi penuh namun bisa
+   diedit untuk potongan sebagian, plus **Alasan Rebate (wajib)**. Server menolak nominal `<= 0`
+   (`INVALID_REBATE_AMOUNT`) dan nominal di atas sisa yang bisa direbate
+   (`REBATE_EXCEEDS_REMAINING`).
+4. Saldo folio, syarat check-out, laporan **Revenue**, dan laporan **Tax** otomatis mengikuti: baris
+   void diabaikan, baris rebate mengurangi.
+
+**Mengapa tidak menghapus tagihan?** Jejak audit. Setiap koreksi menyimpan aktor, waktu, dan alasan,
+sehingga rekonsiliasi shift dan pemeriksaan pajak tetap bisa dipertanggungjawabkan.
 
 ---
 
@@ -739,6 +844,17 @@ menentukan `current_business_date` saat properti dibuat, jam 00:00 untuk mode `A
 stempel tanggal laporan/shift. Zona lama di luar ketiga nilai tersebut tetap dibaca apa adanya
 (konstrain hanya dipasang bila seluruh data yang ada sudah sesuai), dan tetap bisa dipilih di
 Settings agar menyimpan profil tidak diam-diam mengubah jam hotel.
+
+---
+
+### 5.8 Night Audit & Tarif Rp 0 (v1.14.0)
+
+`run_night_audit()` dan `run_auto_night_audit_for_property()` memposting baris kamar malam dengan
+`coalesce(room_rate, 0)`, jadi reservasi **Complimentary / House Use** (segmen dengan
+`allow_zero_rate = true`) menutup tanggal buku tanpa error. Kedua RPC mengembalikan
+`zero_rate_nights` supaya Finance tahu berapa malam yang ditutup pada Rp 0. Trigger
+`enforce_posting_date_lock()` tidak berubah: posting Rp 0 tetap harus memakai tanggal buku berjalan,
+dan koreksi tanggal lama tetap lewat **Rebate**.
 
 ---
 
@@ -1277,6 +1393,44 @@ dibiarkan untuk staf pagi."*
 
 ---
 
+### 6.14 Settings → Segmen Pasar: CRUD Penuh (v1.14.0)
+
+Tab **Segmen Pasar** menampilkan setiap segmen sebagai kartu dengan badge `Default`, `Rp 0`,
+`Nonaktif`, kode segmen, dan keterangan. Untuk Owner / `settings.manage` tersedia empat aksi per kartu:
+
+- **Nonaktifkan / Aktifkan** — satu klik, tanpa menghapus riwayat.
+- **Rp 0: ON / OFF** — toggle `allow_zero_rate`.
+- **Edit** — bottom sheet berisi nama, keterangan, checkbox *Izinkan Tarif Rp 0*, *Aktif di modal
+  reservasi*, dan *Jadikan segmen default*.
+- **Hapus** — dengan konfirmasi; server menghitung `reservations.segment` lebih dulu dan mengembalikan
+  pesan `SEGMENT_IN_USE` bila segmen masih terpakai.
+
+Tombol **Add** membuka sheet **Segmen Pasar Baru** (nama, kode opsional, keterangan, toggle Rp 0).
+Semua aksi memanggil `createMarketSegment` / `updateMarketSegment` / `deleteMarketSegment` dan
+menyalin hasilnya ke `properties.active_segments` + `properties.default_segment`.
+
+Di **modal Reservasi Baru**, memilih segmen ber-flag Rp 0 memunculkan badge
+`Izinkan Rp 0 (Complimentary / House Use)` di bawah pilihan segmen dan badge
+`Complimentary / Rp 0` di ringkasan total saat tarif benar-benar nol. `createBooking` tetap menolak
+tarif Rp 0 untuk segmen tanpa flag.
+
+### 6.15 Sinkronisasi Tarif per Malam di Modal Reservasi (v1.14.0)
+
+Sebelum v1.14.0 front office bisa melihat dua input tarif yang saling bertentangan. Sekarang:
+
+1. Selama **Atur Harga per Malam** tertutup dan semua malam sama, input datar **Tarif per Malam (Rp)**
+   tampil normal — satu sumber kebenaran.
+2. Begitu panel per malam **dibuka**, atau malam-malamnya sudah berbeda, input datar **disembunyikan**
+   dan diganti pil read-only **Tarif Kustom per Malam • Rata-rata Rp X/malam • N malam**. Nilai rata-rata
+   tetap dikirim ke server lewat field tersembunyi `roomRate`, jadi kontrak `createBooking` tidak
+   berubah.
+3. Daftar **Malam 1**, **Malam 2**, … tetap satu-satunya tempat mengubah harga, dengan **Total Harga
+   Kamar** yang ikut berubah langsung.
+4. **Samakan semua malam** mengosongkan daftar per malam **dan** menutup panel, sehingga modal kembali
+   rapi ke satu input tarif datar.
+
+---
+
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
 
 ### 7.1 Arti & Definisi
@@ -1451,6 +1605,9 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | CRUD kamar di Settings (v1.12.1) | `src/app/actions/settings.ts` (`updateRoom`, `deleteRoom`), `RoomSection` di `src/app/(app)/settings/settings-client.tsx` |
 | Assign Cabang staf (v1.12.1) | `src/app/actions/settings.ts` (`createStaffMember`, `saveStaffBranches`), `BranchAssignmentFields` di `src/app/(app)/settings/settings-client.tsx` |
 | Menu profil header + modal Edit Profil / Ubah Password (v1.12.2) | `src/components/shell/profile-menu.tsx`, `src/app/actions/profile.ts`, RPC `update_my_profile()` |
+| Segmen pasar dinamis & tarif Rp 0 (v1.14.0) | `src/lib/segments.ts` (`fallbackMarketSegments`, `resolveMarketSegments`, `activeMarketSegments`, `allowsZeroRate`, `segmentLabel`), `src/app/actions/settings.ts` (`createMarketSegment`, `updateMarketSegment`, `deleteMarketSegment`), migrasi `0023_repeater_sig_segments_void_rebate.sql` (`market_segments`, `segment_allows_zero_rate()`) |
+| Tamu repeater & TTD tersimpan (v1.14.0) | `src/app/actions/signature.ts` (`getRepeaterSignature`, `reuseCheckInSignature`), `src/components/reservations/checkin-signature-modal.tsx`, RPC `get_guest_latest_signature()` |
+| Folio Void & Rebate (v1.14.0) | `src/app/actions/bookings.ts` (`voidFolioCharge`, `rebateFolioCharge`), `src/app/(app)/reservations/[id]/folio-client.tsx`, `src/lib/folio.ts` (`chargesTotalOfRows`), RPC `void_folio_charge()` / `rebate_folio_charge()` |
 | Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
 | Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
 | Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |

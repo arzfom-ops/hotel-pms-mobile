@@ -11,6 +11,7 @@ import {
   CreditCard,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   UserCheck,
   X,
   Zap,
@@ -27,7 +28,13 @@ import { computeChargesFromTotal } from "@/lib/charges";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
 import { hasVaryingNightlyRates, stayDates, sumNightlyRates } from "@/lib/nightly";
 import { toNationalityCode } from "@/lib/ktp";
-import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
+import {
+  activeMarketSegments,
+  allowsZeroRate,
+  defaultSegmentOf,
+  segmentLabel,
+  segmentOption,
+} from "@/lib/segments";
 import {
   BOOKING_SOURCES,
   DEFAULT_BOOKING_SOURCE,
@@ -85,14 +92,21 @@ export function ReservationModal({
 }) {
   const [state, formAction] = useActionState(createBooking, initialState);
 
-  const activeSegments = useMemo(() => activeSegmentsOf(data.property), [data.property]);
+  const activeSegments = useMemo(
+    () => activeMarketSegments(data.property, data.marketSegments),
+    [data.property, data.marketSegments],
+  );
+  const activeSegmentCodes = useMemo(
+    () => activeSegments.map((item) => item.code),
+    [activeSegments],
+  );
   const segmentChoices = useMemo(
     () =>
-      activeSegments.map((key) => ({
-        key,
-        label: segmentOption(key).short,
+      activeSegments.map((item) => ({
+        key: item.code,
+        label: segmentLabel(item.code, data.marketSegments),
       })),
-    [activeSegments],
+    [activeSegments, data.marketSegments],
   );
   const preferredRoomTypeId =
     (prefill?.roomTypeId && data.roomTypes.some((type) => type.id === prefill.roomTypeId)
@@ -131,6 +145,7 @@ export function ReservationModal({
     scope: string;
     values: Record<string, string>;
   } | null>(null);
+  const [nightlyOpen, setNightlyOpen] = useState(false);
   const [adults, setAdults] = useState(2);
   const [ratePlanId, setRatePlanId] = useState("");
   const mealPlanChoices = useMemo<MealPlan[]>(
@@ -162,7 +177,7 @@ export function ReservationModal({
   useEffect(() => {
     if (!open) return;
     const nextSegment = defaultSegmentOf(data.property);
-    setSegment((current) => (activeSegments.includes(current) ? current : nextSegment));
+    setSegment((current) => (activeSegmentCodes.includes(current) ? current : nextSegment));
     setCheckIn(preferredCheckIn);
     setCheckOut(preferredCheckOut);
     setRoomTypeId(preferredRoomTypeId);
@@ -172,6 +187,7 @@ export function ReservationModal({
     });
     setRateOverride(null);
     setNightly(null);
+    setNightlyOpen(false);
     setRatePlanId("");
     setMealPlanId(defaultMealPlan?.id ?? "");
     setSource(DEFAULT_BOOKING_SOURCE);
@@ -180,7 +196,7 @@ export function ReservationModal({
     setKtpNotice(null);
   }, [
     open,
-    activeSegments,
+    activeSegmentCodes,
     data.property,
     preferredCheckIn,
     preferredCheckOut,
@@ -259,6 +275,12 @@ export function ReservationModal({
   const varyingNightlyRates = hasVaryingNightlyRates(nightRates);
   const roomGrossTotal =
     nightRates.length > 0 ? sumNightlyRates(nightRates) : (Number(rate) || 0) * nights;
+  // Per-night list is the single source of truth while it is open or when the
+  // nights already differ, so the flat rate input would only be a conflict.
+  const perNightMode = nightlyOpen || varyingNightlyRates;
+  const averageNightRate = nights > 0 ? Math.round((roomGrossTotal / nights) * 100) / 100 : 0;
+  const zeroRateAllowed = allowsZeroRate(segment, data.marketSegments);
+  const zeroRateSelected = zeroRateAllowed && roomGrossTotal <= 0;
   const preview = computeChargesFromTotal(roomGrossTotal, {
     pb1Rate: data.property.pb1_rate,
     serviceChargeEnabled: data.property.service_charge_enabled,
@@ -373,7 +395,7 @@ export function ReservationModal({
       scope,
       value: String(applyRatePlanModifier(roomType?.base_rate ?? 0, plan)),
     });
-    const suggested = ratePlanSegment(plan, activeSegments);
+    const suggested = ratePlanSegment(plan, activeSegmentCodes);
     if (suggested) setSegment(suggested);
   };
 
@@ -382,7 +404,7 @@ export function ReservationModal({
   const changeSource = (nextSource: BookingSource) => {
     setSource(nextSource);
     if (nextSource === "OTA") {
-      if (activeSegments.includes("OTA")) setSegment("OTA");
+      if (activeSegmentCodes.includes("OTA")) setSegment("OTA");
       return;
     }
     setOtaName("");
@@ -624,7 +646,12 @@ export function ReservationModal({
                     onChange={setSegment}
                     columns={3}
                   />
-                  <p className="mt-1 text-label-sm text-outline">{segmentOption(segment).hint}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-label-sm text-outline">
+                    {segmentOption(segment, data.marketSegments).hint}
+                    {zeroRateAllowed ? (
+                      <Badge tone="amber">Izinkan Rp 0 (Complimentary / House Use)</Badge>
+                    ) : null}
+                  </p>
                 </div>
                 <Field label="Sumber Booking" hint={bookingSourceOption(source).hint}>
                   <select
@@ -794,25 +821,45 @@ export function ReservationModal({
 
               {/* Block 3 — Tarif & Keuangan */}
               <Block step="3" title="Tarif & Keuangan" subtitle="Bisa di-override untuk negosiasi">
-                <Field
-                  label={nights > 1 ? "Tarif Dasar / Malam" : "Tarif / Malam"}
-                  hint={
-                    nights > 1
-                      ? "Menjadi harga awal setiap malam — rinci per malam lewat tombol di bawah."
-                      : undefined
-                  }
-                >
-                  <input
-                    className={inputClass}
-                    name="roomRate"
-                    inputMode="numeric"
-                    value={rate}
-                    onChange={(event) =>
-                      setRateOverride({ scope, value: event.target.value.replace(/[^\d]/g, "") })
+                {perNightMode ? (
+                  <div className="lg:col-span-2">
+                    <span className={labelClass}>Tarif per Malam</span>
+                    <div className="flex flex-wrap items-center justify-between gap-1 rounded-xl border border-primary/30 bg-primary-soft/40 px-3 py-2">
+                      <span className="flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                        <SlidersHorizontal className="h-4 w-4 text-primary" strokeWidth={1.9} />
+                        Tarif Kustom per Malam
+                      </span>
+                      <span className="tnum text-label-md text-on-surface-variant">
+                        Rata-rata {formatIDR(averageNightRate)}/malam • {nights} malam
+                      </span>
+                    </div>
+                    <p className="mt-1 text-label-sm text-outline">
+                      Ubah harga di daftar Malam 1, Malam 2, … di bawah. Tekan
+                      <strong> Samakan semua malam</strong> untuk kembali ke satu tarif.
+                    </p>
+                    <input type="hidden" name="roomRate" value={String(averageNightRate)} />
+                  </div>
+                ) : (
+                  <Field
+                    label={nights > 1 ? "Tarif Dasar / Malam" : "Tarif / Malam"}
+                    hint={
+                      nights > 1
+                        ? "Menjadi harga awal setiap malam — rinci per malam lewat tombol di bawah."
+                        : undefined
                     }
-                    required
-                  />
-                </Field>
+                  >
+                    <input
+                      className={inputClass}
+                      name="roomRate"
+                      inputMode="numeric"
+                      value={rate}
+                      onChange={(event) =>
+                        setRateOverride({ scope, value: event.target.value.replace(/[^\d]/g, "") })
+                      }
+                      required
+                    />
+                  </Field>
+                )}
                 <Field label="Nominal Deposit">
                   <input
                     className={inputClass}
@@ -829,6 +876,8 @@ export function ReservationModal({
                   baseRate={Number(rate) || 0}
                   total={roomGrossTotal}
                   varying={varyingNightlyRates}
+                  expanded={nightlyOpen}
+                  onExpandedChange={setNightlyOpen}
                   onChange={(date, value) =>
                     setNightly({ scope, values: { ...nightlyValues, [date]: value } })
                   }
@@ -845,8 +894,9 @@ export function ReservationModal({
                 </div>
                 <div className="rounded-xl bg-surface-container-low p-space-sm lg:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-label-sm text-on-surface-variant">
-                    <span>
+                    <span className="flex flex-wrap items-center gap-1.5">
                       {nights} malam • {data.property.tax_mode.toLowerCase()}
+                      {zeroRateSelected ? <Badge tone="amber">Complimentary / Rp 0</Badge> : null}
                     </span>
                     <span>
                       PB1 {data.property.pb1_rate}% • SC{" "}

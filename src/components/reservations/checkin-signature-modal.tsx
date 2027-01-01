@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   CheckCircle2,
   Copy,
+  History,
   Loader2,
   PenLine,
   QrCode,
@@ -16,10 +17,13 @@ import { ActionMessage } from "@/components/ui/action-form";
 import { RegistrationCardSummary } from "@/components/signatures/registration-card-summary";
 import { SignatureCanvas, type SignaturePadHandle } from "@/components/signatures/signature-canvas";
 import { primaryButton, secondaryButton } from "@/components/styles";
+import { formatDate } from "@/lib/format";
 import { checkIn } from "@/app/actions/bookings";
 import {
   createSignatureToken,
+  getRepeaterSignature,
   getSignatureStatus,
+  reuseCheckInSignature,
   saveCheckInSignature,
 } from "@/app/actions/signature";
 import type { ActionState } from "@/app/actions/_context";
@@ -57,6 +61,9 @@ export function CheckInSignatureModal({
   const [tokenAttempted, setTokenAttempted] = useState(false);
   const [signedAt, setSignedAt] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const [repeater, setRepeater] = useState<{ signedAt: string | null } | null>(null);
+  const [repeaterVerified, setRepeaterVerified] = useState(false);
+  const [repeaterBusy, setRepeaterBusy] = useState(false);
   const finalisingRef = useRef(false);
 
   useEffect(() => {
@@ -72,8 +79,26 @@ export function CheckInSignatureModal({
     setExpired(false);
     setCopied(false);
     setBusy(false);
+    setRepeater(null);
+    setRepeaterVerified(false);
+    setRepeaterBusy(false);
     finalisingRef.current = false;
     padRef.current?.clear();
+  }, [open, reservationId]);
+
+  // Repeater guest: a signature already on file can be reused instead of asking
+  // the guest to sign again (and instead of storing a second PNG).
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void (async () => {
+      const result = await getRepeaterSignature(reservationId);
+      if (!active || !result.ok || !result.signaturePath) return;
+      setRepeater({ signedAt: result.signedAt ?? null });
+    })();
+    return () => {
+      active = false;
+    };
   }, [open, reservationId]);
 
   useEffect(() => {
@@ -122,6 +147,20 @@ export function CheckInSignatureModal({
       return;
     }
     await finaliseCheckIn();
+  };
+
+  const submitRepeater = async () => {
+    if (!repeaterVerified || repeaterBusy) return;
+    setRepeaterBusy(true);
+    setState(initialState);
+    const result = await reuseCheckInSignature(reservationId);
+    if (!result.ok) {
+      setRepeaterBusy(false);
+      setState({ ok: false, message: result.message ?? "TTD tersimpan gagal dipakai." });
+      return;
+    }
+    await finaliseCheckIn();
+    setRepeaterBusy(false);
   };
 
   const requestToken = useCallback(async () => {
@@ -222,6 +261,55 @@ export function CheckInSignatureModal({
 
         <div className="no-scrollbar flex-1 overflow-y-auto px-space-md py-space-sm lg:px-space-lg">
           <RegistrationCardSummary summary={summary} />
+
+          {repeater ? (
+            <div className="mt-space-sm rounded-xl border border-tertiary/40 bg-tertiary-fixed/40 p-3">
+              <div className="flex items-start gap-2">
+                <History className="mt-0.5 h-4 w-4 flex-shrink-0 text-tertiary" strokeWidth={1.9} />
+                <div className="min-w-0">
+                  <p className="text-label-md font-bold text-on-tertiary-fixed">
+                    Gunakan TTD Tersimpan (Tamu Repeater)
+                  </p>
+                  <p className="mt-0.5 text-label-sm text-on-tertiary-fixed/80">
+                    Tanda tangan tamu ini sudah tersimpan
+                    {repeater.signedAt ? ` • ${formatDate(repeater.signedAt)}` : ""}. Tidak ada file baru
+                    yang diunggah ke storage.
+                  </p>
+                </div>
+              </div>
+
+              <label className="mt-2.5 flex items-start gap-2 rounded-lg bg-surface-container-lowest/80 px-2.5 py-2 text-label-sm font-semibold text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={repeaterVerified}
+                  onChange={(event) => setRepeaterVerified(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-outline-variant text-primary"
+                />
+                <span>
+                  Saya sudah verifikasi KTP/ID fisik — tamu yang hadir benar{" "}
+                  <strong>{summary.guestName}</strong>.
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void submitRepeater()}
+                disabled={!repeaterVerified || repeaterBusy || busy}
+                className={`${primaryButton} mt-2 w-full`}
+              >
+                {repeaterBusy ? (
+                  <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-[18px] w-[18px]" />
+                )}
+                {repeaterBusy ? "Memproses…" : "Setuju & Check-In (Pakai TTD Tersimpan)"}
+              </button>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-on-tertiary-fixed/80">
+                Jika yang check-in adalah kolega/perwakilan tamu, abaikan kartu ini dan ambil tanda
+                tangan baru lewat tab di bawah — TTD lama tamu tetap utuh.
+              </p>
+            </div>
+          ) : null}
 
           <div className="mt-space-sm grid grid-cols-2 gap-1 rounded-xl bg-surface-container-low p-1">
             <TabButton

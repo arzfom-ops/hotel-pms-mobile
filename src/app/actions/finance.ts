@@ -341,7 +341,7 @@ export async function recordHangingPayment(_prev: ActionState, formData: FormDat
   }
 
   const [{ data: chargeRows }, { data: paymentRows }] = await Promise.all([
-    supabase.from("folio_charges").select("amount, tax_amount").eq("reservation_id", reservationId),
+    supabase.from("folio_charges").select("amount, tax_amount, is_voided").eq("reservation_id", reservationId),
     supabase.from("payments").select("method, amount").eq("reservation_id", reservationId),
   ]);
   const chargesTotal = chargesTotalOfRows(chargeRows ?? []);

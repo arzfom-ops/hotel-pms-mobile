@@ -18,6 +18,8 @@ export function NightlyRateEditor({
   varying,
   onChange,
   onReset,
+  expanded: expandedProp,
+  onExpandedChange,
 }: {
   dates: string[];
   /** Explicit per-night input, keyed by ISO date. Missing dates follow `baseRate`. */
@@ -27,8 +29,16 @@ export function NightlyRateEditor({
   varying: boolean;
   onChange: (date: string, value: string) => void;
   onReset: () => void;
+  /** Controlled expansion, so the parent can hide the flat rate field. */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const expanded = expandedProp ?? internalExpanded;
+  const setExpanded = (next: boolean) => {
+    setInternalExpanded(next);
+    onExpandedChange?.(next);
+  };
 
   if (dates.length < 2) return null;
 
@@ -36,7 +46,7 @@ export function NightlyRateEditor({
     <div className="lg:col-span-2">
       <button
         type="button"
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
         className="flex w-full items-center justify-between gap-2 rounded-xl border border-surface-container bg-surface-container-low px-3 py-2 text-label-md text-on-surface transition hover:bg-surface-container"
       >
@@ -81,7 +91,11 @@ export function NightlyRateEditor({
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-surface-container pt-2">
             <button
               type="button"
-              onClick={onReset}
+              onClick={() => {
+                onReset();
+                // Collapse back to the single flat rate input.
+                setExpanded(false);
+              }}
               className="flex items-center gap-1 text-label-sm text-on-surface-variant underline-offset-2 hover:underline"
             >
               <RotateCcw className="h-3.5 w-3.5" /> Samakan semua malam

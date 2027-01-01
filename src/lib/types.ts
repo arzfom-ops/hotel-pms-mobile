@@ -42,14 +42,26 @@ export type AddonTaxBehavior = "NETT" | "FOLLOW_PROPERTY";
 export type TaxMode = "INCLUSIVE" | "EXCLUSIVE";
 export type GuestTitle = "Mr." | "Mrs." | "Ms.";
 export type GuaranteeType = "GUARANTEED" | "SIX_PM_RELEASE" | "TENTATIVE";
-export type GuestSegment =
-  | "WALK_IN"
-  | "INDIVIDUAL"
-  | "CORPORATE"
-  | "GOVERNMENT"
-  | "OTA"
-  | "TRAVEL_AGENT"
-  | "VIP";
+/**
+ * Market segment code. v1.14 opens the vocabulary to Owner-defined segments, so
+ * this is an uppercase slug backed by `public.market_segments` rather than a
+ * closed union; the seven defaults still live in `SEGMENT_OPTIONS`.
+ */
+export type GuestSegment = string;
+
+/** Row of `public.market_segments` — per-property segment master data. */
+export interface MarketSegment {
+  id: string;
+  property_id: string;
+  code: GuestSegment;
+  label: string;
+  hint: string | null;
+  /** Allows a Rp 0 room rate (complimentary / house use). */
+  allow_zero_rate: boolean;
+  is_active: boolean;
+  is_default: boolean;
+  sort_order: number;
+}
 export type FolioWindow = "A" | "B";
 export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
 /** MANUAL: staff close the day by hand. AUTO: the business date rolls itself at local midnight. */
@@ -249,6 +261,10 @@ export interface Reservation {
   /** Object path of the guest signature inside the private `guest-signatures` bucket. */
   signature_path: string | null;
   signed_at: string | null;
+  /** Reservation whose stored signature was reused (repeater guest, v1.14). */
+  signature_reused_from?: string | null;
+  /** FO staff member who verified the physical ID before reusing a signature. */
+  signature_verified_by?: string | null;
   signature_token?: string | null;
   signature_token_expires_at?: string | null;
   created_by: string | null;
@@ -282,6 +298,14 @@ export interface FolioCharge {
   folio_window: FolioWindow;
   business_date: string | null;
   is_room_night_charge: boolean;
+  /** Voided same-day charge: kept for audit, excluded from every folio total. */
+  is_voided: boolean;
+  voided_at: string | null;
+  voided_by: string | null;
+  void_reason: string | null;
+  /** Original charge this negative adjustment row rebates. */
+  rebate_of_charge_id: string | null;
+  is_rebate: boolean;
   created_at: string;
 }
 
@@ -464,6 +488,7 @@ export interface NightAuditChecklist {
 
 export interface Dataset {
   property: Property;
+  marketSegments: MarketSegment[];
   roles: Role[];
   staff: StaffMember[];
   currentStaff: StaffMember;
@@ -552,6 +577,7 @@ export interface DashboardData {
   today: string;
   activeShift: Shift | null;
   property: Property;
+  marketSegments: MarketSegment[];
   staffName: string;
   roleName: string;
   occupancy: { occupied: number; total: number; rate: number };
@@ -765,6 +791,7 @@ export interface GuestMatch {
 
 export interface SettingsData {
   property: Property;
+  marketSegments: MarketSegment[];
   roles: (Role & { staffCount: number })[];
   roomTypes: RoomType[];
   rooms: (Room & { roomTypeName: string })[];

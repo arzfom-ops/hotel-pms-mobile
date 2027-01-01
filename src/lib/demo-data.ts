@@ -1,6 +1,7 @@
 import { addDays, nightsBetween, todayInTz } from "./format";
 import { computeChargesFromTotal, taxBreakdown } from "./charges";
 import { alignNightlyRates, resolveNightlyPricing } from "./nightly";
+import { fallbackMarketSegments } from "./segments";
 import type {
   AddonItem,
   DailyAri,
@@ -432,6 +433,8 @@ interface Seed {
   deposit?: number;
   externalRef?: string;
   mealPlanCode?: string;
+  /** Guest signed the registration card on this stay (repeater signature source). */
+  signed?: boolean;
 }
 
 function reservationFromSeed(seed: Seed): Reservation {
@@ -499,8 +502,10 @@ function reservationFromSeed(seed: Seed): Reservation {
     force_checkout_reason: null,
     force_checked_out_by: null,
     force_checked_out_at: null,
-    signature_path: null,
-    signed_at: null,
+    signature_path: seed.signed ? `guest-signatures/${PROPERTY_ID}/${seed.id}.png` : null,
+    signed_at: seed.signed ? `${seed.checkIn}T08:35:00.000Z` : null,
+    signature_reused_from: null,
+    signature_verified_by: null,
     created_by: "staff-fo",
     created_at: `${addDays(seed.checkIn, -3)}T04:00:00.000Z`,
   };
@@ -732,6 +737,7 @@ export function createDemoDataset(): Dataset {
       rate: 450000,
       checkedInAt: `${addDays(today, -3)}T08:20:00.000Z`,
       deposit: 300000,
+      signed: true,
     },
     {
       id: "res-16",
@@ -857,6 +863,12 @@ export function createDemoDataset(): Dataset {
         folio_window: "A",
         business_date: reservation.check_in,
         is_room_night_charge: false,
+        is_voided: false,
+        voided_at: null,
+        voided_by: null,
+        void_reason: null,
+        rebate_of_charge_id: null,
+        is_rebate: false,
         created_at: `${reservation.check_in}T04:00:00.000Z`,
       });
     }
@@ -967,6 +979,12 @@ export function createDemoDataset(): Dataset {
       folio_window: category === "ROOM" ? "A" : "B",
       business_date: addDays(today, -1),
       is_room_night_charge: false,
+      is_voided: false,
+      voided_at: null,
+      voided_by: null,
+      void_reason: null,
+      rebate_of_charge_id: null,
+      is_rebate: false,
       created_at: `${addDays(today, -1)}T12:00:00.000Z`,
     });
   }
@@ -993,7 +1011,74 @@ export function createDemoDataset(): Dataset {
       folio_window: "B",
       business_date: today,
       is_room_night_charge: false,
+      is_voided: false,
+      voided_at: null,
+      voided_by: null,
+      void_reason: null,
+      rebate_of_charge_id: null,
+      is_rebate: false,
       created_at: `${today}T05:00:00.000Z`,
+    });
+  }
+
+  // v1.14 Void & Rebate samples: a same-day charge voided by Finance, and a
+  // rebate on a charge posted on a closed business date.
+  {
+    const voidedAmount = 120000;
+    const voidedTax = taxBreakdown(voidedAmount, {
+      pb1Rate: property.pb1_rate,
+      serviceChargeEnabled: property.service_charge_enabled,
+      serviceChargeRate: property.service_charge_rate,
+      taxMode: property.tax_mode,
+    });
+    charges.push({
+      id: `chg-${chargeSeq++}`,
+      property_id: PROPERTY_ID,
+      reservation_id: "res-6",
+      category: "OTHER",
+      description: "Broken glassware (voided)",
+      quantity: 1,
+      unit_price: voidedAmount,
+      amount: voidedAmount,
+      tax_amount: voidedTax.serviceCharge + voidedTax.pb1,
+      folio_window: "A",
+      business_date: today,
+      is_room_night_charge: false,
+      is_voided: true,
+      voided_at: `${today}T06:10:00.000Z`,
+      voided_by: "staff-owner",
+      void_reason: "Salah input kamar — tagihan dipindah ke folio tamu lain.",
+      rebate_of_charge_id: null,
+      is_rebate: false,
+      created_at: `${today}T05:45:00.000Z`,
+    });
+
+    const rebateAmount = 50000;
+    const rebateTax = Math.round(
+      (-1 * rebateAmount * (voidedTax.serviceCharge + voidedTax.pb1)) / voidedAmount * 100,
+    ) / 100;
+    charges.push({
+      id: `chg-${chargeSeq++}`,
+      property_id: PROPERTY_ID,
+      reservation_id: "res-7",
+      category: "LAUNDRY",
+      description: "Rebate: Express laundry 3 pcs — goodwill tamu VIP",
+      quantity: 1,
+      unit_price: Math.round((-1 * rebateAmount - rebateTax) * 100) / 100,
+      amount: Math.round((-1 * rebateAmount - rebateTax) * 100) / 100,
+      tax_amount: rebateTax,
+      folio_window: "B",
+      business_date: today,
+      is_room_night_charge: false,
+      is_voided: false,
+      voided_at: null,
+      voided_by: null,
+      void_reason: null,
+      rebate_of_charge_id:
+        charges.find((charge) => charge.reservation_id === "res-7" && charge.category === "LAUNDRY")
+          ?.id ?? null,
+      is_rebate: true,
+      created_at: `${today}T06:20:00.000Z`,
     });
   }
 
@@ -1201,6 +1286,7 @@ export function createDemoDataset(): Dataset {
 
   return {
     property,
+    marketSegments: fallbackMarketSegments(property),
     roles,
     staff,
     currentStaff: staff[0],
