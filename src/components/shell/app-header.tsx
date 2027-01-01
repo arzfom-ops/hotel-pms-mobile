@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
-import { initials } from "@/lib/format";
 import type { ShiftQuickAccess } from "@/lib/shift";
 import type { MyProperty } from "@/lib/properties";
 import { BusinessDateBadge } from "@/components/shell/business-date-badge";
+import { ProfileMenu } from "@/components/shell/profile-menu";
 import { PropertySwitcher } from "@/components/shell/property-switcher";
 import { ShiftStatusPill } from "@/components/shell/shift-status-pill";
 
@@ -22,20 +22,26 @@ const TITLES: { match: string; title: string }[] = [
 export function AppHeader({
   propertyName,
   staffName,
+  staffEmail,
+  roleName,
   businessDate,
   wallClockDate,
   timezone,
   shiftAccess = null,
   properties = [],
+  isDemo = false,
   unread = true,
 }: {
   propertyName: string;
   staffName: string;
+  staffEmail: string;
+  roleName: string;
   businessDate: string;
   wallClockDate: string;
   timezone: string;
   shiftAccess?: ShiftQuickAccess | null;
   properties?: MyProperty[];
+  isDemo?: boolean;
   unread?: boolean;
 }) {
   const pathname = usePathname();
@@ -66,12 +72,14 @@ export function AppHeader({
               <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-error ring-2 ring-surface-container-lowest" />
             ) : null}
           </Link>
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-label-sm text-on-primary"
-            title={staffName}
-          >
-            {initials(staffName)}
-          </div>
+          <ProfileMenu
+            staffName={staffName}
+            staffEmail={staffEmail}
+            roleName={roleName}
+            propertyName={propertyName}
+            isDemo={isDemo}
+            variant="mobile"
+          />
         </div>
       </div>
       <div className="flex items-center justify-between gap-space-xs px-margin-mobile pb-2">

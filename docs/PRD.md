@@ -1037,7 +1037,7 @@ invitation email (the Owner shares the credentials), no bulk staff import, no br
 of ownership from the app, and no change to folio, shift, Night Audit, subscription pricing, or
 reporting math.
 
-### v1.12.1 — Full Room CRUD in Settings & Multi-Branch Staff Assignment for Owners (Current Release)
+### v1.12.1 — Full Room CRUD in Settings & Multi-Branch Staff Assignment for Owners (Previous Release)
 
 Release v1.12.1 closes the two remaining gaps of the v1.12 line. **Settings → Kamar & Kategori** grows
 from create-only into a full **Create / Read / Update / Delete** screen, and an Owner who runs **2+
@@ -1072,6 +1072,37 @@ a branch checkbox, no cross-branch role inheritance (each property keeps its own
 email for the new staff account, and no change to folio, shift, Night Audit, subscription pricing, room
 quota math, or reporting.
 
+### v1.12.2 — Top-Right Avatar Profile Menu: Edit Full Name, Change Password & Sign Out (Current Release)
+
+Release v1.12.2 makes the initials avatar in the **top-right header** the account menu. One tap opens a
+popover with the signed-in identity (name, email, role badge of the active branch), **Edit Profil**,
+**Ubah Password**, and a red **Sign Out / Keluar** action. Staff can fix their own display name and rotate
+their own password without `settings.manage` and without opening Settings → Tim. One small migration
+(`0019_user_profile_update.sql`) adds the self-service rename RPC; the password never leaves Supabase
+Auth. Multi-Property Switcher, Demo Mode, and every v1.0–v1.12.1 behaviour stay untouched.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 134 | **`update_my_profile(p_full_name text)`** | `SECURITY DEFINER`, `SET search_path = public`, granted to `authenticated` only. Raises `AUTH_REQUIRED` when `auth.uid()` is null and `FULL_NAME_REQUIRED` when `btrim(coalesce(p_full_name, '')) = ''`. Writes the trimmed name to `public.staff` (`where id = auth.uid()`) **and** every `public.property_memberships` row of the caller (`where user_id = auth.uid()`), so the name is identical in all branches. Returns `{ user_id, full_name }`. Ends with `NOTIFY pgrst, 'reload schema'`. |
+| 135 | **Avatar profile popover (mobile & desktop)** | The circular initials button in the mobile header and the identity block in the desktop topbar are now buttons (`aria-haspopup="menu"`, `aria-expanded`). The popover shows **Nama Lengkap**, **Email**, and a **Role** badge for the active property, closes on outside click or `Escape`, and is capped to `max-w-[calc(100vw-2rem)]` so it never overflows a 390px screen. |
+| 136 | **Edit Profil modal** | **Nama Lengkap** (required, trimmed) plus a disabled **Email** field with the note *"Email login tidak dapat diubah di sini."* Submit runs `updateMyProfile`, which calls the RPC, then `supabase.auth.updateUser({ data: { full_name } })`, then `router.refresh()` so the header initials and name update immediately. Success toast: *"Nama lengkap berhasil diperbarui."* |
+| 137 | **Ubah Password modal** | Three fields with an eye show/hide toggle each: **Password Saat Ini**, **Password Baru** (minimum 6 characters), **Konfirmasi Password Baru**. `changeMyPassword` re-authenticates with `signInWithPassword({ email, password: currentPassword })` **before** writing; a mismatch returns *"Password saat ini tidak sesuai."* and changes nothing. A verified submit calls `supabase.auth.updateUser({ password })`, shows *"Password berhasil diperbarui."*, and closes the modal. |
+| 138 | **Sign Out / Keluar** | Red action at the bottom of the popover, separated by a divider, submits the existing `signOut` server action: Supabase Auth `signOut()` followed by a clean `redirect("/login")`. |
+| 139 | **Demo Mode** | The popover opens normally with the seeded identity and a **Mode Demo** badge, but both modals render only a polite notice — *"Perubahan profil tidak tersedia di Mode Demo."* / *"Ubah password tidak tersedia di Mode Demo."* — instead of a form, so the seeded workspace stays read-only and never crashes. |
+
+Implementation lives in `supabase/migrations/0019_user_profile_update.sql`,
+`src/app/actions/profile.ts` (`updateMyProfile`, `changeMyPassword`),
+`src/components/shell/profile-menu.tsx` (`ProfileMenu`, `PasswordField`), with the wiring in
+`src/components/shell/app-header.tsx`, `src/components/shell/desktop-shell.tsx` (`DesktopTopbar`) and
+`src/app/(app)/layout.tsx`.
+
+**Non-goals for v1.12.2**: no email change or email-verification flow from the app, no password reset by
+email, no two-factor authentication, no avatar photo upload (initials stay generated from the name), no
+editing another staff member's profile from this menu (Owner-side staff editing stays in Settings → Tim),
+no per-branch display names (one name for all branches), no password history, strength meter, or forced
+rotation, and no change to roles, permissions, `current_property_id()`, folio, shift, Night Audit,
+subscription, or reporting.
+
 ---
 
 ## 2. Roles & Permissions
@@ -1098,6 +1129,11 @@ Subscription columns on `properties` require a **Platform Owner**: the trigger
 `guard_property_subscription` rejects any non-admin change to `subscription_plan`, `extra_rooms`,
 `subscription_status`, `trial_ends_at`, or `subscription_ends_at`. Hotel staff can read their own
 plan to render the quota and the billing screen, but they cannot upgrade themselves.
+
+Every signed-in account (any role) can change **its own** display name and password from the top-right
+avatar menu: `update_my_profile(...)` targets `auth.uid()` only and the password path goes through Supabase
+Auth, so no `settings.manage` is involved and no one can edit another staff member's profile from there.
+
 Split-bill move requires `fo.actions`. Hanging-bill settlement requires `finance`,
 `finance.verify`, or Owner.
 
@@ -1864,6 +1900,36 @@ access gate, and server-side room quota enforcement.
 - **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass; migrations 0001 → 0018
   apply in order on a clean PostgreSQL 17 instance and 0018 can be re-run without error.
 
+### 4.23 Release v1.12.2 (Avatar Profile Menu, Edit Full Name & Change Password)
+
+- **Self-service rename** — `update_my_profile(p_full_name text)` is `SECURITY DEFINER` with
+  `SET search_path = public` and is the only write path for a display name. It takes no user id: the
+  target is always `auth.uid()`, so a caller cannot rename another account. The trimmed value goes to
+  `staff.full_name` (`where id = auth.uid()`) and to every `property_memberships.full_name`
+  (`where user_id = auth.uid()`), which keeps the header, the registration card, the property switcher
+  and every pre-v1.12 query on the same name across branches.
+- **Auth metadata stays in sync** — `updateMyProfile` (`src/app/actions/profile.ts`) calls the RPC, then
+  `supabase.auth.updateUser({ data: { full_name } })`, then `revalidatePath("/", "layout")`. The client
+  follows with `router.refresh()`, so the avatar initials and the name in the header re-render without a
+  manual reload.
+- **Password rotation requires the current password** — `changeMyPassword` reads the session email with
+  `auth.getUser()`, re-authenticates through `signInWithPassword({ email, password: currentPassword })`,
+  and only then calls `auth.updateUser({ password: newPassword })`. A wrong current password returns
+  *"Password saat ini tidak sesuai."* before any write, so a borrowed session cannot take the account
+  over. Server-side validation: current password required, new password ≥ 6 characters, confirmation
+  must match. Passwords are read untrimmed because leading/trailing spaces are significant.
+- **No password in `public`** — nothing is stored in the application schema; Supabase Auth owns the
+  credential and the server action talks to it over the SSR client with the user's own JWT. The service
+  role key is never involved.
+- **One component, two shells** — `ProfileMenu` (`src/components/shell/profile-menu.tsx`) renders the
+  trigger, the popover, both `BottomSheet` modals, and the success `Toast`. `variant="mobile"` is the
+  avatar-only button in `AppHeader`; `variant="desktop"` is the avatar + name + role block in
+  `DesktopTopbar`. Outside click and `Escape` close the popover, mirroring `PropertySwitcher`.
+- **Demo Mode** — the layout passes `isDemo`, so both modals render a notice instead of a form and no RPC
+  or Auth call is attempted. The seeded identity still fills the popover header.
+- **Verification** — `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass; `0019` is idempotent
+  (`create or replace function`, `revoke`/`grant`) and can be re-run on an existing database.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -1931,6 +1997,7 @@ access gate, and server-side room quota enforcement.
 | `list_manageable_properties()` (v1.12.1) | `SECURITY DEFINER`, `SET search_path = public`. Returns `property_id`, `name`, `city`, `is_current`, `roles` (`JSONB` array of `{ id, name, is_system_owner }`) for every branch where the caller holds `settings.manage`. |
 | `owner_upsert_branch_membership()` (v1.12.1) | `SECURITY DEFINER`, `SET search_path = public`. `(p_property_id, p_user_id, p_role_id, p_full_name, p_email, p_is_active default true)` → `JSONB`. Guards: `PROPERTY_REQUIRED`, `FORBIDDEN` (no `settings.manage` on that branch), `USER_NOT_FOUND`, `ROLE_NOT_FOUND` (role of another property), `CANNOT_DEACTIVATE_SELF`, `CANNOT_DEMOTE_SELF`. Writes `property_memberships` and keeps `staff` / `user_active_property` consistent. |
 | `rooms` (v1.12.1) | No new columns. `rooms_update_settings` adds an `UPDATE` policy for `settings.manage` alongside the v1.0 `rooms_update` policy (`rooms`), so Settings can edit nomor/lantai/kategori while Housekeeping keeps its own path. Deletion stays guarded by `rooms_delete` (`settings.manage`). |
+| `update_my_profile()` (v1.12.2) | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated` only. `update_my_profile(p_full_name text)` raises `AUTH_REQUIRED` / `FULL_NAME_REQUIRED`, then writes `btrim(p_full_name)` to `staff.full_name` (`where id = auth.uid()`, also bumping `updated_at`) and to every `property_memberships.full_name` of the caller (`where user_id = auth.uid()`). Returns `{ user_id, full_name }`. No new columns and no new tables — the login email and the password stay in Supabase Auth. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---

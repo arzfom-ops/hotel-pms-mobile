@@ -53,15 +53,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <AppHeader
           propertyName={viewer.property.name}
           staffName={viewer.staff.full_name}
+          staffEmail={viewer.staff.email}
+          roleName={viewer.role.name}
           businessDate={businessDate}
           wallClockDate={wallClockDate}
           timezone={viewer.property.timezone}
           shiftAccess={shiftAccess}
           properties={properties}
+          isDemo={viewer.isDemo}
         />
         <DesktopTopbar
           propertyName={viewer.property.name}
           staffName={viewer.staff.full_name}
+          staffEmail={viewer.staff.email}
           roleName={viewer.role.name}
           canBook={canBook}
           businessDate={businessDate}
@@ -69,6 +73,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           timezone={viewer.property.timezone}
           shiftAccess={shiftAccess}
           properties={properties}
+          isDemo={viewer.isDemo}
         />
 
         <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-background shadow-[0_0_48px_rgba(11,28,48,0.08)] lg:mx-0 lg:min-h-0 lg:max-w-none lg:shadow-none">

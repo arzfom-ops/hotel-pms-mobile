@@ -16,6 +16,7 @@ import type { MyProperty } from "@/lib/properties";
 import { initials } from "@/lib/format";
 import { NAV_ICONS } from "@/components/shell/bottom-nav";
 import { BusinessDateBadge } from "@/components/shell/business-date-badge";
+import { ProfileMenu } from "@/components/shell/profile-menu";
 import { PropertySwitcher } from "@/components/shell/property-switcher";
 import { ShiftStatusPill } from "@/components/shell/shift-status-pill";
 import type { ShiftQuickAccess } from "@/lib/shift";
@@ -130,6 +131,7 @@ export function DesktopSidebar({
 export function DesktopTopbar({
   propertyName,
   staffName,
+  staffEmail,
   roleName,
   canBook,
   businessDate,
@@ -137,9 +139,11 @@ export function DesktopTopbar({
   timezone,
   shiftAccess = null,
   properties = [],
+  isDemo = false,
 }: {
   propertyName: string;
   staffName: string;
+  staffEmail: string;
   roleName: string;
   canBook: boolean;
   businessDate: string;
@@ -147,6 +151,7 @@ export function DesktopTopbar({
   timezone: string;
   shiftAccess?: ShiftQuickAccess | null;
   properties?: MyProperty[];
+  isDemo?: boolean;
 }) {
   return (
     <header className="fixed left-0 right-0 top-0 z-40 hidden h-16 items-center justify-between gap-space-md bg-surface/80 px-margin shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl lg:left-64 lg:flex">
@@ -191,15 +196,14 @@ export function DesktopTopbar({
           <Bell className="h-[22px] w-[22px]" strokeWidth={1.8} />
           <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-error ring-2 ring-surface-container-lowest" />
         </Link>
-        <div className="flex items-center gap-space-sm pl-space-xs">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-label-sm text-on-primary">
-            {initials(staffName)}
-          </span>
-          <div className="flex flex-col">
-            <span className="text-label-lg leading-tight text-on-surface">{staffName}</span>
-            <span className="text-label-sm text-on-surface-variant">{roleName}</span>
-          </div>
-        </div>
+        <ProfileMenu
+          staffName={staffName}
+          staffEmail={staffEmail}
+          roleName={roleName}
+          propertyName={propertyName}
+          isDemo={isDemo}
+          variant="desktop"
+        />
       </div>
     </header>
   );

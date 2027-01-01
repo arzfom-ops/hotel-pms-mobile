@@ -9,9 +9,10 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.12.1**. Migrasi terakhir: `supabase/migrations/0018_multi_branch_staff_assign.sql`.
-Release v1.12.1 melengkapi dua hal: **CRUD penuh kamar** (tambah, ubah, hapus) di Settings → Kamar dan
-**penugasan staf ke beberapa cabang** untuk Owner yang mengelola 2 properti atau lebih. Release v1.12.0
+Versi aplikasi: **v1.12.2**. Migrasi terakhir: `supabase/migrations/0019_user_profile_update.sql`.
+Release v1.12.2 menambahkan **menu profil di sudut kanan atas** header: satu ketukan pada avatar inisial
+membuka **Edit Profil** (nama lengkap), **Ubah Password** (dengan verifikasi password saat ini), dan
+**Sign Out / Keluar**. Release v1.12.1 membawa CRUD penuh kamar dan penugasan staf multi-cabang; v1.12.0
 membawa multi-properti, onboarding terbantu, dan manajemen akun staf; v1.11.0 membawa SaaS partner,
 langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
 
@@ -29,6 +30,7 @@ langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat [`do
 | 6 | Platform SaaS, Langganan & Admin Pemilik Sistem | `/register`, `/login`, `/admin/login`, `/admin`, `/settings` | `properties` (kolom langganan), `platform_admins`, `rooms` |
 | 7 | Multi-Properti, Onboarding Terbantu & Manajemen Staf (v1.12) | header aplikasi, `/admin` (+ Tambah Hotel Partner), `/settings` → Peran & Tim | `property_memberships`, `user_active_property`, `staff`, `roles` |
 | 8 | CRUD Kamar & Assign Cabang Staf (v1.12.1) | `/settings` → Kamar & Kategori, `/settings` → Peran & Tim | `rooms`, `reservations`, `property_memberships`, `roles` |
+| 9 | Menu Profil Header: Edit Nama, Ubah Password & Keluar (v1.12.2) | avatar kanan atas header (mobile & desktop) | `staff`, `property_memberships`, `auth.users` (Supabase Auth) |
 
 Aturan besar yang selalu berlaku:
 
@@ -984,6 +986,68 @@ secara tidak sengaja.
 
 ---
 
+### 6.11 Menu Profil di Header: Edit Nama, Ubah Password & Keluar (v1.12.2)
+
+**Arti & Definisi**
+
+- **Menu Profil** = popover yang terbuka dari **avatar inisial** di sudut kanan atas header (mobile dan
+  desktop). Isinya identitas akun (nama lengkap, email, badge peran pada properti aktif) dan tiga aksi:
+  **Edit Profil**, **Ubah Password**, dan **Sign Out / Keluar**.
+- **Nama Lengkap** = `staff.full_name` untuk properti aktif dan `property_memberships.full_name` untuk
+  setiap cabang. Satu nama dipakai di seluruh cabang.
+- **Email login** = email Supabase Auth. **Tidak** diubah dari menu ini; kolomnya hanya-baca.
+
+**Kegunaan**
+
+- Staf dapat memperbaiki nama yang tampil di header, registration card, dan dokumen tanpa meminta Owner
+  membuka Settings → Tim.
+- Staf dapat mengganti password sendiri tanpa akses email dan tanpa izin `settings.manage`.
+- Keluar dari aplikasi tersedia di semua layar, bukan hanya di Settings.
+
+**Alur UX**
+
+1. Ketuk/klik avatar inisial di kanan atas → popover terbuka dengan header akun (nama, email, badge
+   peran properti aktif + nama properti).
+2. **Edit Profil** membuka sheet berisi **Nama Lengkap** (wajib, di-trim) dan **Email** yang dinonaktifkan
+   dengan catatan *"Email login tidak dapat diubah di sini."*
+3. Submit menjalankan server action `updateMyProfile`: RPC `update_my_profile(full_name)` lalu
+   `supabase.auth.updateUser({ data: { full_name } })`, kemudian `router.refresh()` sehingga inisial dan
+   nama di header langsung berubah. Toast: *"Nama lengkap berhasil diperbarui."*
+4. **Ubah Password** membuka sheet dengan tiga kolom berikon mata (show/hide): **Password Saat Ini**,
+   **Password Baru** (minimal 6 karakter), **Konfirmasi Password Baru**.
+5. Submit menjalankan server action `changeMyPassword`: verifikasi ulang dengan
+   `signInWithPassword({ email, password: currentPassword })` lebih dulu — salah password menghasilkan
+   *"Password saat ini tidak sesuai."* dan tidak ada yang ditulis. Setelah verifikasi lolos,
+   `supabase.auth.updateUser({ password: newPassword })` dijalankan. Toast:
+   *"Password berhasil diperbarui."* dan sheet tertutup.
+6. **Sign Out / Keluar** berwarna merah di bagian bawah, dipisahkan garis, memanggil server action
+   `signOut` (Supabase Auth `signOut()` + redirect `/login`).
+7. Popover menutup saat klik di luar atau tombol `Escape`; membuka salah satu modal juga menutup popover.
+8. **Demo Mode** tetap bisa membuka menu, tetapi kedua modal hanya menampilkan pemberitahuan sopan
+   *"Perubahan profil tidak tersedia di Mode Demo."* / *"Ubah password tidak tersedia di Mode Demo."*
+
+**Relasi Data**
+
+| Objek | Isi | Catatan |
+| --- | --- | --- |
+| `update_my_profile(p_full_name text)` | `jsonb` `{ user_id, full_name }` | `security definer`, `set search_path = public`, `execute` hanya untuk `authenticated`. Menolak `AUTH_REQUIRED` dan `FULL_NAME_REQUIRED`. |
+| `staff` | `full_name` untuk properti aktif | Diperbarui `where id = auth.uid()` sehingga seluruh query v1.0–v1.12.1 ikut berubah. |
+| `property_memberships` | `full_name` per cabang | Diperbarui `where user_id = auth.uid()` agar nama konsisten di semua cabang pada Property Switcher. |
+| `auth.users` | `user_metadata.full_name`, `encrypted_password` | Ditulis **hanya** lewat `supabase.auth.updateUser()`; tidak ada kolom password di `public`. |
+
+**Pengaruh ke Sistem & Laporan**
+
+- **Tidak ada perubahan pada modul operasional, perhitungan uang, shift, Night Audit, atau laporan.**
+  Nama hanya label; peran, izin, dan `current_property_id()` tidak berubah.
+- **Password tidak pernah menyentuh database aplikasi.** Verifikasi memakai sesi Supabase Auth, dan
+  password baru dikirim langsung ke Supabase Auth melalui koneksi server.
+- **Tidak ada izin baru.** Setiap pengguna terautentikasi hanya bisa mengubah **akunnya sendiri**
+  (`auth.uid()`); tidak ada RPC yang menerima `user_id` lain, sehingga tidak ada jalur untuk mengubah
+  profil staf lain dari menu ini.
+- **Demo Mode** tidak memanggil RPC maupun Supabase Auth, sehingga workspace demo tetap read-only.
+
+---
+
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
 
 ### 7.1 Arti & Definisi
@@ -1143,18 +1207,21 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Tugaskan staf ke beberapa cabang sekaligus (Assign Cabang) | `settings.manage` di setiap cabang tujuan |
 | Tambah staf, ubah role staf, aktif/nonaktifkan staf (properti aktif) | `settings.manage` |
 | Force Check-Out & blacklist | `is_system_owner` atau `settings.manage` |
+| Edit nama lengkap & ubah password **akun sendiri** (menu profil header) | Cukup terautentikasi — RPC hanya menerima `auth.uid()` |
 
 ## Lampiran B — Berkas Kunci
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0018_multi_branch_staff_assign.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0019_user_profile_update.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
 | Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |
 | Cabang yang dapat dikelola + peran per cabang (v1.12.1) | `src/lib/properties.ts` (`getManageableProperties`), RPC `list_manageable_properties()` |
 | CRUD kamar di Settings (v1.12.1) | `src/app/actions/settings.ts` (`updateRoom`, `deleteRoom`), `RoomSection` di `src/app/(app)/settings/settings-client.tsx` |
 | Assign Cabang staf (v1.12.1) | `src/app/actions/settings.ts` (`createStaffMember`, `saveStaffBranches`), `BranchAssignmentFields` di `src/app/(app)/settings/settings-client.tsx` |
+| Menu profil header + modal Edit Profil / Ubah Password (v1.12.2) | `src/components/shell/profile-menu.tsx`, `src/app/actions/profile.ts`, RPC `update_my_profile()` |
+| Header mobile & topbar desktop | `src/components/shell/app-header.tsx`, `src/components/shell/desktop-shell.tsx`, `src/app/(app)/layout.tsx` |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |
 | Selector laporan & folio | `src/lib/selectors.ts` |
