@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { can, MODULES } from "./permissions";
 import { createDemoDataset } from "./demo-data";
 import { isSupabaseConfigured, createSupabaseServerClient } from "./supabase/server";
+import { nightAuditModeOf } from "./timezones";
 import type { ModuleKey, Property, Role, StaffMember } from "./types";
 
 export interface Viewer {
@@ -52,7 +53,11 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 
   const staff = staffRow as unknown as StaffMember;
   const role = roleRow as unknown as Role;
-  const property = propertyRow as unknown as Property;
+  // A database without migration 0021 has no night_audit_mode column yet.
+  const property = {
+    ...(propertyRow as unknown as Property),
+    night_audit_mode: nightAuditModeOf((propertyRow as { night_audit_mode?: string | null }).night_audit_mode),
+  };
 
   return {
     userId: user.id,

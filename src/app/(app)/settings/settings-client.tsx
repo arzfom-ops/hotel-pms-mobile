@@ -30,6 +30,12 @@ import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
 import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import {
+  NIGHT_AUDIT_MODE_OPTIONS,
+  TIMEZONE_OPTIONS,
+  isIndonesianTimezone,
+  nightAuditModeOf,
+} from "@/lib/timezones";
 import type { ManageableProperty } from "@/lib/properties";
 import type { TeamMember } from "@/lib/team";
 import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
@@ -740,6 +746,13 @@ function PermissionChecklist({ role, disabled = false }: { role?: Role; disabled
   );
 }
 
+// A legacy timezone outside WIB/WITA/WIT stays selectable, so saving an
+// unrelated field never silently rewrites the hotel's clock.
+function timezoneOptionsFor(current: string) {
+  if (isIndonesianTimezone(current)) return TIMEZONE_OPTIONS;
+  return [...TIMEZONE_OPTIONS, { value: current, label: `${current} (tidak didukung)`, shortLabel: current }];
+}
+
 function PropertyProfileSection({
   data,
   canManage,
@@ -775,24 +788,50 @@ function PropertyProfileSection({
             <input className={inputClass} name="address" defaultValue={data.property.address ?? ""} />
           </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-xl bg-surface-container-low px-3 py-2">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Timezone</span>
-              <p className="mt-0.5 text-label-md text-on-surface">{data.property.timezone}</p>
-            </div>
-            <div className="rounded-xl bg-surface-container-low px-3 py-2">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
-                Business date (read-only)
-              </span>
-              <p className="mt-0.5 text-label-md text-on-surface">
-                {formatDate(data.property.current_business_date)}
-              </p>
-            </div>
+            <Field label="Zona waktu" hint="WIB, WITA atau WIT — dasar jam 00:00 properti.">
+              <select
+                className={inputClass}
+                name="timezone"
+                defaultValue={data.property.timezone}
+              >
+                {timezoneOptionsFor(data.property.timezone).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Mode Night Audit"
+              hint="Otomatis: tanggal buku maju setelah 00:00 lokal; shift kasir terbuka dan tamu belum check-in tetap dibiarkan untuk staf pagi."
+            >
+              <select
+                className={inputClass}
+                name="nightAuditMode"
+                defaultValue={nightAuditModeOf(data.property.night_audit_mode)}
+              >
+                {NIGHT_AUDIT_MODE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="rounded-xl bg-surface-container-low px-3 py-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
+              Business date (read-only)
+            </span>
+            <p className="mt-0.5 text-label-md text-on-surface">
+              {formatDate(data.property.current_business_date)}
+            </p>
           </div>
         </fieldset>
       </ActionForm>
       <p className="mt-2 text-[10px] text-on-surface-variant">
-        Business date hanya berubah lewat Night Audit di Finance. Timezone dikunci agar semua posting dan
-        laporan memakai jam properti yang sama.
+        Business date hanya berubah lewat Night Audit. Mode <b>Otomatis</b> memajukan tanggal buku
+        begitu jam 00:00 lokal properti lewat, tanpa menutup shift kasir yang masih terbuka dan tanpa
+        menandai tamu yang belum check-in sebagai no-show — keduanya menunggu staf pagi.
       </p>
     </section>
   );

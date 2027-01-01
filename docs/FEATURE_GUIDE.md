@@ -9,8 +9,12 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.13.0**. Migrasi terakhir: `supabase/migrations/0020_nightly_rates.sql`.
-Release v1.13.0 menyelesaikan tiga hal yang paling sering ditanyakan front office. Pertama,
+Versi aplikasi: **v1.13.1**. Migrasi terakhir: `supabase/migrations/0021_auto_night_audit_and_timezone.sql`.
+Release v1.13.1 menambahkan **Mode Night Audit Manual vs Otomatis** dan **pemilih zona waktu
+Indonesia (WIB / WITA / WIT)**. Hotel yang memilih **Otomatis** tidak perlu lagi menutup buku
+manual: begitu jam 00:00 lokal properti lewat, tanggal buku maju sendiri — shift kasir yang masih
+terbuka dan tamu yang belum check-in **dibiarkan** untuk staf pagi. Release v1.13.0 menyelesaikan
+tiga hal yang paling sering ditanyakan front office. Pertama,
 **harga per malam** untuk menginap 2 malam atau lebih (weekday vs weekend, potongan malam tertentu)
 tanpa memecah reservasi menjadi beberapa booking. Kedua, pemisahan tegas antara **Konfirmasi
 Reservasi (PDF)** dan **Kirim Bill (WA)**: tombol lama `Salin Konfirmasi WA` diganti surat konfirmasi
@@ -37,6 +41,7 @@ v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputu
 | 8 | CRUD Kamar & Assign Cabang Staf (v1.12.1) | `/settings` → Kamar & Kategori, `/settings` → Peran & Tim | `rooms`, `reservations`, `property_memberships`, `roles` |
 | 9 | Menu Profil Header: Edit Nama, Ubah Password & Keluar (v1.12.2) | avatar kanan atas header (mobile & desktop) | `staff`, `property_memberships`, `auth.users` (Supabase Auth) |
 | 10 | Harga per Malam, Konfirmasi Reservasi (PDF) & Kerahasiaan Tarif OTA (v1.13) | modal Reservasi Baru & Edit Reservasi, `/reservations/[id]` (Konfirmasi, Reg. Card, Print Bill, Kirim Bill WA) | `reservations.nightly_rates`, `reservations.room_rate`, `reservations.room_total` |
+| 11 | Mode Night Audit Manual vs Otomatis & Zona Waktu WIB/WITA/WIT (v1.13.1) | `/register`, `/admin` (+ Tambah Hotel Partner), `/settings` → Profil properti, `/finance` tab Night Audit | `properties.night_audit_mode`, `properties.timezone`, `night_audits.run_by_label` |
 
 Aturan besar yang selalu berlaku:
 
@@ -611,6 +616,49 @@ night_audits (rooms_posted, no_shows_marked, total_available_rooms,
 - **Keamanan data**: baris lama tidak bisa dihapus atau diubah untuk "merapikan" laporan; koreksi
   harus berupa entri baru yang tercatat aktor dan alasannya.
 
+### 5.6 Mode Night Audit: Manual vs Otomatis (v1.13.1)
+
+Setiap properti sekarang punya satu kolom kebijakan, `properties.night_audit_mode`
+(**`MANUAL`** default, atau **`AUTO`**), yang dipilih saat onboarding / "+ Tambah Hotel Partner" dan
+bisa diubah Owner di **Settings → Profil properti**.
+
+| Aspek | `MANUAL` (default, perilaku v1.0–v1.13.0) | `AUTO` (v1.13.1) |
+| --- | --- | --- |
+| Siapa yang menutup buku | Staf dengan izin `night_audit` menekan **Jalankan Night Audit** di `/finance`. | Sistem. Tanggal buku maju sendiri setelah **00:00 lokal** properti. |
+| Kapan berjalan | Saat tombol ditekan. | (1) `pg_cron` tiap jam pada menit ke-05, dan (2) **auto-catch-up** saat staf pertama membuka aplikasi (`ensure_auto_night_audit()`). |
+| Posting kamar | Satu baris kamar per in-house stay untuk tanggal buku. | Sama — satu baris kamar per in-house stay, tanpa dobel (unique index `is_room_night_charge`). |
+| Tamu `CONFIRMED` belum check-in | Ditandai **`NO_SHOW`** pada hari yang ditutup. | **Dibiarkan** `CONFIRMED` agar staf pagi memutuskan check-in atau no-show. |
+| Shift kasir masih `OPEN` | Tidak ditutup oleh audit (tetap tugas kasir). | **Tidak ditutup dan tidak memblokir** rollover — shift tetap menunggu serah terima pagi. |
+| Label riwayat | `night_audits.run_by_label = 'Manual'` | `night_audits.run_by_label = 'Auto System'` |
+| Tanggal buku berhenti di masa depan | — | Hanya berjalan bila `subscription_status` properti `TRIAL`/`ACTIVE`; properti `SUSPENDED` tidak di-rollover. |
+
+Detail teknis yang dijaga:
+
+- **Idempoten & aman konkuren**: `run_auto_night_audit_for_property(p_property_id)` mengambil
+  `pg_advisory_xact_lock()` pada hash properti **dan** baris `properties` (`select … for update`),
+  sehingga tick cron dan request staf tidak pernah memposting satu malam dua kali.
+- **Multi-hari**: selama `current_business_date < (now() at time zone timezone)::date`, fungsi
+  mengulang rollover satu hari per iterasi (maksimal 60 hari per panggilan sebagai pengaman).
+- **Sumber waktu tunggal**: `v_local_today := (now() at time zone v_prop.timezone)::date`, jadi
+  WIB, WITA, dan WIT masing-masing punya tengah malam sendiri.
+- **Cron opsional**: blok `pg_cron` dibungkus `exception when others`, sehingga migrasi tetap sukses
+  di proyek Supabase yang belum mengaktifkan `pg_cron`; auto-catch-up aplikasi tetap menjadi jaring
+  pengaman.
+- **Tanpa perubahan rumus**: `run_night_audit()` (manual), `enforce_posting_date_lock()`, dan
+  `protect_business_date()` tidak berubah; jalur otomatis memakai `set_config(
+  'app.allow_business_date_update', 'true', true)` yang sama seperti audit manual.
+- **Indikator di layar**: header tab Night Audit menampilkan badge **`Night Audit: Otomatis (WIB)`**
+  atau **`Night Audit: Manual`**, dan riwayat menampilkan aktor **`Auto System`** / **`Manual`**.
+
+### 5.7 Zona Waktu Properti: WIB, WITA, WIT (v1.13.1)
+
+`properties.timezone` default `Asia/Jakarta` dan dibatasi ke tiga zona Indonesia:
+`Asia/Jakarta` (**WIB**), `Asia/Makassar` (**WITA**), dan `Asia/Jayapura` (**WIT**). Zona ini
+menentukan `current_business_date` saat properti dibuat, jam 00:00 untuk mode `AUTO`, serta semua
+stempel tanggal laporan/shift. Zona lama di luar ketiga nilai tersebut tetap dibaca apa adanya
+(konstrain hanya dipasang bila seluruh data yang ada sudah sesuai), dan tetap bisa dipilih di
+Settings agar menyimpan profil tidak diam-diam mengubah jam hotel.
+
 ---
 
 ## 6. Platform SaaS, Langganan & Admin Pemilik Sistem
@@ -1114,6 +1162,38 @@ yang benar-benar dibayar tamu di hotel.
   tangan publik memakai aturan masking yang sama.
 - **Demo Mode** tetap read-only; hanya data seed yang bertambah.
 
+### 6.13 Onboarding, /admin & Settings: Zona Waktu + Mode Night Audit (v1.13.1)
+
+Dua keputusan baru diambil **sekali saat hotel dibuat** dan bisa diubah Owner kapan saja:
+
+| Form | Field baru | Nilai |
+| --- | --- | --- |
+| **Self-Registration Onboarding** (`/register`) | **Zona Waktu** | `WIB — Waktu Indonesia Barat (Asia/Jakarta)` *(default)*, `WITA — Waktu Indonesia Tengah (Asia/Makassar)`, `WIT — Waktu Indonesia Timur (Asia/Jayapura)` |
+| **Self-Registration Onboarding** (`/register`) | **Mode Night Audit** | `Manual` (staf tutup buku sendiri) atau `Otomatis (00:00 Lokal)` |
+| **`/admin` → `+ Tambah Hotel Partner`** | **Zona Waktu** & **Mode Night Audit** | Idem, dengan catatan helper yang sama |
+| **Settings → Profil properti** (butuh `settings.manage`) | **Zona waktu** & **Mode Night Audit** | Idem; tanggal buku tetap read-only |
+
+Cara nilainya masuk ke database:
+
+1. Server action meneruskan `timezone` dan `nightAuditMode` ke RPC `bootstrap_property(...)`
+   (`p_timezone`, `p_night_audit_mode`) atau `admin_provision_property(...)`
+   (`p_timezone`, `p_night_audit_mode`). Kedua parameter **punya nilai default**
+   (`'Asia/Jakarta'`, `'MANUAL'`), jadi pemanggil lama tetap bekerja tanpa perubahan.
+2. Kedua RPC memvalidasi nilai (`INVALID_TIMEZONE` / `INVALID_NIGHT_AUDIT_MODE`) lalu langsung
+   menetapkan `current_business_date = (now() at time zone v_timezone)::date`. Hotel di WIT yang
+   dibuat pukul 23:30 WIB sudah benar sejak hari pertama.
+3. Nama argumen PostgREST harus tunggal: migrasi `0021` menghapus dulu signature lama
+   (`bootstrap_property(text,text,text,text,text,integer)` dan
+   `admin_provision_property(uuid,…,timestamptz)`) sebelum membuat signature baru, mengikuti pola
+   migrasi `0016`.
+4. Settings menulis langsung ke `properties.timezone` / `properties.night_audit_mode` **hanya bila
+   nilainya berubah**, dan trigger `protect_business_date()` tetap menjadi satu-satunya jalur yang
+   boleh memajukan tanggal buku.
+
+**Catatan helper di UI** (dipakai konsisten di tiga tempat): *"Tanggal buku otomatis maju setelah
+jam 00:00 sesuai zona waktu hotel. Shift kasir yang masih terbuka dan tamu yang belum check-in tetap
+dibiarkan untuk staf pagi."*
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -1281,7 +1361,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0020_nightly_rates.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0021_auto_night_audit_and_timezone.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
 | Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |
@@ -1292,6 +1372,10 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
 | Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
 | Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |
+| Opsi zona waktu Indonesia + label mode Night Audit (v1.13.1) | `src/lib/timezones.ts` (`TIMEZONE_OPTIONS`, `NIGHT_AUDIT_MODE_OPTIONS`, `nightAuditModeLabel`) |
+| Auto-catch-up Night Audit di loader aplikasi (v1.13.1) | `src/lib/night-audit.ts` (`ensureAutoNightAudit`), `src/app/(app)/layout.tsx`, RPC `ensure_auto_night_audit()` |
+| RPC rollover otomatis (v1.13.1) | `run_auto_night_audit_for_property()`, `run_due_auto_night_audits()` di migrasi `0021` |
+| Indikator mode di layar Night Audit (v1.13.1) | `src/app/(app)/finance/night-audit-panel.tsx`, `src/lib/selectors.ts` (`buildFinance` → `nightAuditMode`) |
 | Header mobile & topbar desktop | `src/components/shell/app-header.tsx`, `src/components/shell/desktop-shell.tsx`, `src/app/(app)/layout.tsx` |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |

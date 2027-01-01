@@ -44,6 +44,10 @@ export type GuestSegment =
   | "VIP";
 export type FolioWindow = "A" | "B";
 export type ModuleKey = "today" | "rooms" | "finance" | "reports" | "settings";
+/** MANUAL: staff close the day by hand. AUTO: the business date rolls itself at local midnight. */
+export type NightAuditMode = "MANUAL" | "AUTO";
+/** Indonesia's three official zones: WIB, WITA and WIT. */
+export type IndonesianTimezone = "Asia/Jakarta" | "Asia/Makassar" | "Asia/Jayapura";
 
 export type Permission =
   | ModuleKey
@@ -70,6 +74,7 @@ export interface Property {
   tax_mode: TaxMode;
   cm_api_key?: string;
   current_business_date: string;
+  night_audit_mode: NightAuditMode;
   active_segments: GuestSegment[];
   default_segment: GuestSegment;
   subscription_plan: SubscriptionPlan;
@@ -426,6 +431,8 @@ export interface NightAudit {
   cashier_summary: Record<string, number>;
   created_by: string | null;
   created_at: string;
+  /** 'Manual' or 'Auto System' — absent on databases before migration 0021. */
+  run_by_label?: string | null;
 }
 
 export interface PreAuditReservation {
@@ -718,6 +725,7 @@ export interface FinanceData {
   currentBusinessDate: string;
   wallClockDate: string;
   canNightAudit: boolean;
+  nightAuditMode: NightAuditMode;
   nightAudits: NightAudit[];
   preAudit: NightAuditChecklist;
 }

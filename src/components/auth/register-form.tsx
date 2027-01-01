@@ -14,6 +14,12 @@ import {
   formatRupiah,
   recommendPlanForRooms,
 } from "@/lib/billing";
+import {
+  DEFAULT_NIGHT_AUDIT_MODE,
+  DEFAULT_TIMEZONE,
+  NIGHT_AUDIT_MODE_OPTIONS,
+  TIMEZONE_OPTIONS,
+} from "@/lib/timezones";
 import { signUp } from "@/app/actions/auth";
 
 export function RegisterForm() {
@@ -82,6 +88,29 @@ export function RegisterForm() {
           onChange={(event) => setRoomCount(Math.max(1, Math.min(500, Number(event.target.value) || 1)))}
           required
         />
+      </Field>
+
+      <Field label="Zona Waktu" hint="Menentukan jam 00:00 properti untuk Night Audit dan semua laporan.">
+        <select className={inputClass} name="timezone" defaultValue={DEFAULT_TIMEZONE}>
+          {TIMEZONE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field
+        label="Mode Night Audit"
+        hint={NIGHT_AUDIT_MODE_OPTIONS.find((option) => option.value === "AUTO")?.hint}
+      >
+        <select className={inputClass} name="nightAuditMode" defaultValue={DEFAULT_NIGHT_AUDIT_MODE}>
+          {NIGHT_AUDIT_MODE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       </Field>
 
       <PricingPreview roomCount={roomCount} />
