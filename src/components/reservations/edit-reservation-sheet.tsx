@@ -6,8 +6,15 @@ import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Field } from "@/components/ui/primitives";
 import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
+import { NightlyRateEditor } from "@/components/reservations/nightly-rate-editor";
 import { inputClass } from "@/components/styles";
-import { addDays, formatDate, formatIDR } from "@/lib/format";
+import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
+import {
+  nightlyRatesSignature,
+  parseNightlyRatesPayload,
+  resolveNightlyPricing,
+  stayDates,
+} from "@/lib/nightly";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, segmentLabel } from "@/lib/segments";
 import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
@@ -56,6 +63,7 @@ export function EditReservationSheet({
   const [mealPlanCode, setMealPlanCode] = useState(reservation.meal_plan_code);
   const [breakfastPax, setBreakfastPax] = useState(String(reservation.breakfast_pax));
   const [roomRate, setRoomRate] = useState(String(reservation.room_rate));
+  const [nightlyValues, setNightlyValues] = useState<Record<string, string>>({});
   const [segment, setSegment] = useState<GuestSegment>(reservation.segment);
   const [otaName, setOtaName] = useState(reservation.ota_name ?? "");
   const [guaranteeType, setGuaranteeType] = useState(reservation.guarantee_type);
@@ -81,6 +89,11 @@ export function EditReservationSheet({
     setMealPlanCode(reservation.meal_plan_code);
     setBreakfastPax(String(reservation.breakfast_pax));
     setRoomRate(String(reservation.room_rate));
+    setNightlyValues(
+      Object.fromEntries(
+        (reservation.nightly_rates ?? []).map((entry) => [entry.date, String(entry.rate)]),
+      ),
+    );
     setSegment(reservation.segment);
     setOtaName(reservation.ota_name ?? "");
     setGuaranteeType(reservation.guarantee_type);
@@ -118,8 +131,21 @@ export function EditReservationSheet({
     includesBreakfast && selectedRoomType && breakfastPaxNumber > selectedRoomType.capacity,
   );
   const currentRoomNumber = rooms.find((room) => room.id === roomId)?.room_number ?? null;
+
+  // Per-night pricing: any night still equal to the base rate follows the
+  // "Tarif per Malam" field, so editing the base re-prices the untouched nights.
+  const stayNights = nightsBetween(checkIn, checkOut);
+  const nightDates = stayDates(checkIn, checkOut);
+  const baseNightRate = Math.max(0, Math.round(Number(roomRate) || 0));
+  const nightRates = nightDates.map((date) => {
+    const typed = nightlyValues[date];
+    return { date, rate: typed === undefined || typed === "" ? baseNightRate : Number(typed) || 0 };
+  });
+  const nightlyPricing = resolveNightlyPricing(nightRates, baseNightRate, stayNights);
+  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
   const rateChanged =
-    Math.round((Number(roomRate) || 0) * 100) !== Math.round(Number(reservation.room_rate) * 100);
+    Math.round(nightlyPricing.roomRate * 100) !== Math.round(Number(reservation.room_rate) * 100) ||
+    nightlyRatesSignature(nightlyPricing.nightly) !== nightlyRatesSignature(storedNightlyRates);
 
   const availableRooms = useMemo(() => {
     if (!isConfirmed) return [];
@@ -256,6 +282,11 @@ export function EditReservationSheet({
       <ActionForm action={updateReservation} submitLabel="Simpan Perubahan" pendingLabel="Menyimpan…" onSuccess={onClose}>
         <input type="hidden" name="reservationId" value={reservation.id} />
         <input type="hidden" name="idCardData" value={idCardData} />
+        <input
+          type="hidden"
+          name="nightlyRates"
+          value={nightlyPricing.varies ? JSON.stringify(nightRates) : ""}
+        />
 
         {isInHouse ? (
           <div className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
@@ -447,6 +478,16 @@ export function EditReservationSheet({
             required
           />
         </Field>
+
+        <NightlyRateEditor
+          dates={nightDates}
+          values={nightlyValues}
+          baseRate={baseNightRate}
+          total={nightlyPricing.roomGross}
+          varying={nightlyPricing.varies}
+          onChange={(date, value) => setNightlyValues((current) => ({ ...current, [date]: value }))}
+          onReset={() => setNightlyValues({})}
+        />
 
         {rateChanged ? (
           <p className="rounded-lg bg-error-container px-3 py-2 text-body-sm text-on-error-container">

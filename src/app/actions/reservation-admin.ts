@@ -1,9 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { computeCharges } from "@/lib/charges";
+import { computeChargesFromTotal } from "@/lib/charges";
 import { nightsBetween, todayInTz } from "@/lib/format";
 import { saveGuestIdCard } from "@/lib/guest-id";
+import {
+  alignNightlyRates,
+  nightlyRatesSignature,
+  parseNightlyRatesPayload,
+  resolveNightlyPricing,
+} from "@/lib/nightly";
 import { isGuestSegment } from "@/lib/segments";
 import type {
   ChangeDiff,
@@ -190,7 +196,7 @@ export async function updateReservation(
   const isConfirmed = reservation.status === "CONFIRMED";
   const checkIn = isConfirmed ? readText(formData, "checkIn") || reservation.check_in : reservation.check_in;
   const checkOut = readText(formData, "checkOut") || reservation.check_out;
-  const roomRate = readNumber(formData, "roomRate", Number(reservation.room_rate));
+  const submittedRate = readNumber(formData, "roomRate", Number(reservation.room_rate));
   const adults = Math.max(1, Math.round(readNumber(formData, "adults", reservation.adults)));
   const children = Math.max(0, Math.round(readNumber(formData, "children", reservation.children)));
   const breakfastPax = Math.max(
@@ -219,14 +225,29 @@ export async function updateReservation(
   if (!isConfirmed && checkIn !== reservation.check_in) {
     return { ok: false, message: "Check-in tamu in-house terkunci. Gunakan Pindah Kamar untuk perubahan kamar." };
   }
-  if (roomRate <= 0) {
+  if (submittedRate <= 0) {
     return { ok: false, message: "Tarif per malam harus lebih dari nol." };
   }
   if (segment === "OTA" && !otaName && !reservation.ota_name) {
     return { ok: false, message: "Nama OTA wajib diisi untuk segmen OTA." };
   }
 
-  const rateChanged = round2(roomRate) !== round2(Number(reservation.room_rate));
+  const nights = nightsBetween(checkIn, checkOut);
+  const pricing = resolveNightlyPricing(
+    alignNightlyRates(parseNightlyRatesPayload(readText(formData, "nightlyRates")), {
+      checkIn,
+      checkOut,
+      nights,
+      fallbackRate: submittedRate,
+    }),
+    submittedRate,
+    nights,
+  );
+  const roomRate = pricing.roomRate;
+  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
+  const nightlyChanged =
+    nightlyRatesSignature(pricing.nightly) !== nightlyRatesSignature(storedNightlyRates);
+  const rateChanged = round2(roomRate) !== round2(Number(reservation.room_rate)) || nightlyChanged;
   if (rateChanged && !reason) {
     return { ok: false, message: "Alasan Perubahan Tarif wajib diisi saat tarif diubah." };
   }
@@ -400,8 +421,7 @@ export async function updateReservation(
     ? Number(mealPlanRow.breakfast_rate_per_pax ?? 0)
     : 0;
 
-  const nights = nightsBetween(checkIn, checkOut);
-  const breakdown = computeCharges(roomRate, nights, {
+  const breakdown = computeChargesFromTotal(pricing.roomGross, {
     pb1Rate: Number(viewer.property.pb1_rate),
     serviceChargeEnabled: viewer.property.service_charge_enabled,
     serviceChargeRate: Number(viewer.property.service_charge_rate),
@@ -425,6 +445,9 @@ export async function updateReservation(
   pushChange(changes, "room_type", oldRoomTypeRow?.name ?? null, roomTypeRow.name);
   pushChange(changes, "room", oldRoomRow?.room_number ?? null, roomRow?.room_number ?? null);
   pushChange(changes, "room_rate", Number(reservation.room_rate), roomRate);
+  if (nightlyChanged) {
+    changes.nightly_rates = { old: storedNightlyRates, new: pricing.nightly };
+  }
   pushChange(changes, "room_total", Number(reservation.room_total), breakdown.roomTotal);
   pushChange(changes, "service_charge", Number(reservation.service_charge), breakdown.serviceCharge);
   pushChange(changes, "pb1", Number(reservation.pb1), breakdown.pb1);
@@ -506,6 +529,7 @@ export async function updateReservation(
       guarantee_type: guaranteeType,
       room_rate: roomRate,
       room_total: breakdown.roomTotal,
+      nightly_rates: pricing.nightly,
       service_charge: breakdown.serviceCharge,
       pb1: breakdown.pb1,
       total_amount: breakdown.total,

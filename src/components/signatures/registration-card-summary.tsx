@@ -1,4 +1,5 @@
 import { formatDate, formatIDR } from "@/lib/format";
+import { OTA_RATE_LABEL } from "@/lib/ota";
 import type { SignatureSummary } from "@/lib/types";
 
 /** Registration-card summary shared by the receptionist modal and public page. */
@@ -13,7 +14,10 @@ export function RegistrationCardSummary({ summary }: { summary: SignatureSummary
         <SummaryRow label="Check-In" value={formatDate(summary.checkIn)} />
         <SummaryRow label="Check-Out" value={formatDate(summary.checkOut)} />
         <SummaryRow label="Durasi" value={`${summary.nights} malam`} />
-        <SummaryRow label="Total Rate" value={formatIDR(summary.totalAmount)} />
+        <SummaryRow
+          label="Total Rate"
+          value={summary.ota ? OTA_RATE_LABEL : formatIDR(summary.totalAmount)}
+        />
       </dl>
       <div className="mt-2 space-y-1 rounded-lg bg-surface-container-low px-2.5 py-2 text-label-sm text-on-surface-variant">
         <p className="font-semibold text-on-surface">Ketentuan Singkat</p>

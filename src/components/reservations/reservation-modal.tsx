@@ -19,11 +19,13 @@ import { ActionMessage } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
 import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
+import { NightlyRateEditor } from "@/components/reservations/nightly-rate-editor";
 import { inputClass, labelClass, primaryButton, secondaryButton } from "@/components/styles";
 import { createBooking, searchGuests } from "@/app/actions/bookings";
 import type { ActionState } from "@/app/actions/_context";
-import { computeCharges } from "@/lib/charges";
+import { computeChargesFromTotal } from "@/lib/charges";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
+import { hasVaryingNightlyRates, stayDates, sumNightlyRates } from "@/lib/nightly";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
 import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
@@ -117,6 +119,10 @@ export function ReservationModal({
     roomId: "",
   });
   const [rateOverride, setRateOverride] = useState<{ scope: string; value: string } | null>(null);
+  const [nightly, setNightly] = useState<{
+    scope: string;
+    values: Record<string, string>;
+  } | null>(null);
   const [adults, setAdults] = useState(2);
   const [ratePlanId, setRatePlanId] = useState("");
   const mealPlanChoices = useMemo<MealPlan[]>(
@@ -157,6 +163,7 @@ export function ReservationModal({
       roomId: "",
     });
     setRateOverride(null);
+    setNightly(null);
     setRatePlanId("");
     setMealPlanId(defaultMealPlan?.id ?? "");
     setIdCardData("");
@@ -229,7 +236,20 @@ export function ReservationModal({
   const rate = rateOverride?.scope === scope ? rateOverride.value : baseRate;
 
   const nights = datesValid ? nightsBetween(checkIn, checkOut) : 1;
-  const preview = computeCharges(Number(rate) || 0, nights, {
+  const nightDates = useMemo(
+    () => (datesValid ? stayDates(checkIn, checkOut) : []),
+    [checkIn, checkOut, datesValid],
+  );
+  const nightlyValues = nightly?.scope === scope ? nightly.values : {};
+  const nightRates = nightDates.map((date) => {
+    const typed = nightlyValues[date];
+    const value = typed === undefined || typed === "" ? Number(rate) || 0 : Number(typed) || 0;
+    return { date, rate: value };
+  });
+  const varyingNightlyRates = hasVaryingNightlyRates(nightRates);
+  const roomGrossTotal =
+    nightRates.length > 0 ? sumNightlyRates(nightRates) : (Number(rate) || 0) * nights;
+  const preview = computeChargesFromTotal(roomGrossTotal, {
     pb1Rate: data.property.pb1_rate,
     serviceChargeEnabled: data.property.service_charge_enabled,
     serviceChargeRate: data.property.service_charge_rate,
@@ -408,6 +428,11 @@ export function ReservationModal({
           <input type="hidden" name="roomId" value={selectedRoomId} />
           <input type="hidden" name="depositMethod" value={depositMethod} />
           <input type="hidden" name="guaranteeType" value={guaranteeType} />
+          <input
+            type="hidden"
+            name="nightlyRates"
+            value={varyingNightlyRates ? JSON.stringify(nightRates) : ""}
+          />
 
           <div className="no-scrollbar flex-1 overflow-y-auto px-space-md py-space-sm lg:px-space-lg">
             {/* Live GCF search */}
@@ -731,7 +756,14 @@ export function ReservationModal({
 
               {/* Block 3 — Tarif & Keuangan */}
               <Block step="3" title="Tarif & Keuangan" subtitle="Bisa di-override untuk negosiasi">
-                <Field label="Tarif / Malam">
+                <Field
+                  label={nights > 1 ? "Tarif Dasar / Malam" : "Tarif / Malam"}
+                  hint={
+                    nights > 1
+                      ? "Menjadi harga awal setiap malam — rinci per malam lewat tombol di bawah."
+                      : undefined
+                  }
+                >
                   <input
                     className={inputClass}
                     name="roomRate"
@@ -753,6 +785,17 @@ export function ReservationModal({
                     placeholder="0"
                   />
                 </Field>
+                <NightlyRateEditor
+                  dates={nightDates}
+                  values={nightlyValues}
+                  baseRate={Number(rate) || 0}
+                  total={roomGrossTotal}
+                  varying={varyingNightlyRates}
+                  onChange={(date, value) =>
+                    setNightly({ scope, values: { ...nightlyValues, [date]: value } })
+                  }
+                  onReset={() => setNightly({ scope, values: {} })}
+                />
                 <div className="lg:col-span-2">
                   <span className={labelClass}>Metode Bayar Deposit</span>
                   <Segmented

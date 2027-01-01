@@ -44,6 +44,7 @@ import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
 import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
 import type { BreakfastStatus, DashboardData, ReservationCard, SignatureSummary } from "@/lib/types";
+import { isOtaReservation } from "@/lib/ota";
 import { ReservationModal } from "@/components/reservations/reservation-modal";
 import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 
@@ -830,6 +831,11 @@ export function DashboardClient({
               checkOut: signatureTarget.checkOut,
               nights: signatureTarget.nights,
               totalAmount: signatureTarget.totalRate,
+              ota: isOtaReservation({
+                segment: signatureTarget.segment,
+                source: signatureTarget.source,
+                ota_name: signatureTarget.otaName,
+              }),
             } satisfies SignatureSummary
           }
           onCheckedIn={() => router.refresh()}

@@ -9,12 +9,17 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.12.2**. Migrasi terakhir: `supabase/migrations/0019_user_profile_update.sql`.
-Release v1.12.2 menambahkan **menu profil di sudut kanan atas** header: satu ketukan pada avatar inisial
-membuka **Edit Profil** (nama lengkap), **Ubah Password** (dengan verifikasi password saat ini), dan
-**Sign Out / Keluar**. Release v1.12.1 membawa CRUD penuh kamar dan penugasan staf multi-cabang; v1.12.0
-membawa multi-properti, onboarding terbantu, dan manajemen akun staf; v1.11.0 membawa SaaS partner,
-langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat [`docs/PRD.md`](./PRD.md).
+Versi aplikasi: **v1.13.0**. Migrasi terakhir: `supabase/migrations/0020_nightly_rates.sql`.
+Release v1.13.0 menyelesaikan tiga hal yang paling sering ditanyakan front office. Pertama,
+**harga per malam** untuk menginap 2 malam atau lebih (weekday vs weekend, potongan malam tertentu)
+tanpa memecah reservasi menjadi beberapa booking. Kedua, pemisahan tegas antara **Konfirmasi
+Reservasi (PDF)** dan **Kirim Bill (WA)**: tombol lama `Salin Konfirmasi WA` diganti surat konfirmasi
+siap cetak A4/A5, dan tombol `Kirim WA` diganti nama menjadi **Kirim Bill (WA)**. Ketiga,
+**kerahasiaan tarif OTA** pada semua dokumen yang dilihat tamu: tarif kamar ditampilkan sebagai
+`OTA`, sedangkan biaya tambahan tetap Rupiah. Release v1.12.2 membawa menu profil header; v1.12.1
+CRUD penuh kamar dan penugasan staf multi-cabang; v1.12.0 multi-properti dan manajemen akun staf;
+v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat
+[`docs/PRD.md`](./PRD.md).
 
 ---
 
@@ -31,6 +36,7 @@ langganan, dan konsol Pemilik Sistem. Untuk riwayat keputusan produk, lihat [`do
 | 7 | Multi-Properti, Onboarding Terbantu & Manajemen Staf (v1.12) | header aplikasi, `/admin` (+ Tambah Hotel Partner), `/settings` → Peran & Tim | `property_memberships`, `user_active_property`, `staff`, `roles` |
 | 8 | CRUD Kamar & Assign Cabang Staf (v1.12.1) | `/settings` → Kamar & Kategori, `/settings` → Peran & Tim | `rooms`, `reservations`, `property_memberships`, `roles` |
 | 9 | Menu Profil Header: Edit Nama, Ubah Password & Keluar (v1.12.2) | avatar kanan atas header (mobile & desktop) | `staff`, `property_memberships`, `auth.users` (Supabase Auth) |
+| 10 | Harga per Malam, Konfirmasi Reservasi (PDF) & Kerahasiaan Tarif OTA (v1.13) | modal Reservasi Baru & Edit Reservasi, `/reservations/[id]` (Konfirmasi, Reg. Card, Print Bill, Kirim Bill WA) | `reservations.nightly_rates`, `reservations.room_rate`, `reservations.room_total` |
 
 Aturan besar yang selalu berlaku:
 
@@ -1046,6 +1052,68 @@ secara tidak sengaja.
   profil staf lain dari menu ini.
 - **Demo Mode** tidak memanggil RPC maupun Supabase Auth, sehingga workspace demo tetap read-only.
 
+### 6.12 Harga per Malam, Konfirmasi Reservasi (PDF) & Kerahasiaan Tarif OTA (v1.13)
+
+Tiga masalah operasional diselesaikan dalam satu release: harga kamar yang berbeda antar malam,
+dokumen konfirmasi yang bisa dicetak/disimpan tamu, dan tarif OTA yang tidak boleh terlihat tamu.
+Semua tetap memakai satu reservasi (tidak ada pemecahan booking), dan **perhitungan internal Finance,
+Reports, serta Income Audit tidak berubah**.
+
+**a. Harga per malam (`Atur Harga per Malam`)**
+
+| Hal | Aturan |
+| --- | --- |
+| Kapan muncul | Hanya saat durasi **≥ 2 malam** di modal **Reservasi Baru** dan **Edit Reservasi**. Durasi 1 malam tetap ringkas seperti v1.0–v1.12.2 (satu kolom tarif). |
+| Bentuk UI | Tombol lipat **`Atur Harga per Malam`**. Saat dibuka, setiap malam tampil sebagai baris (`Malam 1 • 11 Des`, `Malam 2 • 12 Des`, …) yang **sudah terisi tarif hasil hitung** sehingga staf hanya mengubah malam yang berbeda (weekday vs weekend, potongan malam tertentu). |
+| Perhitungan total | `Total Harga Kamar` = **jumlah semua malam**. Service charge dan PB1 dihitung dari total tersebut oleh `src/lib/charges.ts` (tidak ada rumus baru). |
+| Ganti tanggal | Jika Check-In / Check-Out berubah, daftar malam disusun ulang dari tanggal baru; harga malam yang masih ada dipertahankan, malam baru memakai tarif dasar. `nightly_rates` lama tidak pernah "menempel" pada tanggal yang salah. |
+| Tombol `Samakan semua malam` | Mengosongkan seluruh override sehingga kembali ke satu tarif dasar (kolom `nightly_rates` menjadi `null`). |
+| Penyimpanan | `public.reservations.nightly_rates` (**jsonb**, nullable) berisi array terurut `{ "date": "YYYY-MM-DD", "rate": number }`. `null` berarti "satu harga untuk semua malam" (perilaku v1.0–v1.12.2). |
+| `room_rate` & `room_total` | Saat malam berbeda, `room_rate` menyimpan **rata-rata** malam (kolom lama tetap wajar untuk laporan per kamar) dan `room_total` menyimpan **jumlah semua malam**, sehingga `total_amount`, service charge, PB1, dan seluruh laporan tetap konsisten. |
+| Demo Mode | Dataset demo menyertakan satu reservasi dengan harga weekday + weekend berbeda, sehingga rincian per malam bisa dicoba tanpa Supabase. |
+
+**b. `Konfirmasi Reservasi (PDF)` vs `Kirim Bill (WA)`**
+
+| Tombol | Fungsi | Isi |
+| --- | --- | --- |
+| **`Konfirmasi Reservasi`** (menggantikan `Salin Konfirmasi WA`) | Membuka **`ReservationConfirmationSheet`** — pratinjau surat konfirmasi siap cetak dengan tombol **`Cetak / Simpan PDF`** (`window.print()`). | Header properti (nama hotel, legal name, kota/alamat, telepon/email), judul **`KONFIRMASI RESERVASI`**, Booking Code, status, nama tamu, telepon, ID/KTP/Paspor, kewarganegaraan, jaminan, segmen/sumber, Check-In & Check-Out (14:00 / 12:00), durasi, dewasa/anak, kategori & nomor kamar (jika sudah di-assign), meal plan, rate plan, catatan khusus, dan **Ringkasan Tarif & Pembayaran**. |
+| **`Kirim Bill (WA)`** (nama baru dari `Kirim WA`) | Mengirim **ringkasan folio/tagihan** ke WhatsApp tamu lewat tautan `wa.me`. | Ringkasan tagihan: kamar (atau `OTA`), biaya tambahan, total, pembayaran, dan sisa. |
+
+CSS cetak `#reservation-confirmation-print` di `src/app/globals.css` menyembunyikan seluruh chrome
+aplikasi (header, sidebar, tombol, overlay) sehingga **hanya surat konfirmasi** yang keluar di kertas
+A4/A5, tanpa `Rp 0` atau baris kosong yang aneh.
+
+**c. Kerahasiaan tarif OTA pada dokumen tamu**
+
+`src/lib/ota.ts` menyediakan `isOtaReservation(reservation)` — `true` bila `segment === 'OTA'`,
+`source === 'OTA'`, atau `ota_name` terisi — dan konstanta label **`OTA`**. Helper ini dipakai
+**hanya** pada dokumen yang dilihat tamu:
+
+| Dokumen | Tarif kamar & subtotal kamar | Biaya tambahan |
+| --- | --- | --- |
+| Konfirmasi Reservasi (PDF) | Ditampilkan sebagai **`OTA`** (tidak ada Rupiah, tidak ada `Rp 0`) | Rupiah penuh + subtotal yang dibayar di hotel |
+| Registration Card / layar & cetak TTD bill (termasuk halaman `/sign/[token]`) | **`OTA`** | — |
+| Print Bill / Folio tamu | **`OTA`** pada baris kamar dan subtotal kamar | Rupiah penuh + saldo yang dibayar di hotel |
+| Kirim Bill (WA) | **`OTA`** pada baris kamar | Rupiah penuh |
+
+Yang **tidak** berubah: input tarif di form reservasi, ringkasan Folio/Cashier internal, tab Finansial,
+Finance, Income Audit, dan seluruh laporan pendapatan tetap membaca `room_rate`, `room_total`, dan
+`nightly_rates` yang sebenarnya (net revenue OTA asli). Untuk OTA, konfirmasi juga menutup service
+charge dan PB1 kamar karena keduanya adalah bagian dari tarif channel; yang tampil hanya tambahan
+yang benar-benar dibayar tamu di hotel.
+
+**d. Pengaruh ke Sistem & Laporan**
+
+- **Tidak ada perubahan** pada `folio_charges`, `payments`, shift, Night Audit, atau rumus pajak.
+  Night Audit tetap memposting satu baris kamar per malam dari `room_total`; pada reservasi harga
+  per malam, tagihan kamar dicetak sebagai satu baris dengan tabel rincian per malam di bawahnya
+  supaya angka di kertas tidak berulang dan tidak saling bertentangan.
+- **`nightly_rates` adalah data kontrak reservasi**, bukan pengganti `room_total`. Semua laporan
+  (ARR, RevPAR, Income Audit, OTA settlement) tetap membaca nilai uang yang sudah ada.
+- **RPC `get_signature_request()`** (v1.13) juga mengembalikan flag `ota`, sehingga halaman tanda
+  tangan publik memakai aturan masking yang sama.
+- **Demo Mode** tetap read-only; hanya data seed yang bertambah.
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -1213,7 +1281,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0019_user_profile_update.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0020_nightly_rates.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
 | Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |
@@ -1221,6 +1289,9 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | CRUD kamar di Settings (v1.12.1) | `src/app/actions/settings.ts` (`updateRoom`, `deleteRoom`), `RoomSection` di `src/app/(app)/settings/settings-client.tsx` |
 | Assign Cabang staf (v1.12.1) | `src/app/actions/settings.ts` (`createStaffMember`, `saveStaffBranches`), `BranchAssignmentFields` di `src/app/(app)/settings/settings-client.tsx` |
 | Menu profil header + modal Edit Profil / Ubah Password (v1.12.2) | `src/components/shell/profile-menu.tsx`, `src/app/actions/profile.ts`, RPC `update_my_profile()` |
+| Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
+| Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
+| Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |
 | Header mobile & topbar desktop | `src/components/shell/app-header.tsx`, `src/components/shell/desktop-shell.tsx`, `src/app/(app)/layout.tsx` |
 | Helper modifier rate plan | `src/lib/rates.ts` |
 | Perhitungan pajak & service | `src/lib/charges.ts` |

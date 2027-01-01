@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Printer, X } from "lucide-react";
+import { Printer, X } from "lucide-react";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { taxBreakdown } from "@/lib/charges";
 import { balanceDueOf, creditTotals } from "@/lib/folio";
+import { hasVaryingNightlyRates, nightlyBreakdown } from "@/lib/nightly";
+import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
 import type { FolioData, FolioWindow, Payment } from "@/lib/types";
 
 export type InvoiceScope = FolioWindow | "ALL";
@@ -29,6 +31,8 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 const sum = (values: number[]) => round2(values.reduce((total, value) => total + value, 0));
 
 interface InvoiceTotals {
+  ota: boolean;
+  /** Rows printed on the bill; room rows stay visible but masked for OTA. */
   charges: FolioData["charges"];
   payments: FolioData["payments"];
   subtotal: number;
@@ -38,23 +42,35 @@ interface InvoiceTotals {
   chargesTotal: number;
   paymentsTotal: number;
   balanceDue: number;
+  nightly: { date: string; rate: number }[];
+  varyingNightly: boolean;
   proformaRows: { date: string; amount: number }[];
   proformaTotal: number;
   estimateTotal: number;
   estimateBalance: number;
 }
 
+/**
+ * Guest-facing bill totals. On an OTA stay the room lines are replaced by the
+ * `OTA` label and excluded from every Rupiah total, and the channel's own
+ * collection (OTA_COLLECT) is left out of "dibayar" — only the extras the guest
+ * settles at the desk are shown.
+ */
 function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: boolean): InvoiceTotals {
+  const ota = isOtaReservation(folio.reservation);
   const charges = folio.charges.filter(
     (charge) => scope === "ALL" || charge.folio_window === scope,
   );
   const payments = folio.payments.filter(
-    (payment) => scope === "ALL" || payment.folio_window === scope,
+    (payment) =>
+      (scope === "ALL" || payment.folio_window === scope) &&
+      !(ota && payment.method === "OTA_COLLECT"),
   );
-  const subtotal = sum(charges.map((charge) => charge.amount));
-  const taxTotal = sum(charges.map((charge) => charge.tax_amount));
+  const billable = ota ? charges.filter((charge) => charge.category !== "ROOM") : charges;
+  const subtotal = sum(billable.map((charge) => charge.amount));
+  const taxTotal = sum(billable.map((charge) => charge.tax_amount));
   const taxableBase = sum(
-    charges.filter((charge) => charge.tax_amount > 0).map((charge) => charge.amount),
+    billable.filter((charge) => charge.tax_amount > 0).map((charge) => charge.amount),
   );
   const breakdown = taxBreakdown(taxableBase, {
     pb1Rate: Number(folio.property.pb1_rate),
@@ -62,9 +78,12 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
     serviceChargeRate: Number(folio.property.service_charge_rate),
     taxMode: folio.property.tax_mode,
   });
-  const chargesTotal = sum(charges.map((charge) => charge.amount + charge.tax_amount));
+  const chargesTotal = sum(billable.map((charge) => charge.amount + charge.tax_amount));
   const paymentsTotal = creditTotals(payments).credits;
   const balanceDue = balanceDueOf(chargesTotal, paymentsTotal);
+
+  const nightly = nightlyBreakdown(folio.reservation);
+  const varyingNightly = hasVaryingNightlyRates(nightly);
 
   const postedDates = new Set(
     folio.charges
@@ -87,18 +106,22 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
       ? round2(folio.reservation.total_amount / folio.reservation.nights)
       : Number(folio.reservation.room_rate);
   const proformaRows: { date: string; amount: number }[] = [];
-  const proformaAllowed = includeProforma && scope !== "B";
+  // Pro-forma rows quote the nightly rate, which must never reach an OTA guest.
+  const proformaAllowed = includeProforma && scope !== "B" && !ota;
   if (proformaAllowed) {
     for (let index = 0; index < folio.reservation.nights; index += 1) {
       const date = addDays(folio.reservation.check_in, index);
       if (index < legacyCoveredNights) continue;
-      if (!postedDates.has(date)) proformaRows.push({ date, amount: perNight });
+      if (!postedDates.has(date)) {
+        proformaRows.push({ date, amount: varyingNightly ? (nightly[index]?.rate ?? perNight) : perNight });
+      }
     }
   }
   const proformaTotal = sum(proformaRows.map((row) => row.amount));
   const estimateTotal = round2(chargesTotal + proformaTotal);
 
   return {
+    ota,
     charges,
     payments,
     subtotal,
@@ -108,6 +131,8 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
     chargesTotal,
     paymentsTotal,
     balanceDue,
+    nightly,
+    varyingNightly,
     proformaRows,
     proformaTotal,
     estimateTotal,
@@ -130,6 +155,23 @@ function InvoiceDocument({
     [folio, scope, includeProforma],
   );
   const invoiceNo = `INV-${reservation.code}-${scope}`;
+  // A stay sold at different prices per night still posts one room charge per
+  // night in the ledger; print them as a single line so the bill does not repeat
+  // the same nightly average and let the per-night table carry the detail.
+  const rows = useMemo(() => {
+    if (!totals.varyingNightly) return totals.charges;
+    const roomRows = totals.charges.filter((charge) => charge.category === "ROOM");
+    if (roomRows.length < 2) return totals.charges;
+    const merged = {
+      ...roomRows[0],
+      description: `Room charge — ${roomRows.length} malam (rincian per malam di bawah)`,
+      quantity: roomRows.length,
+      unit_price: round2(roomRows.reduce((total, charge) => total + charge.amount, 0) / roomRows.length),
+      amount: round2(roomRows.reduce((total, charge) => total + charge.amount, 0)),
+      tax_amount: round2(roomRows.reduce((total, charge) => total + charge.tax_amount, 0)),
+    };
+    return [merged, ...totals.charges.filter((charge) => charge.category !== "ROOM")];
+  }, [totals.charges, totals.varyingNightly]);
 
   return (
     <article className="w-full bg-white p-4 text-black sm:p-6">
@@ -212,17 +254,24 @@ function InvoiceDocument({
           </tr>
         </thead>
         <tbody>
-          {totals.charges.map((charge) => (
-            <tr key={charge.id} className="border-b border-black/10">
-              <td className="py-1 pr-1">
-                {formatDate(charge.business_date ?? charge.created_at.slice(0, 10))}
-              </td>
-              <td className="py-1 pr-1">{charge.description}</td>
-              <td className="py-1 pr-1 text-right">{charge.quantity}</td>
-              <td className="py-1 pr-1 text-right">{formatIDR(charge.unit_price)}</td>
-              <td className="py-1 text-right">{formatIDR(charge.amount)}</td>
-            </tr>
-          ))}
+          {rows.map((charge) => {
+            const masked = totals.ota && charge.category === "ROOM";
+            return (
+              <tr key={charge.id} className="border-b border-black/10">
+                <td className="py-1 pr-1">
+                  {formatDate(charge.business_date ?? charge.created_at.slice(0, 10))}
+                </td>
+                <td className="py-1 pr-1">{charge.description}</td>
+                <td className="py-1 pr-1 text-right">{charge.quantity}</td>
+                <td className="py-1 pr-1 text-right">
+                  {masked ? OTA_RATE_LABEL : formatIDR(charge.unit_price)}
+                </td>
+                <td className="py-1 text-right">
+                  {masked ? OTA_RATE_LABEL : formatIDR(charge.amount)}
+                </td>
+              </tr>
+            );
+          })}
           {totals.charges.length === 0 ? (
             <tr>
               <td className="py-2 text-center text-black/60" colSpan={5}>
@@ -232,6 +281,26 @@ function InvoiceDocument({
           ) : null}
         </tbody>
       </table>
+
+      {totals.varyingNightly && !totals.ota ? (
+        <section className="mt-3 rounded border border-black/30 p-2">
+          <p className="text-[11px] font-bold uppercase">Rincian Tarif per Malam</p>
+          <table className="mt-1 w-full border-collapse text-[11px]">
+            <tbody>
+              {totals.nightly.map((night, index) => (
+                <tr key={night.date} className="border-t border-black/10">
+                  <td className="py-0.5">Malam {index + 1}</td>
+                  <td className="py-0.5">{formatDate(night.date)}</td>
+                  <td className="py-0.5 text-right">{formatIDR(night.rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-right text-[11px] font-semibold">
+            Total Kamar: {formatIDR(totals.nightly.reduce((total, night) => total + night.rate, 0))}
+          </p>
+        </section>
+      ) : null}
 
       {totals.proformaRows.length > 0 ? (
         <section className="mt-3 rounded border border-dashed border-black/50 p-2">
@@ -260,7 +329,7 @@ function InvoiceDocument({
           </p>
         </section>
       ) : null}
-      {includeProforma && scope !== "B" && totals.proformaRows.length === 0 ? (
+      {includeProforma && scope !== "B" && !totals.ota && totals.proformaRows.length === 0 ? (
         <p className="mt-3 rounded border border-dashed border-black/40 px-2 py-1 text-[10px]">
           Pro-Forma: semua malam pada reservasi ini sudah terposting, sehingga tidak ada estimasi
           tambahan.
@@ -268,8 +337,24 @@ function InvoiceDocument({
       ) : null}
 
       <section className="mt-3 flex flex-col items-end gap-0.5 text-[11px]">
+        {totals.ota ? (
+          <>
+            <div className="flex w-full max-w-xs justify-between">
+              <span>Room Charge ({reservation.nights} malam)</span>
+              <span>{OTA_RATE_LABEL}</span>
+            </div>
+            <div className="flex w-full max-w-xs justify-between">
+              <span>Service Charge &amp; PB1 kamar</span>
+              <span>{OTA_RATE_LABEL}</span>
+            </div>
+            <p className="w-full max-w-xs text-[10px] text-black/60">
+              Tarif kamar dibayar melalui channel OTA. Rincian di bawah hanya untuk tambahan yang
+              dibayar langsung di hotel.
+            </p>
+          </>
+        ) : null}
         <div className="flex w-full max-w-xs justify-between">
-          <span>Subtotal (sebelum pajak)</span>
+          <span>{totals.ota ? "Subtotal Tambahan (sebelum pajak)" : "Subtotal (sebelum pajak)"}</span>
           <span className="tnum">{formatIDR(totals.subtotal)}</span>
         </div>
         <div className="flex w-full max-w-xs justify-between">
@@ -281,7 +366,7 @@ function InvoiceDocument({
           <span className="tnum">{formatIDR(totals.pb1)}</span>
         </div>
         <div className="flex w-full max-w-xs justify-between border-t border-black pt-1 text-xs font-bold">
-          <span>Total Tagihan</span>
+          <span>{totals.ota ? "Total Tambahan Dibayar di Hotel" : "Total Tagihan"}</span>
           <span className="tnum">{formatIDR(totals.chargesTotal)}</span>
         </div>
         <div className="flex w-full max-w-xs justify-between">
@@ -289,7 +374,7 @@ function InvoiceDocument({
           <span className="tnum">{formatIDR(totals.paymentsTotal)}</span>
         </div>
         <div className="flex w-full max-w-xs justify-between text-xs font-bold">
-          <span>Sisa Tagihan (Balance Due)</span>
+          <span>{totals.ota ? "Sisa Tagihan Tambahan" : "Sisa Tagihan (Balance Due)"}</span>
           <span className="tnum">{formatIDR(totals.balanceDue)}</span>
         </div>
         {totals.proformaRows.length > 0 ? (
@@ -670,51 +755,5 @@ export function PaymentReceiptSheet({
         <ReceiptDocument folio={folio} payment={payment} sequence={sequence} />
       </div>
     </>
-  );
-}
-
-export function CopyConfirmationButton({
-  text,
-  label = "Salin Konfirmasi WA",
-  className,
-}: {
-  text: string;
-  label?: string;
-  className?: string;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      ok = document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
-    setCopied(ok);
-    if (ok) window.setTimeout(() => setCopied(false), 1800);
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={copy}
-      className={
-        className ??
-        "inline-flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-low px-3 text-label-md text-on-surface shadow-sm transition hover:bg-surface-container"
-      }
-    >
-      {copied ? <Check className="h-[18px] w-[18px] text-tertiary" /> : <Copy className="h-[18px] w-[18px] text-primary" />}
-      {copied ? "Tersalin!" : label}
-    </button>
   );
 }

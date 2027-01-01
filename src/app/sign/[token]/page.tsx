@@ -24,6 +24,7 @@ interface SignatureRequest {
   check_out: string;
   nights: number;
   total_amount: number;
+  ota: boolean;
   already_signed: boolean;
 }
 
@@ -47,6 +48,7 @@ async function loadSignatureRequest(token: string): Promise<SignatureRequest | n
     check_out: row.check_out ?? "",
     nights: Number(row.nights ?? 0),
     total_amount: Number(row.total_amount ?? 0),
+    ota: Boolean(row.ota),
     already_signed: Boolean(row.already_signed),
   };
 }
@@ -79,6 +81,7 @@ export default async function GuestSignPage({ params }: { params: Promise<{ toke
                   checkOut: request.check_out,
                   nights: request.nights,
                   totalAmount: request.total_amount,
+                  ota: request.ota,
                 } satisfies SignatureSummary
               }
             />

@@ -1,8 +1,27 @@
 import { formatDate, formatIDR } from "./format";
-import type { FolioData, Guest, Property, Reservation } from "./types";
+import { creditTotals } from "./folio";
+import { hasVaryingNightlyRates, nightlyBreakdown } from "./nightly";
+import { isOtaReservation, OTA_RATE_LABEL } from "./ota";
+import type { FolioCharge, FolioData } from "./types";
 
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const chargeTotal = (charge: FolioCharge) => round2(charge.amount + charge.tax_amount);
+
+/**
+ * WhatsApp bill text ("Kirim Bill (WA)"). For an OTA stay the channel's net room
+ * rate stays confidential: the room line reads `OTA` and only the extras the
+ * guest pays directly at the hotel appear in Rupiah.
+ */
 export function buildReceiptText(folio: FolioData): string {
-  const { property, guest, reservation, room, roomType, charges, summary } = folio;
+  const { property, guest, reservation, room, roomType, charges, payments, summary } = folio;
+  const ota = isOtaReservation(reservation);
+  const roomCharges = charges.filter((charge) => charge.category === "ROOM");
+  const extras = charges.filter((charge) => charge.category !== "ROOM");
+  const extrasTotal = round2(extras.reduce((total, charge) => total + chargeTotal(charge), 0));
+  const guestPayments = creditTotals(
+    ota ? payments.filter((payment) => payment.method !== "OTA_COLLECT") : payments,
+  ).credits;
+  const nights = nightlyBreakdown(reservation);
   const lines: string[] = [];
 
   lines.push(`*${property.name.toUpperCase()}*`);
@@ -19,76 +38,57 @@ export function buildReceiptText(folio: FolioData): string {
   );
   lines.push("");
   lines.push("*Rincian tagihan*");
-  for (const charge of charges) {
-    const total = charge.amount + charge.tax_amount;
-    lines.push(`• ${charge.description}: ${formatIDR(total)}`);
+  if (roomCharges.length > 0) {
+    const roomTotal = round2(roomCharges.reduce((total, charge) => total + chargeTotal(charge), 0));
+    lines.push(`• Kamar (${reservation.nights} malam): ${ota ? OTA_RATE_LABEL : formatIDR(roomTotal)}`);
+  }
+  for (const charge of extras) {
+    lines.push(`• ${charge.description}: ${formatIDR(chargeTotal(charge))}`);
+  }
+  if (hasVaryingNightlyRates(nights)) {
+    lines.push("");
+    lines.push("*Rincian per malam*");
+    for (const night of nights) {
+      lines.push(`• ${formatDate(night.date)}: ${ota ? OTA_RATE_LABEL : formatIDR(night.rate)}`);
+    }
   }
   lines.push("");
-  lines.push(`Subtotal kamar: ${formatIDR(summary.roomCharges)}`);
-  lines.push(`Add-on: ${formatIDR(summary.addOnCharges)}`);
-  lines.push(`Service + PB1: ${formatIDR(summary.taxTotal)}`);
-  lines.push(`*Total tagihan: ${formatIDR(summary.chargesTotal)}*`);
-  if (summary.depositLiability > 0) lines.push(`Deposit diterima: ${formatIDR(summary.depositLiability)}`);
-  lines.push(`Pembayaran: ${formatIDR(summary.paymentsReceived)}`);
-  lines.push(
-    summary.balanceDue > 0
-      ? `*Sisa tagihan: ${formatIDR(summary.balanceDue)}*`
-      : "*Lunas — terima kasih*",
-  );
+
+  if (ota) {
+    lines.push(`Subtotal kamar: ${OTA_RATE_LABEL}`);
+    lines.push(`Tambahan (F&B, laundry, extra bed, dll): ${formatIDR(extrasTotal)}`);
+    lines.push(`*Total dibayar di hotel: ${formatIDR(extrasTotal)}*`);
+    if (guestPayments > 0) lines.push(`Pembayaran diterima: ${formatIDR(guestPayments)}`);
+    lines.push(
+      round2(extrasTotal - guestPayments) > 0
+        ? `*Sisa tagihan tambahan: ${formatIDR(extrasTotal - guestPayments)}*`
+        : "*Tambahan lunas — terima kasih*",
+    );
+  } else {
+    lines.push(`Subtotal kamar: ${formatIDR(summary.roomCharges)}`);
+    lines.push(`Add-on: ${formatIDR(summary.addOnCharges)}`);
+    lines.push(`Service + PB1: ${formatIDR(summary.taxTotal)}`);
+    lines.push(`*Total tagihan: ${formatIDR(summary.chargesTotal)}*`);
+    if (summary.depositLiability > 0) {
+      lines.push(`Deposit diterima: ${formatIDR(summary.depositLiability)}`);
+    }
+    lines.push(`Pembayaran: ${formatIDR(summary.paymentsReceived)}`);
+    lines.push(
+      summary.balanceDue > 0
+        ? `*Sisa tagihan: ${formatIDR(summary.balanceDue)}*`
+        : "*Lunas — terima kasih*",
+    );
+  }
   if (summary.otaReceivable) {
     lines.push("");
-    lines.push(`Pembayaran ditagihkan ke ${summary.otaReceivable.ota_name} (${summary.otaReceivable.status}).`);
+    lines.push(
+      ota
+        ? "Kamar & pajak kamar telah dibayar melalui channel OTA."
+        : `Pembayaran ditagihkan ke ${summary.otaReceivable.ota_name} (${summary.otaReceivable.status}).`,
+    );
   }
   lines.push("");
   lines.push("Terima kasih telah menginap. Sampai jumpa!");
-
-  return lines.join("\n");
-}
-
-function guaranteeLine(guaranteeType: Reservation["guarantee_type"]): string {
-  switch (guaranteeType) {
-    case "SIX_PM_RELEASE":
-      return "6 PM Release — Kamar ditahan hingga pukul 18:00 pada hari kedatangan";
-    case "TENTATIVE":
-      return "Tentative (menunggu konfirmasi)";
-    default:
-      return "Terkonfirmasi (Guaranteed)";
-  }
-}
-
-export function buildBookingConfirmationText(input: {
-  property: Property;
-  reservation: Reservation;
-  guest: Guest;
-  roomTypeName?: string | null;
-}): string {
-  const { property, reservation, guest, roomTypeName } = input;
-  const deposit = Math.max(0, Number(reservation.deposit_amount) || 0);
-  const remaining = Math.max(0, Number(reservation.total_amount) - deposit);
-  const lines: string[] = [];
-
-  lines.push(`*${property.name.toUpperCase()}*`);
-  if (property.address) lines.push(property.address);
-  if (property.phone) lines.push(`Telp/WA: ${property.phone}`);
-  lines.push("");
-  lines.push("*KONFIRMASI RESERVASI*");
-  lines.push(`Booking Code: *${reservation.code}*`);
-  lines.push(`Status: ${guaranteeLine(reservation.guarantee_type)}`);
-  lines.push("");
-  lines.push(`Nama Tamu: ${guest.full_name}`);
-  lines.push(`Check-In: ${formatDate(reservation.check_in)} (14:00)`);
-  lines.push(`Check-Out: ${formatDate(reservation.check_out)} (12:00)`);
-  lines.push(`Lama Menginap: ${reservation.nights} malam`);
-  lines.push(`Kategori Kamar: ${roomTypeName ?? "Sesuai ketersediaan"}`);
-  lines.push(`Meal Plan: ${reservation.meal_plan_code}`);
-  if (reservation.rate_plan_code) lines.push(`Rate Plan: ${reservation.rate_plan_code}`);
-  lines.push("");
-  lines.push(`Total Estimasi: ${formatIDR(reservation.total_amount)}`);
-  lines.push(`Deposit Diterima: ${formatIDR(deposit)}`);
-  lines.push(`Sisa Pembayaran saat Check-In: ${formatIDR(remaining)}`);
-  lines.push("");
-  lines.push("Terima kasih atas kepercayaan Anda. Kami menantikan kedatangan Anda.");
-  lines.push("Jika ada pertanyaan, silakan hubungi kami.");
 
   return lines.join("\n");
 }
