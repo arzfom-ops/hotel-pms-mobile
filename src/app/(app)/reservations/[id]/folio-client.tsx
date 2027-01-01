@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Ban,
   Banknote,
   BedDouble,
   Building2,
@@ -14,6 +15,7 @@ import {
   Clock3,
   CreditCard,
   FileText,
+  History,
   Hotel,
   IdCard,
   Info,
@@ -76,6 +78,8 @@ import { getGuestSignatureUrl } from "@/app/actions/signature";
 import {
   addCharge,
   checkIn,
+  rebateFolioCharge,
+  voidFolioCharge,
   checkOut,
   forceCheckOut,
   moveCharge,
@@ -196,6 +200,8 @@ export function FolioClient({
   const [ktpUrl, setKtpUrl] = useState<string | null>(null);
   const [ktpLoading, setKtpLoading] = useState(false);
   const [ktpError, setKtpError] = useState<string | null>(null);
+  const [voidTarget, setVoidTarget] = useState<FolioCharge | null>(null);
+  const [rebateTarget, setRebateTarget] = useState<FolioCharge | null>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [signatureViewOpen, setSignatureViewOpen] = useState(false);
   const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
@@ -208,6 +214,8 @@ export function FolioClient({
 
   const canCashier = can(permissions, "fo.actions");
   const canForceCheckout = isOwner || can(permissions, "settings.manage");
+  const canFinanceVerify =
+    isOwner || can(permissions, "finance.verify") || can(permissions, "settings.manage");
   const isCheckedOut = reservation.status === "CHECKED_OUT";
   const canMoveFolio = canCashier && !isCheckedOut;
   const folioBItemCount = summary.folioB.chargeCount + summary.folioB.paymentCount;
@@ -326,6 +334,14 @@ export function FolioClient({
                   <Badge tone="emerald">
                     TTD Tamu ✓ · {formatDateTime(reservation.signed_at, timezone)}
                   </Badge>
+                ) : null}
+                {reservation.signature_reused_from ? (
+                  <span
+                    title="Tanda tangan tamu repeater dipakai ulang — tidak ada file baru diunggah"
+                    className="inline-flex items-center gap-1 rounded-full bg-tertiary-fixed px-2 py-0.5 text-label-sm font-semibold text-on-tertiary-fixed"
+                  >
+                    <History className="h-3 w-3" /> TTD Reuse
+                  </span>
                 ) : null}
               </div>
               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-body-sm text-on-surface-variant lg:text-body-md">
@@ -573,19 +589,67 @@ export function FolioClient({
                   const tone = CATEGORY_TONE[charge.category] ?? "text-on-surface-variant";
                   const locked = chargeLocked(charge);
                   const target: FolioWindow = charge.folio_window === "A" ? "B" : "A";
+                  const voided = charge.is_voided;
+                  const rebate = charge.is_rebate;
+                  const postedDate =
+                    charge.business_date ?? postingDateOf(charge.created_at, timezone);
+                  const canVoid = canFinanceVerify && !voided && !rebate && postedDate === postingDate;
+                  const canRebate = canFinanceVerify && !voided && !rebate;
                   return (
-                    <div key={charge.id} className="flex flex-wrap items-center gap-2 px-space-md py-2.5 hover:bg-surface-container-low/50">
+                    <div
+                      key={charge.id}
+                      className={`flex flex-wrap items-center gap-2 px-space-md py-2.5 hover:bg-surface-container-low/50 ${
+                        voided ? "opacity-60" : ""
+                      }`}
+                    >
                       <span className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-surface-container ${tone}`}>
                         <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-label-lg text-on-surface">{charge.description}</p>
-                        <p className="truncate text-label-sm text-outline">
-                          {charge.quantity} × {formatIDR(charge.unit_price)} • {formatDateTime(charge.created_at)}
+                        <p
+                          className={`truncate text-label-lg ${
+                            voided ? "text-on-surface-variant line-through" : "text-on-surface"
+                          }`}
+                        >
+                          {charge.description}
+                        </p>
+                        <p className="flex flex-wrap items-center gap-1 truncate text-label-sm text-outline">
+                          <span>
+                            {charge.quantity} × {formatIDR(charge.unit_price)} •{" "}
+                            {formatDateTime(charge.created_at)}
+                          </span>
+                          {voided ? (
+                            <span
+                              title={
+                                charge.void_reason
+                                  ? `Void: ${charge.void_reason}`
+                                  : "Tagihan di-void"
+                              }
+                              className="inline-flex items-center gap-0.5 rounded-full bg-error-container px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-on-error-container"
+                            >
+                              <Ban className="h-3 w-3" /> VOID
+                            </span>
+                          ) : null}
+                          {rebate ? (
+                            <span
+                              title={charge.description}
+                              className="inline-flex items-center gap-0.5 rounded-full bg-error-container px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-on-error-container"
+                            >
+                              <Undo2 className="h-3 w-3" /> REBATE
+                            </span>
+                          ) : null}
                         </p>
                       </div>
                       <div className="flex-shrink-0 text-right">
-                        <p className="tnum text-label-lg font-semibold text-on-surface">
+                        <p
+                          className={`tnum text-label-lg font-semibold ${
+                            voided
+                              ? "text-on-surface-variant line-through"
+                              : rebate
+                                ? "text-error"
+                                : "text-on-surface"
+                          }`}
+                        >
                           {formatIDR(charge.amount + charge.tax_amount)}
                         </p>
                         {charge.tax_amount > 0 ? (
@@ -593,7 +657,7 @@ export function FolioClient({
                         ) : null}
                       </div>
                       <div className="flex w-full flex-shrink-0 items-center justify-end gap-1.5 lg:w-auto">
-                        {locked ? (
+                        {locked && !voided ? (
                           <span
                             title="Posting hari lalu — hanya pemindahan folio yang diizinkan"
                             className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant"
@@ -601,7 +665,27 @@ export function FolioClient({
                             <Lock className="h-3 w-3" /> Terkunci
                           </span>
                         ) : null}
-                        {canMoveFolio ? (
+                        {canVoid ? (
+                          <button
+                            type="button"
+                            onClick={() => setVoidTarget(charge)}
+                            title="Void tagihan hari ini (wajib alasan)"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-error-container px-2 text-[10px] font-bold uppercase tracking-wide text-on-error-container transition hover:opacity-80"
+                          >
+                            <Ban className="h-3 w-3" /> Void
+                          </button>
+                        ) : null}
+                        {canRebate ? (
+                          <button
+                            type="button"
+                            onClick={() => setRebateTarget(charge)}
+                            title="Rebate — potongan negatif dengan alasan"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-container px-2 text-[10px] font-bold uppercase tracking-wide text-on-surface transition hover:bg-surface-container-high"
+                          >
+                            <Undo2 className="h-3 w-3" /> Rebate
+                          </button>
+                        ) : null}
+                        {canMoveFolio && !voided ? (
                           <FolioMoveButton
                             action={moveCharge}
                             field="chargeId"
@@ -1200,6 +1284,21 @@ export function FolioClient({
         folioA={summary.folioA}
         folioB={summary.folioB}
       />
+      <VoidChargeSheet
+        open={voidTarget !== null}
+        onClose={() => setVoidTarget(null)}
+        reservationId={reservation.id}
+        charge={voidTarget}
+        businessDate={postingDate}
+      />
+
+      <RebateChargeSheet
+        open={rebateTarget !== null}
+        onClose={() => setRebateTarget(null)}
+        reservationId={reservation.id}
+        charge={rebateTarget}
+      />
+
       <ForceCheckoutSheet
         open={forceOpen}
         onClose={() => setForceOpen(false)}
@@ -1875,6 +1974,122 @@ function PaymentSheet({
           Sisa {WINDOW_NAME[window]} {formatIDR(balanceDue)} • pembayaran tunai terhubung ke shift aktif.
         </div>
       </ActionForm>
+    </BottomSheet>
+  );
+}
+
+function VoidChargeSheet({
+  open,
+  onClose,
+  reservationId,
+  charge,
+  businessDate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  reservationId: string;
+  charge: FolioCharge | null;
+  businessDate: string;
+}) {
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Void Tagihan"
+      subtitle="Koreksi hari ini — tagihan tetap tersimpan sebagai jejak audit."
+    >
+      {charge ? (
+        <ActionForm
+          action={voidFolioCharge}
+          submitLabel="Konfirmasi Void"
+          pendingLabel="Memproses…"
+          submitClassName="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-error px-4 text-label-lg text-on-error shadow-sm transition hover:opacity-90 disabled:opacity-60"
+          onSuccess={onClose}
+        >
+          <input type="hidden" name="chargeId" value={charge.id} />
+          <input type="hidden" name="reservationId" value={reservationId} />
+          <div className="flex items-start gap-2 rounded-xl bg-error-container px-3 py-2 text-body-sm text-on-error-container">
+            <Ban className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span>
+              <strong>{charge.description}</strong> sebesar{" "}
+              {formatIDR(charge.amount + charge.tax_amount)} akan di-void dan tidak lagi dihitung di
+              folio. Baris tetap tersimpan dengan alasan dan nama Anda.
+            </span>
+          </div>
+          <Field label="Alasan Void (wajib)">
+            <textarea
+              className={inputClass}
+              name="reason"
+              rows={3}
+              required
+              placeholder="Contoh: salah input kategori, tamu sudah bayar di OTA, double posting…"
+            />
+          </Field>
+          <p className="text-body-sm text-on-surface-variant">
+            Hanya tagihan bertanggal buku {formatDate(businessDate)} yang dapat di-void. Tagihan dari
+            tanggal buku yang sudah ditutup harus memakai Rebate.
+          </p>
+        </ActionForm>
+      ) : null}
+    </BottomSheet>
+  );
+}
+
+function RebateChargeSheet({
+  open,
+  onClose,
+  reservationId,
+  charge,
+}: {
+  open: boolean;
+  onClose: () => void;
+  reservationId: string;
+  charge: FolioCharge | null;
+}) {
+  const gross = charge ? Math.round((charge.amount + charge.tax_amount) * 100) / 100 : 0;
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Rebate Tagihan"
+      subtitle="Potongan negatif — dipakai untuk tanggal buku yang sudah ditutup."
+    >
+      {charge ? (
+        <ActionForm
+          action={rebateFolioCharge}
+          submitLabel="Simpan Rebate"
+          pendingLabel="Menyimpan…"
+          onSuccess={onClose}
+        >
+          <input type="hidden" name="chargeId" value={charge.id} />
+          <input type="hidden" name="reservationId" value={reservationId} />
+          <div className="flex items-start gap-2 rounded-xl bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
+            <Undo2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-error" />
+            <span>
+              <strong>{charge.description}</strong> • nilai tagihan {formatIDR(gross)}. Rebate
+              mengurangi folio sebesar nominal yang Anda isi.
+            </span>
+          </div>
+          <Field label="Nominal Rebate (Rp)" hint="Boleh sebagian dari nilai tagihan.">
+            <input
+              className={inputClass}
+              name="amount"
+              inputMode="numeric"
+              defaultValue={String(gross)}
+              required
+            />
+          </Field>
+          <Field label="Alasan Rebate (wajib)">
+            <textarea
+              className={inputClass}
+              name="reason"
+              rows={3}
+              required
+              placeholder="Contoh: kompensasi komplain, potongan late check-out, goodwill tamu VIP…"
+            />
+          </Field>
+        </ActionForm>
+      ) : null}
     </BottomSheet>
   );
 }

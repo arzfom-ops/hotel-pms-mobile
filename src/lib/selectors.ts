@@ -237,6 +237,7 @@ export function buildDashboard(
     today,
     activeShift: dataset.shifts.find((shift) => shift.status === "OPEN") ?? null,
     property: dataset.property,
+    marketSegments: dataset.marketSegments,
     staffName: dataset.currentStaff.full_name,
     roleName: dataset.roles.find((role) => role.id === dataset.currentStaff.role_id)?.name ?? "Staff",
     occupancy: {
@@ -328,21 +329,23 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
   const charges = chargesOf(dataset, reservation.id).sort((a, b) =>
     a.created_at.localeCompare(b.created_at),
   );
+  // Voided rows stay visible for the audit trail but never move a balance.
+  const liveCharges = charges.filter((charge) => !charge.is_voided);
   const payments = paymentsOf(dataset, reservation.id).sort((a, b) =>
     a.created_at.localeCompare(b.created_at),
   );
-  const chargesTotal = sum(charges.map((charge) => charge.amount + charge.tax_amount));
+  const chargesTotal = sum(liveCharges.map((charge) => charge.amount + charge.tax_amount));
   const roomCharges = sum(
-    charges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount),
+    liveCharges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount),
   );
   const addOnCharges = sum(
-    charges.filter((charge) => charge.category !== "ROOM").map((charge) => charge.amount),
+    liveCharges.filter((charge) => charge.category !== "ROOM").map((charge) => charge.amount),
   );
-  const taxTotal = sum(charges.map((charge) => charge.tax_amount));
+  const taxTotal = sum(liveCharges.map((charge) => charge.tax_amount));
   const { depositLiability, paymentsReceived, credits, hasOtaCollect } = creditTotals(payments);
 
   const windowSummary = (window: FolioWindow): FolioWindowSummary => {
-    const windowCharges = charges.filter((charge) => charge.folio_window === window);
+    const windowCharges = liveCharges.filter((charge) => charge.folio_window === window);
     const windowPayments = payments.filter((payment) => payment.folio_window === window);
     const windowChargesTotal = sum(windowCharges.map((charge) => charge.amount + charge.tax_amount));
     const windowCredits = creditTotals(windowPayments).credits;
@@ -357,7 +360,7 @@ export function buildFolio(dataset: Dataset, reservationId: string): FolioData |
   };
 
   const businessDate = dataset.property.current_business_date;
-  const roomNightCharges = charges.filter((charge) => charge.is_room_night_charge);
+  const roomNightCharges = liveCharges.filter((charge) => charge.is_room_night_charge);
 
   const reservationBlocks = dataset.reservations
     .filter(
@@ -613,6 +616,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
 export function buildSettings(dataset: Dataset): SettingsData {
   return {
     property: dataset.property,
+    marketSegments: dataset.marketSegments,
     roles: dataset.roles.map((role) => ({
       ...role,
       staffCount: dataset.staff.filter((member) => member.role_id === role.id).length,
@@ -646,6 +650,7 @@ function buildSegmentSummary(
   reservations: Reservation[],
   from: string,
   to: string,
+  segments?: Dataset["marketSegments"],
 ): SegmentSummaryRow[] {
   const map = new Map<GuestSegment, { reservations: number; roomNights: number; revenue: number }>();
   for (const reservation of reservations) {
@@ -663,7 +668,7 @@ function buildSegmentSummary(
     .sort((a, b) => b[1].revenue - a[1].revenue)
     .map(([segment, entry]) => ({
       segment,
-      label: segmentLabel(segment),
+      label: segmentLabel(segment, segments),
       reservations: entry.reservations,
       roomNights: entry.roomNights,
       revenue: Math.round(entry.revenue * 100) / 100,
@@ -887,12 +892,12 @@ export function buildReport(
         },
       ],
       trend,
-      segmentSummary: buildSegmentSummary(reservations, from, to),
+      segmentSummary: buildSegmentSummary(reservations, from, to, dataset.marketSegments),
     };
   }
 
   if (module === "revenue") {
-    const charges = dataset.charges.filter(inBusinessRange);
+    const charges = dataset.charges.filter((charge) => !charge.is_voided && inBusinessRange(charge));
     const payments = dataset.payments.filter(inBusinessRange);
     const roomGross = sum(
       charges.filter((charge) => charge.category === "ROOM").map((charge) => charge.amount + charge.tax_amount),
@@ -1081,12 +1086,13 @@ export function buildReport(
         dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
         from,
         to,
+        dataset.marketSegments,
       ),
     };
   }
 
   if (module === "tax") {
-    const charges = dataset.charges.filter(inBusinessRange);
+    const charges = dataset.charges.filter((charge) => !charge.is_voided && inBusinessRange(charge));
     const config = taxConfig(dataset.property);
     // Stored tax_amount is authoritative: NETT add-ons are zero-rated and must
     // not be taxed again. Only legacy rows with a null tax_amount use the formula.
@@ -1148,6 +1154,7 @@ export function buildReport(
         dataset.reservations.filter((reservation) => overlaps(reservation, from, to)),
         from,
         to,
+        dataset.marketSegments,
       ),
     };
   }

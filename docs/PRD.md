@@ -1205,7 +1205,7 @@ to `run_night_audit()`, `enforce_posting_date_lock()`, `protect_business_date()`
 tax math, subscription billing, or reporting formulas, no channel-manager or API surface change, and no
 change to Demo Mode behaviour.
 
-### v1.13.2 — Standardised Hotel Booking Sources (Current Release)
+### v1.13.2 — Standardised Hotel Booking Sources (Previous Release)
 
 Release v1.13.2 gives the front desk one vocabulary for **where a booking came from**. Before it,
 `reservations.source` was a three-value enum (`WALK_IN`, `DIRECT_WA`, `OTA`), the arrival card printed a
@@ -1245,16 +1245,70 @@ the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no rena
 `market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
 Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
+### v1.14.0 — Repeater Guest Signature Reuse, Per-Night Rate UI Sync, Full Market Segment CRUD & Hospitality Folio Void/Rebate (Current Release)
+
+Release v1.14.0 closes four gaps that a real front desk hits every week. A **returning (repeater)
+guest** no longer signs twice: the signature already on file is reused, and no second PNG is uploaded
+to Storage. The **per-night rate** editor stops competing with the flat rate input, so the desk sees
+one source of truth. **Segmen Pasar** becomes real master data the Owner can create, edit and delete —
+including the seven defaults — with an `Izinkan Tarif Rp 0` flag for complimentary / house use.
+And **Folio** gains the two hospitality-standard corrections: **Void** for a mistake made today and
+**Rebate** for a charge already locked by Night Audit. One idempotent migration
+(`0023_repeater_sig_segments_void_rebate.sql`) carries the schema, the RPCs and the guards. Pricing
+math, OTA rate confidentiality, Shift Handover, Auto Night Audit, and Demo Mode are untouched.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 179 | **`reservations.signature_reused_from`** (`UUID` → `reservations.id`, `ON DELETE SET NULL`) | Points at the earlier reservation whose `signature_path` this check-in reused. `NULL` means the guest signed normally. Indexed with `reservations_signature_reused_idx` so the audit trail stays cheap. |
+| 180 | **`reservations.signature_verified_by`** (`UUID`, nullable) | The staff member who verified the guest's physical KTP/ID before accepting the stored signature. `NULL` for a fresh signature (the actor is already in the signature row's own path). |
+| 181 | **`get_guest_latest_signature(p_guest_id)`** | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated`. Returns the newest `{ reservation_id, signature_path, signed_at }` of that guest **inside `current_property_id()`**, or `null`. Guards: `AUTH_REQUIRED`, `FORBIDDEN` (needs `fo.actions` or `today`). |
+| 182 | **Repeater card in `Tanda Tangan Check-In`** | When a prior signature exists, a card sits above the `TTD di Layar Ini` / `Scan QR di HP Tamu` tabs: **Gunakan TTD Tersimpan (Tamu Repeater)** + a mandatory checkbox *"Saya sudah verifikasi KTP/ID fisik — tamu yang hadir benar [Nama Tamu]."* The confirm button stays disabled until it is ticked. |
+| 183 | **`reuseCheckInSignature()`** | Copies the stored `signature_path` onto the new reservation (no Storage upload), stamps `signed_at`, `signature_reused_from`, `signature_verified_by`, clears the QR token, then runs the normal check-in finalisation. The original reservation's signature is never overwritten. |
+| 184 | **Representative check-in stays safe** | If a colleague / representative arrives instead of the guest, the desk ignores the repeater card and captures a fresh signature via canvas or QR; that writes a new `signature_path` only for the current reservation. |
+| 185 | **`public.market_segments`** | Per-property segment master data: `id`, `property_id`, `code` (`^[A-Z][A-Z0-9_]{1,31}$`), `label`, `hint`, `allow_zero_rate` (default `false`), `is_active` (default `true`), `is_default`, `sort_order`, timestamps. `UNIQUE (property_id, code)`; RLS select for the property, writes guarded by `settings.manage`. Seeded once per property with the seven v1.4 defaults, honouring `properties.active_segments` / `default_segment`. |
+| 186 | **Full segment CRUD** | `createMarketSegment` / `updateMarketSegment` / `deleteMarketSegment` (Owner, `settings.manage`). Every mutation mirrors the active codes back onto `properties.active_segments` / `default_segment`, so the reservation modal, rate plans and reports keep one source of truth. Deleting the last active segment is rejected. |
+| 187 | **`SEGMENT_IN_USE`** | `protect_market_segment_delete()` trigger + a pre-flight count in the action refuse to delete a segment still referenced by `reservations.segment`, so historical reports can never lose their label. The toast tells the Owner to deactivate it instead. |
+| 188 | **`allow_zero_rate` / `Izinkan Tarif Rp 0`** | Toggle per segment in Settings → Segmen Pasar. `createBooking` only accepts a Rp 0 (or empty → 0) room rate when the selected segment carries the flag; `VIP`, `COMPLIMENTARY` and `HOUSE_USE` are `true` by default, everything else stays `false`. The modal shows a subtle `Complimentary / Rp 0` badge once the rate is zero. |
+| 189 | **Segment vocabulary opened up** | `reservations_segment_check`, `properties_default_segment_check` and `rate_plans_default_segment_check` become uppercase-slug checks instead of closed lists (installed only when existing data already fits, same guard pattern as `0021`/`0022`). `GuestSegment` in TypeScript widens to a validated `string`. |
+| 190 | **Night Audit accepts Rp 0** | `run_night_audit()` and `run_auto_night_audit_for_property()` post the room-night row with `coalesce(room_rate, 0)` and report `zero_rate_nights`, so a complimentary stay closes the business date like any other. `folio_charges.amount` has no positivity constraint, so nothing rejects the Rp 0 line. |
+| 191 | **Per-night rate UI sync** | While **Atur Harga per Malam** is expanded — or when the nights already differ — the editable flat `Tarif per Malam (Rp)` input is replaced by a read-only pill (**Tarif Kustom per Malam • Rata-rata Rp X/malam • N malam**). The per-night list stays the single source of truth; a hidden `roomRate` field carries the average so the server contract is unchanged. **Samakan semua malam** clears the list and collapses back to the flat input. |
+| 192 | **`folio_charges` void/rebate audit columns** | `is_voided` (default `false`), `voided_at`, `voided_by`, `void_reason`, `rebate_of_charge_id` (`UUID` → `folio_charges.id`, `ON DELETE SET NULL`), `is_rebate` (default `false`). Partial indexes `folio_charges_void_idx` and `folio_charges_rebate_idx`. Charges are never hard-deleted. |
+| 193 | **`void_folio_charge(p_charge_id, p_reason)`** | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated`. Requires `finance.verify` or `settings.manage` and an active property. Errors: `REASON_REQUIRED`, `CHARGE_NOT_FOUND`, `ALREADY_VOIDED`, `POSTING_DATE_LOCKED_USE_REBATE` (a charge whose `business_date` is not `current_business_date` can only be rebated). Marks `is_voided`, `voided_at`, `voided_by = auth.uid()`, `void_reason = btrim(p_reason)`. |
+| 194 | **`rebate_folio_charge(p_charge_id, p_amount, p_reason)`** | `SECURITY DEFINER`, same guards. Requires a reason and `0 < p_amount <= remaining_rebatable_amount`. Inserts a **negative** `folio_charges` row stamped with `properties.current_business_date` (so the posting-date lock is respected), `is_rebate = true`, `rebate_of_charge_id`, proportional negative `tax_amount`, description `Rebate: <original> — <reason>`, `posted_by = auth.uid()`. Errors: `REASON_REQUIRED`, `INVALID_REBATE_AMOUNT`, `CHARGE_VOIDED`, `REBATE_NOT_REBATABLE`, `NOTHING_TO_REBATE`, `ALREADY_FULLY_REBATED`, `REBATE_EXCEEDS_REMAINING`. |
+| 195 | **Folio UI: Void & Rebate** | Users with `finance.verify` or Owner see **Void** on active charges dated `current_business_date` (compact modal, mandatory **Alasan Void**) and **Rebate** on any other active charge (modal with **Nominal Rebate** defaulting to the full amount, editable for a partial allowance, plus mandatory **Alasan Rebate**). Voided rows render struck-through with a `VOID` badge and a reason tooltip; rebate rows render in red with a `REBATE` badge. Both are excluded from / deducted from the folio balance, so check-out stays correct. |
+| 196 | **Demo Mode intact** | `createDemoDataset()` ships `marketSegments` (seven defaults, VIP zero-rate) and void/rebate fields on charges, so the new UI is fully explorable without a database. Every RPC and server action stays blocked in demo. |
+
+Implementation lives in `supabase/migrations/0023_repeater_sig_segments_void_rebate.sql`,
+`src/lib/types.ts` (`MarketSegment`, `GuestSegment`, void/rebate and repeater fields),
+`src/lib/segments.ts` (`fallbackMarketSegments`, `resolveMarketSegments`, `activeMarketSegments`,
+`allowsZeroRate`, `segmentLabel`), `src/lib/data.ts`, `src/lib/selectors.ts` (`buildFolio` excludes
+voided rows from every total), `src/lib/folio.ts` (`chargesTotalOfRows`), `src/lib/demo-data.ts`,
+`src/app/actions/signature.ts` (`getRepeaterSignature`, `reuseCheckInSignature`),
+`src/app/actions/bookings.ts` (`segmentAllowsZeroRate`, `voidFolioCharge`, `rebateFolioCharge`),
+`src/app/actions/settings.ts` (`createMarketSegment`, `updateMarketSegment`, `deleteMarketSegment`),
+`src/components/reservations/checkin-signature-modal.tsx`,
+`src/components/reservations/nightly-rate-editor.tsx`,
+`src/components/reservations/reservation-modal.tsx`, `src/app/(app)/settings/settings-client.tsx`,
+`src/app/(app)/reservations/[id]/folio-client.tsx`.
+
+**Non-goals for v1.14.0**: no automatic guest-recognition / returning-guest matching beyond the stored
+`guest_id` (the desk still confirms the physical ID), no signature capture for accompanying guests, no
+per-segment rate calendars or yield rules, no hard delete of a folio charge, no void of a charge from a
+closed business date (that is exactly what Rebate is for), no second-approver workflow for
+void/rebate (the actor and reason are recorded), no automatic rebate suggestion from complaints, and
+no change to `enforce_posting_date_lock()`, OTA rate masking, Shift Handover, subscription guards, or
+the Auto Night Audit rollover contract.
+
 ---
 
 ## 2. Roles & Permissions
 
 | Role | Default modules | Key actions |
 | --- | --- | --- |
-| **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage, finance.verify, night_audit. |
-| **Front Office** | today, rooms, finance, reports | Check-in/out, folio cashiering, add-on posting, split-bill move, booking, room move, state-aware reservation edit, rate override with reason, night_audit. |
+| **Owner** (`is_system_owner`) | today, rooms, finance, reports, settings | Everything, including Force Check-Out, blacklist, settings.manage (market segment CRUD + `Izinkan Tarif Rp 0`), finance.verify (folio **Void** / **Rebate**), night_audit. |
+| **Front Office** | today, rooms, finance, reports | Check-in/out (including the repeater **Pakai TTD Tersimpan** path), folio cashiering, add-on posting, split-bill move, booking (Rp 0 only for a zero-rate segment), room move, state-aware reservation edit, rate override with reason, night_audit. |
 | **Housekeeping** | today, rooms | Start/finish cleaning, report OOO. |
-| **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, night_audit. |
+| **Finance** | finance, reports | Shift verification, OTA settlement, Tagihan Gantung settlement, folio **Void** (today) and **Rebate** (locked dates), night_audit. |
 | **Custom roles** | configurable | Permission checklist (`fo.actions`, `hk.actions`, `finance.verify`, `settings.manage`, `reports.export`, `night_audit`). |
 | **Platform Owner** (v1.11, `is_platform_admin()`) | `/admin` only — no hotel module | Read every property's subscription (`admin_list_properties`), change plan / extra rooms / status / expiry (`admin_update_property_subscription`), renew or suspend a partner. This is a separate platform identity from the hotel **Owner**, lives in `public.platform_admins`, and signs in at `/admin/login`. |
 
@@ -2145,6 +2199,10 @@ access gate, and server-side room quota enforcement.
 | `owner_upsert_branch_membership()` (v1.12.1) | `SECURITY DEFINER`, `SET search_path = public`. `(p_property_id, p_user_id, p_role_id, p_full_name, p_email, p_is_active default true)` → `JSONB`. Guards: `PROPERTY_REQUIRED`, `FORBIDDEN` (no `settings.manage` on that branch), `USER_NOT_FOUND`, `ROLE_NOT_FOUND` (role of another property), `CANNOT_DEACTIVATE_SELF`, `CANNOT_DEMOTE_SELF`. Writes `property_memberships` and keeps `staff` / `user_active_property` consistent. |
 | `rooms` (v1.12.1) | No new columns. `rooms_update_settings` adds an `UPDATE` policy for `settings.manage` alongside the v1.0 `rooms_update` policy (`rooms`), so Settings can edit nomor/lantai/kategori while Housekeeping keeps its own path. Deletion stays guarded by `rooms_delete` (`settings.manage`). |
 | `update_my_profile()` (v1.12.2) | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated` only. `update_my_profile(p_full_name text)` raises `AUTH_REQUIRED` / `FULL_NAME_REQUIRED`, then writes `btrim(p_full_name)` to `staff.full_name` (`where id = auth.uid()`, also bumping `updated_at`) and to every `property_memberships.full_name` of the caller (`where user_id = auth.uid()`). Returns `{ user_id, full_name }`. No new columns and no new tables — the login email and the password stay in Supabase Auth. |
+| `market_segments` (v1.14.0) | `id` (`UUID PK`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `code` (`TEXT NOT NULL`, `market_segments_code_check` `^[A-Z][A-Z0-9_]{1,31}$`), `label` (`TEXT NOT NULL`), `hint` (`TEXT`), `allow_zero_rate` (`BOOLEAN NOT NULL DEFAULT false`), `is_active` (`BOOLEAN NOT NULL DEFAULT true`), `is_default` (`BOOLEAN NOT NULL DEFAULT false`), `sort_order` (`INTEGER NOT NULL DEFAULT 0`), `created_at` / `updated_at`. `UNIQUE (property_id, code)` via `market_segments_property_code_idx`; `market_segments_property_active_idx (property_id, is_active, sort_order)`; `market_segments_set_updated_at` trigger; RLS select for the property and insert/update/delete guarded by `settings.manage`; `protect_market_segment_delete()` raises `SEGMENT_IN_USE`. |
+| `reservations` (v1.14.0) | `signature_reused_from` (`UUID` → `reservations.id`, `ON DELETE SET NULL`) and `signature_verified_by` (`UUID`), both nullable, plus `reservations_signature_reused_idx` and the repeater lookup index `reservations_guest_signature_idx (property_id, guest_id, signed_at DESC) WHERE signature_path IS NOT NULL`. `reservations_segment_check` relaxes to an uppercase-slug check. |
+| `folio_charges` (v1.14.0) | `is_voided` (`BOOLEAN NOT NULL DEFAULT false`), `voided_at` (`TIMESTAMPTZ`), `voided_by` (`UUID`), `void_reason` (`TEXT`), `rebate_of_charge_id` (`UUID` → `folio_charges.id`, `ON DELETE SET NULL`), `is_rebate` (`BOOLEAN NOT NULL DEFAULT false`); partial indexes `folio_charges_void_idx (reservation_id) WHERE is_voided` and `folio_charges_rebate_idx (rebate_of_charge_id) WHERE rebate_of_charge_id IS NOT NULL`. Voided rows stay in the table and are excluded from every balance; rebate rows carry a negative `amount` / `tax_amount`. |
+| `get_guest_latest_signature()` / `void_folio_charge()` / `rebate_folio_charge()` / `segment_allows_zero_rate()` (v1.14.0) | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated`. The first answers the repeater lookup, the middle two perform the audited folio corrections, and `segment_allows_zero_rate(p_property_id, p_segment)` is the single SQL answer to *"may this stay be priced Rp 0?"*. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
 
 ---

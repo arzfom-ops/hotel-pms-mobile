@@ -29,7 +29,7 @@ import { cardClass, inputClass, labelClass, secondaryButton } from "@/components
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
-import { ALL_SEGMENTS, SEGMENT_OPTIONS, activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
+import { resolveMarketSegments, segmentLabel } from "@/lib/segments";
 import {
   NIGHT_AUDIT_MODE_OPTIONS,
   TIMEZONE_OPTIONS,
@@ -38,10 +38,11 @@ import {
 } from "@/lib/timezones";
 import type { ManageableProperty } from "@/lib/properties";
 import type { TeamMember } from "@/lib/team";
-import type { AddonItem, GuestSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
+import type { AddonItem, MarketSegment, MealPlan, RatePlan, Role, SettingsData } from "@/lib/types";
 import { signOut } from "@/app/actions/auth";
 import {
   createAddonItem,
+  createMarketSegment,
   createMealPlan,
   createRatePlan,
   createRole,
@@ -49,6 +50,7 @@ import {
   createRoomType,
   createStaffMember,
   deleteAddonItem,
+  deleteMarketSegment,
   deleteRoom,
   deleteRole,
   regenerateCmApiKey,
@@ -59,12 +61,12 @@ import {
   toggleMealPlan,
   toggleRatePlan,
   updateAddonItem,
+  updateMarketSegment,
   updateMealPlan,
   updateRatePlan,
   updatePropertyProfile,
   updateRole,
   updateRoom,
-  updateSegments,
   updateStaffRole,
   updateTaxConfig,
 } from "@/app/actions/settings";
@@ -888,24 +890,10 @@ function TaxSection({ data, canManage }: { data: SettingsData; canManage: boolea
 }
 
 function SegmentSection({ data, canManage }: { data: SettingsData; canManage: boolean }) {
-  const [active, setActive] = useState<GuestSegment[]>(() => activeSegmentsOf(data.property));
-  const [defaultSegment, setDefaultSegment] = useState<GuestSegment>(() =>
-    defaultSegmentOf(data.property),
-  );
-
-  const orderedActive = ALL_SEGMENTS.filter((segment) => active.includes(segment));
-
-  const toggle = (segment: GuestSegment) => {
-    setActive((current) => {
-      const next = current.includes(segment)
-        ? current.filter((item) => item !== segment)
-        : [...current, segment];
-      const ordered = ALL_SEGMENTS.filter((item) => next.includes(item));
-      if (ordered.length === 0) return current;
-      if (!ordered.includes(defaultSegment)) setDefaultSegment(ordered[0]);
-      return ordered;
-    });
-  };
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<MarketSegment | null>(null);
+  const segments = resolveMarketSegments(data.property, data.marketSegments);
+  const activeCount = segments.filter((segment) => segment.is_active).length;
 
   return (
     <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
@@ -913,63 +901,198 @@ function SegmentSection({ data, canManage }: { data: SettingsData; canManage: bo
         <div className="min-w-0">
           <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">Segmen pasar</h2>
           <p className="mt-1 text-[11px] text-on-surface-variant">
-            Aktifkan segmen yang dipakai properti. Modal reservasi hanya menampilkan segmen aktif dan
-            memilih segmen default secara otomatis.
+            Owner dapat membuat, mengubah, dan menghapus semua segmen. Segmen aktif muncul di modal
+            reservasi; segmen yang masih dipakai reservasi lama tidak dapat dihapus.
           </p>
         </div>
-        <Badge tone="indigo">{orderedActive.length}/7 aktif</Badge>
+        <div className="flex flex-shrink-0 items-center gap-1.5">
+          <Badge tone="indigo">
+            {activeCount}/{segments.length} aktif
+          </Badge>
+          {canManage ? (
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary-container px-2.5 text-label-sm text-on-primary shadow-sm"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      <ActionForm action={updateSegments} submitLabel="Simpan segmen" className="mt-3 space-y-3">
-        <fieldset disabled={!canManage} className="space-y-2 disabled:opacity-70">
-          {SEGMENT_OPTIONS.map((option) => {
-            const checked = active.includes(option.key);
-            return (
-              <label
-                key={option.key}
-                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${
-                  checked
-                    ? "border-primary/40 bg-primary-soft/60"
-                    : "border-surface-container bg-surface-container-lowest"
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  name="activeSegments"
-                  value={option.key}
-                  checked={checked}
-                  onChange={() => toggle(option.key)}
-                  className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-outline-variant text-primary"
-                />
-                <span className="min-w-0">
-                  <span className="flex flex-wrap items-center gap-1.5 text-label-md font-semibold text-on-surface">
-                    {option.label}
-                    {defaultSegment === option.key && checked ? <Badge tone="indigo">Default</Badge> : null}
+      <div className="mt-3 space-y-2">
+        {segments.map((segment) => (
+          <article
+            key={segment.id}
+            className={`rounded-xl border px-3 py-2.5 ${
+              segment.is_active
+                ? "border-primary/40 bg-primary-soft/40"
+                : "border-surface-container bg-surface-container-lowest"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                  {segment.label}
+                  <span className="font-mono text-[10px] font-normal text-on-surface-variant">
+                    {segment.code}
                   </span>
-                  <span className="block text-[10px] text-on-surface-variant">{option.hint}</span>
-                </span>
-              </label>
-            );
-          })}
-          <Field label="Segmen default" hint="Dipakai sebagai pilihan awal di modal reservasi.">
-            <select
-              className={inputClass}
-              name="defaultSegment"
-              value={defaultSegment}
-              onChange={(event) => setDefaultSegment(event.target.value as GuestSegment)}
-            >
-              {orderedActive.map((segment) => (
-                <option key={segment} value={segment}>
-                  {SEGMENT_OPTIONS.find((option) => option.key === segment)?.label ?? segment}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </fieldset>
-      </ActionForm>
+                  {segment.is_default ? <Badge tone="indigo">Default</Badge> : null}
+                  {segment.allow_zero_rate ? <Badge tone="amber">Rp 0</Badge> : null}
+                  {segment.is_active ? null : <Badge tone="slate">Nonaktif</Badge>}
+                </p>
+                <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                  {segment.hint || "Tanpa keterangan."}
+                </p>
+              </div>
+            </div>
+
+            {canManage ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <ActionForm
+                  action={updateMarketSegment}
+                  className="flex-1"
+                  submitLabel={segment.is_active ? "Nonaktifkan" : "Aktifkan"}
+                  pendingLabel="Menyimpan…"
+                  submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
+                    segment.is_active
+                      ? "bg-surface-container-low text-on-surface"
+                      : "bg-tertiary-fixed text-on-tertiary-fixed"
+                  }`}
+                >
+                  <input type="hidden" name="segmentId" value={segment.id} />
+                  <input type="hidden" name="isActive" value={segment.is_active ? "off" : "on"} />
+                </ActionForm>
+                <ActionForm
+                  action={updateMarketSegment}
+                  className="flex-1"
+                  submitLabel={segment.allow_zero_rate ? "Rp 0: ON" : "Rp 0: OFF"}
+                  pendingLabel="Menyimpan…"
+                  submitClassName={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
+                    segment.allow_zero_rate
+                      ? "bg-tertiary-fixed text-on-tertiary-fixed"
+                      : "bg-surface-container-low text-on-surface-variant"
+                  }`}
+                >
+                  <input type="hidden" name="segmentId" value={segment.id} />
+                  <input
+                    type="hidden"
+                    name="allowZeroRate"
+                    value={segment.allow_zero_rate ? "off" : "on"}
+                  />
+                </ActionForm>
+                <button
+                  type="button"
+                  onClick={() => setEditing(segment)}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-surface-container-low px-2 text-[11px] font-semibold text-on-surface"
+                >
+                  <Pencil className="h-3 w-3" /> Edit
+                </button>
+                <ActionForm
+                  action={deleteMarketSegment}
+                  className="flex-1"
+                  submitLabel="Hapus"
+                  pendingLabel="Menghapus…"
+                  submitIcon={<Trash2 className="h-3 w-3" />}
+                  submitClassName="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-error-container px-2 text-[11px] font-semibold text-on-error-container"
+                  confirmMessage={`Hapus segmen ${segment.label}? Segmen yang masih dipakai reservasi akan ditolak.`}
+                >
+                  <input type="hidden" name="segmentId" value={segment.id} />
+                </ActionForm>
+              </div>
+            ) : null}
+          </article>
+        ))}
+      </div>
+
       <p className="mt-2 text-[10px] text-on-surface-variant">
-        Minimal satu segmen harus aktif. Segmen default otomatis ikut aktif.
+        Minimal satu segmen harus aktif. Toggle <strong>Rp 0</strong> mengizinkan tarif kamar
+        Rp 0 (Complimentary / House Use) saat reservasi dibuat.
       </p>
+
+      <BottomSheet
+        open={creating}
+        onClose={() => setCreating(false)}
+        title="Segmen Pasar Baru"
+        subtitle="Kode segmen dipakai di reservasi dan laporan."
+      >
+        <ActionForm
+          action={createMarketSegment}
+          submitLabel="Simpan Segmen"
+          pendingLabel="Menyimpan…"
+          onSuccess={() => setCreating(false)}
+        >
+          <Field label="Nama segmen">
+            <input className={inputClass} name="label" placeholder="Corporate Travel" required />
+          </Field>
+          <Field label="Kode" hint="Huruf besar, angka, garis bawah. Kosongkan untuk dibuat dari nama.">
+            <input className={inputClass} name="code" placeholder="CORPORATE_TRAVEL" />
+          </Field>
+          <Field label="Keterangan">
+            <input className={inputClass} name="hint" placeholder="Rate korporat dengan invoice." />
+          </Field>
+          <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+            <input
+              type="checkbox"
+              name="allowZeroRate"
+              className="h-4 w-4 rounded border-outline-variant text-primary"
+            />
+            Izinkan Tarif Rp 0 (Complimentary / House Use)
+          </label>
+        </ActionForm>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={editing ? `Edit ${editing.label}` : "Edit segmen"}
+        subtitle="Ubah nama, keterangan, dan izin tarif Rp 0."
+      >
+        {editing ? (
+          <ActionForm
+            action={updateMarketSegment}
+            submitLabel="Simpan Perubahan"
+            pendingLabel="Menyimpan…"
+            onSuccess={() => setEditing(null)}
+          >
+            <input type="hidden" name="segmentId" value={editing.id} />
+            <Field label="Nama segmen">
+              <input className={inputClass} name="label" defaultValue={editing.label} required />
+            </Field>
+            <Field label="Keterangan">
+              <input className={inputClass} name="hint" defaultValue={editing.hint ?? ""} />
+            </Field>
+            <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+              <input
+                type="checkbox"
+                name="allowZeroRate"
+                defaultChecked={editing.allow_zero_rate}
+                className="h-4 w-4 rounded border-outline-variant text-primary"
+              />
+              Izinkan Tarif Rp 0 (Complimentary / House Use)
+            </label>
+            <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+              <input
+                type="checkbox"
+                name="isActive"
+                defaultChecked={editing.is_active}
+                className="h-4 w-4 rounded border-outline-variant text-primary"
+              />
+              Aktif di modal reservasi
+            </label>
+            <label className="flex items-center gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+              <input
+                type="checkbox"
+                name="makeDefault"
+                defaultChecked={editing.is_default}
+                className="h-4 w-4 rounded border-outline-variant text-primary"
+              />
+              Jadikan segmen default
+            </label>
+          </ActionForm>
+        ) : null}
+      </BottomSheet>
     </section>
   );
 }
@@ -1349,16 +1472,16 @@ function RatePlanFields({ data, plan }: { data: SettingsData; plan?: RatePlan })
       >
         <select className={inputClass} name="defaultSegment" defaultValue={plan?.default_segment ?? ""}>
           <option value="">Tanpa segmen default</option>
-          {SEGMENT_OPTIONS.filter(
-            (option) =>
-              activeSegmentsOf(data.property).includes(option.key) ||
-              option.key === plan?.default_segment,
-          ).map((option) => (
-            <option key={option.key} value={option.key}>
-              {option.label}
-              {activeSegmentsOf(data.property).includes(option.key) ? "" : " (nonaktif)"}
-            </option>
-          ))}
+          {resolveMarketSegments(data.property, data.marketSegments)
+            .filter(
+              (segment) => segment.is_active || segment.code === plan?.default_segment,
+            )
+            .map((segment) => (
+              <option key={segment.code} value={segment.code}>
+                {segment.label}
+                {segment.is_active ? "" : " (nonaktif)"}
+              </option>
+            ))}
         </select>
       </Field>
     </>
@@ -1416,7 +1539,7 @@ function RatePlanSection({
                     ? data.roomTypes.find((type) => type.id === plan.room_type_id)?.name ?? "Room type"
                     : "Semua kategori kamar"}
                   {plan.default_segment
-                    ? ` • Segmen ${SEGMENT_OPTIONS.find((option) => option.key === plan.default_segment)?.short ?? plan.default_segment}`
+                    ? ` • Segmen ${segmentLabel(plan.default_segment, data.marketSegments)}`
                     : ""}
                 </p>
               </div>
