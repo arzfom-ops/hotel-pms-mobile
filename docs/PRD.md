@@ -133,8 +133,10 @@ available(room) =
   server re-validates dates, room state and overlap before writing.
 - The deposit payment records the chosen method (`CASH` / `QRIS` / `TRANSFER` / `EDC`) so the shift
   blind count sees it; `reservations.deposit_amount` keeps the booking-time snapshot.
-- `segment` drives `source`: `OTA` → `source = 'OTA'` (OTA name required), every other segment →
-  `source = 'WALK_IN'`. Segment replaces the old Walk-in / Direct WA / OTA source picker.
+- `source` and `segment` are independent fields (v1.13.2): the **Sumber Booking** dropdown stores
+  one of the eight standard sources (`WALK_IN` by default) and **Segmen Pasar** stores who the guest
+  is. Choosing `OTA` in the source pre-selects the `OTA` segment and reveals the required
+  **Nama OTA**; another source clears `ota_name`.
 
 #### Today per-tab filters — rules
 
@@ -241,8 +243,8 @@ Reservation Modal rules:
 
 - The segment picker renders only `property.active_segments`, in canonical order.
 - The initial selection is `property.default_segment` (falling back to the first active segment).
-- `segment = 'OTA'` requires `ota_name`; every other segment hides it. `source` remains `'OTA'` for
-  OTA and `'WALK_IN'` otherwise.
+- `source = 'OTA'` requires `ota_name`; every other source hides and clears it. The segment stays a
+  free choice after the source is picked (v1.13.2 removed the old "segment drives source" rule).
 - Existing front-office speed rules are unchanged: `id_number` (KTP) stays **optional** on both
   **Simpan Reservasi** and **Simpan & Check-In ⚡**, and `room_id` stays **optional (Unassigned)**
   for advance bookings.
@@ -1154,7 +1156,7 @@ rate import from the channel manager, no hiding of extra charges on OTA stays (t
 they pay at the hotel), and no change to folio windows, split bill, shift, subscription, or reporting
 math.
 
-### v1.13.1 — Manual vs Auto Night Audit Mode + Indonesian Timezone Selector (WIB/WITA/WIT) (Current Release)
+### v1.13.1 — Manual vs Auto Night Audit Mode + Indonesian Timezone Selector (WIB/WITA/WIT) (Previous Release)
 
 Release v1.13.1 removes the one task that still required a human at midnight. A property can now run
 Night Audit in **two modes**: **`MANUAL`** (unchanged v1.0–v1.13.0 behaviour, staff presses
@@ -1202,6 +1204,46 @@ historical `night_audits` rows (`run_by_label` defaults to `Manual` for all exis
 to `run_night_audit()`, `enforce_posting_date_lock()`, `protect_business_date()`, folio, split bill,
 tax math, subscription billing, or reporting formulas, no channel-manager or API surface change, and no
 change to Demo Mode behaviour.
+
+### v1.13.2 — Standardised Hotel Booking Sources (Current Release)
+
+Release v1.13.2 gives the front desk one vocabulary for **where a booking came from**. Before it,
+`reservations.source` was a three-value enum (`WALK_IN`, `DIRECT_WA`, `OTA`), the arrival card printed a
+hardcoded `Walk-in Lobby` badge, and the **Komposisi Sumber Tamu** report listed raw keys next to OTA
+channel names. Now there are **eight standard hospitality sources**, one shared formatter, and the same
+clean label in the modal, the Today cards, the reservation detail, every guest document, and the report.
+**Market Segment stays independent**: it answers *who the guest is*, the source answers *which door the
+booking came through*. One migration (`0022_booking_sources.sql`), no change to pricing, folio, shift,
+Night Audit, or the v1.13.0 OTA rate confidentiality rules.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 168 | **`reservations.source` → 8 values** | `WALK_IN`, `PHONE_WA`, `EMAIL`, `WEBSITE`, `SOCIAL_MEDIA`, `SALES`, `TRAVEL_AGENT`, `OTA`. The column leaves the `public.booking_source` enum and becomes `text not null default 'WALK_IN'` guarded by `reservations_source_check`, so the vocabulary can grow without an enum migration. |
+| 169 | **Legacy keys normalised** | `DIRECT_WA` (the v1.0–v1.13.1 WhatsApp/phone key) becomes `PHONE_WA`; stray aliases (`WA`, `WHATSAPP`, `PHONE`, `CHANNEL`, `AGENT`, `SOCIAL`, `WEB`, `DIRECT`, …) are mapped onto the closest new source, and values are upper-cased/trimmed. Existing `WALK_IN` and `OTA` rows stay 100% valid. |
+| 170 | **Idempotent, data-safe migration** | `0022` drops any previous `reservations_source_check`, converts the column to `text` only when it is still an enum, normalises legacy rows, then installs the constraint. Installation is skipped with a `raise notice` if an unknown source value survives — the same guard pattern as `0021` — so one odd legacy row can never fail the migration. Re-runnable, ends with `notify pgrst, 'reload schema';`. |
+| 171 | **`src/lib/booking-sources.ts`** | Single source of truth: `BOOKING_SOURCES` (key + label + hint), `ALL_BOOKING_SOURCES`, `DEFAULT_BOOKING_SOURCE`, `OTA_PRESETS` (`Tiket.com`, `Traveloka`, `Agoda`, `Booking.com`, `Airbnb`, `Expedia`, `Trip.com`, `Pegipegi`), `isBookingSource()`, and `formatBookingSource(source, otaName)`. `OTA` renders the channel name (falling back to `OTA`); every other key renders its label, so `WALK_IN` / `PHONE_WA` never reach the UI. |
+| 172 | **Sumber Booking in the reservation modal** | New dropdown with all eight options, default `Walk-In`, placed under **Segmen Pasar**. Selecting `OTA` reveals **Nama OTA** (required, with quick-pick suggestions) and auto-switches the segment to `OTA`; the segment stays editable, and switching to any other source clears the OTA name. `createBooking` validates with `isBookingSource()` and persists `source` + `ota_name`. |
+| 173 | **Sumber Booking in Edit Reservasi** | The same selector loads the stored value, is persisted by `updateReservation`, and `source` / `ota_name` diffs are written to `reservation_change_logs`. OTA validation now follows the **source** (not the segment), mirroring the modal. |
+| 174 | **Today cards & reservation detail** | `SourceBadge` renders `formatBookingSource()`, so arrivals show `Walk-In`, `Phone / WA`, `Direct Website`, `Sales`, `Travel Agent`, or the channel name. The hardcoded `Walk-in Lobby` badge is removed and the Today channel legend counts the three busiest sources of the day. |
+| 175 | **Guest documents** | Registration Card, Reservation Confirmation (PDF) and the folio's **Informasi Reservasi** block print the same label instead of `source.replaceAll("_", " ")`. OTA rate masking (v1.13.0) is untouched. |
+| 176 | **Reports → Komposisi Sumber Tamu** | `buildReport("occupancy")` groups by formatted label — OTA split per channel, other sources grouped per label — with columns **Sumber Booking • Reservasi • Room nights • Revenue**, sorted by revenue. The occupancy *Reservation detail* and revenue *Room Revenue Breakdown* tables use the same column vocabulary. |
+| 177 | **Demo Mode intact** | Demo data seeds all eight sources (including a `Sales`, a `Travel Agent`, a `Direct Website`, a `Social Media` and an `Email` booking) and stays read-only; no RPC, server action, or Supabase write runs in demo. |
+| 178 | **Channel manager unchanged** | `cm_ingest_booking()` still writes `source = 'OTA'` with `ota_name` from the webhook payload, so ingested OTA bookings immediately show the correct channel label. |
+
+Implementation lives in `supabase/migrations/0022_booking_sources.sql`, `src/lib/booking-sources.ts`,
+`src/lib/types.ts` (`BookingSource`), `src/lib/selectors.ts` (`buildReport`), `src/lib/demo-data.ts`,
+`src/components/ui/badge.tsx` (`SourceBadge`), `src/components/reservations/reservation-modal.tsx`,
+`src/components/reservations/edit-reservation-sheet.tsx`, `src/app/actions/bookings.ts`
+(`createBooking`), `src/app/actions/reservation-admin.ts` (`updateReservation`),
+`src/app/(app)/dashboard/dashboard-client.tsx`, `src/app/(app)/reservations/[id]/folio-client.tsx`,
+`src/app/(app)/reservations/[id]/registration-card-sheet.tsx`,
+`src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`.
+
+**Non-goals for v1.13.2**: no per-property custom source list (the eight are fixed by the check
+constraint), no source-level revenue sharing or commission tracking, no automatic source detection from
+the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no renaming or merging of
+`market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
+Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
 ---
 

@@ -1,6 +1,7 @@
 import { addDays, detectShiftType, eachDate, formatIDR, formatNumber, localDateOf, nightsBetween, todayInTz } from "./format";
 import { sum, taxBreakdown } from "./charges";
 import { balanceDueOf, chargesTotalOfRows, creditTotals as creditTotalsOf, type CreditTotals } from "./folio";
+import { formatBookingSource } from "./booking-sources";
 import { segmentLabel } from "./segments";
 import { buildShiftCashReference } from "./shift";
 import { nightAuditModeOf } from "./timezones";
@@ -832,10 +833,13 @@ export function buildReport(
         };
       });
 
-    const bySource = new Map<string, { nights: number; revenue: number }>();
+    // "Komposisi Sumber Tamu" — OTA revenue is split per channel name, every
+    // other source groups under its formatted label (never the raw key).
+    const bySource = new Map<string, { reservations: number; nights: number; revenue: number }>();
     for (const reservation of reservations) {
-      const key = reservation.source === "OTA" ? reservation.ota_name ?? "OTA" : reservation.source;
-      const entry = bySource.get(key) ?? { nights: 0, revenue: 0 };
+      const key = formatBookingSource(reservation.source, reservation.ota_name);
+      const entry = bySource.get(key) ?? { reservations: 0, nights: 0, revenue: 0 };
+      entry.reservations += 1;
       entry.nights += nightsInRange(reservation.check_in, reservation.check_out, from, to);
       entry.revenue += roomRevenueOf(reservation);
       bySource.set(key, entry);
@@ -854,15 +858,20 @@ export function buildReport(
       ],
       tables: [
         {
-          title: "Source breakdown",
-          columns: ["Source", "Room nights", "Revenue"],
+          title: "Komposisi Sumber Tamu",
+          columns: ["Sumber Booking", "Reservasi", "Room nights", "Revenue"],
           rows: [...bySource.entries()]
             .sort((a, b) => b[1].revenue - a[1].revenue)
-            .map(([source, entry]) => [source, formatNumber(entry.nights), formatIDR(entry.revenue)]),
+            .map(([source, entry]) => [
+              source,
+              formatNumber(entry.reservations),
+              formatNumber(entry.nights),
+              formatIDR(entry.revenue),
+            ]),
         },
         {
           title: "Reservation detail",
-          columns: ["Code", "Guest", "Segment", "Rate Plan", "OTA", "Room", "Nights", "Total"],
+          columns: ["Code", "Guest", "Segment", "Rate Plan", "Sumber Booking", "Room", "Nights", "Total"],
           rows: reservations
             .slice(0, 40)
             .map((reservation) => [
@@ -870,7 +879,7 @@ export function buildReport(
               guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
               segmentLabel(reservation.segment ?? "WALK_IN"),
               reservation.rate_plan_code ?? "—",
-              reservation.ota_name ?? "—",
+              formatBookingSource(reservation.source, reservation.ota_name),
               roomOf(dataset, reservation.room_id)?.room_number ?? "—",
               formatNumber(nightsInRange(reservation.check_in, reservation.check_out, from, to)),
               formatIDR(reservation.total_amount),
@@ -986,7 +995,7 @@ export function buildReport(
             "Guest",
             "Segment",
             "Rate Plan",
-            "OTA",
+            "Sumber Booking",
             "meal_plan_code",
             "breakfast_pax",
             "breakfast_allocation",
@@ -998,7 +1007,7 @@ export function buildReport(
             guestOf(dataset, reservation.guest_id)?.full_name ?? "Guest",
             segmentLabel(reservation.segment ?? "WALK_IN"),
             reservation.rate_plan_code ?? "—",
-            reservation.ota_name ?? "—",
+            formatBookingSource(reservation.source, reservation.ota_name),
             reservation.meal_plan_code || "RO",
             reservation.breakfast_pax ?? 0,
             formatIDR(reservation.breakfast_allocation ?? 0),

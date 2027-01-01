@@ -9,8 +9,13 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.13.1**. Migrasi terakhir: `supabase/migrations/0021_auto_night_audit_and_timezone.sql`.
-Release v1.13.1 menambahkan **Mode Night Audit Manual vs Otomatis** dan **pemilih zona waktu
+Versi aplikasi: **v1.13.2**. Migrasi terakhir: `supabase/migrations/0022_booking_sources.sql`.
+Release v1.13.2 menyeragamkan **Sumber Booking** menjadi delapan sumber standar industri perhotelan —
+`Walk-In`, `Phone / WA`, `Email`, `Direct Website`, `Social Media`, `Sales`, `Travel Agent`, dan `OTA`
+(nama channel seperti `Tiket.com` atau `Traveloka`). Front office memilih sumber di modal Reservasi
+Baru maupun Edit Reservasi, dan semua label di Today, detail reservasi, dokumen tamu, serta laporan
+**Komposisi Sumber Tamu** memakai kalimat bersih yang sama — kunci mentah seperti `WALK_IN` atau
+`PHONE_WA` tidak pernah tampil ke pengguna. Release v1.13.1 menambahkan **Mode Night Audit Manual vs Otomatis** dan **pemilih zona waktu
 Indonesia (WIB / WITA / WIT)**. Hotel yang memilih **Otomatis** tidak perlu lagi menutup buku
 manual: begitu jam 00:00 lokal properti lewat, tanggal buku maju sendiri — shift kasir yang masih
 terbuka dan tamu yang belum check-in **dibiarkan** untuk staf pagi. Release v1.13.0 menyelesaikan
@@ -42,6 +47,7 @@ v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputu
 | 9 | Menu Profil Header: Edit Nama, Ubah Password & Keluar (v1.12.2) | avatar kanan atas header (mobile & desktop) | `staff`, `property_memberships`, `auth.users` (Supabase Auth) |
 | 10 | Harga per Malam, Konfirmasi Reservasi (PDF) & Kerahasiaan Tarif OTA (v1.13) | modal Reservasi Baru & Edit Reservasi, `/reservations/[id]` (Konfirmasi, Reg. Card, Print Bill, Kirim Bill WA) | `reservations.nightly_rates`, `reservations.room_rate`, `reservations.room_total` |
 | 11 | Mode Night Audit Manual vs Otomatis & Zona Waktu WIB/WITA/WIT (v1.13.1) | `/register`, `/admin` (+ Tambah Hotel Partner), `/settings` → Profil properti, `/finance` tab Night Audit | `properties.night_audit_mode`, `properties.timezone`, `night_audits.run_by_label` |
+| 12 | Sumber Booking Terstandar — 8 sumber + label seragam (v1.13.2) | modal Reservasi Baru & Edit Reservasi, `/dashboard` (Today cards), `/reservations/[id]`, `/reports` → **Komposisi Sumber Tamu** | `reservations.source`, `reservations.ota_name` |
 
 Aturan besar yang selalu berlaku:
 
@@ -277,6 +283,81 @@ reservations (code, guest_id, room_id, room_type_id, rate_plan_id, meal_plan_id,
   check-in yang sama.
 - Laporan Housekeeping dan Occupancy memakai status reservasi, bukan status tanda tangan; tanda
   tangan adalah kontrol kepatuhan, bukan metrik operasional harian.
+
+### 2.6 Sumber Booking Terstandar (v1.13.2)
+
+**Sumber Booking** menjawab satu pertanyaan: *booking ini masuk lewat pintu mana?* Ia berbeda dari
+**Market Segment** (siapa tamunya: corporate, government, VIP, …). Sumber dipakai untuk mengukur
+efektivitas channel penjualan; segmen dipakai untuk strategi harga. Keduanya disimpan terpisah di
+`reservations.source` dan `reservations.segment`.
+
+**a. Delapan sumber resmi**
+
+| Kunci | Label di layar | Kapan dipakai |
+| --- | --- | --- |
+| `WALK_IN` | `Walk-In` | Tamu datang langsung ke front desk. **Default** modal reservasi. |
+| `PHONE_WA` | `Phone / WA` | Booking lewat telepon atau WhatsApp (menggantikan `DIRECT_WA` v1.0–v1.13.1). |
+| `EMAIL` | `Email` | Permintaan booking lewat email. |
+| `WEBSITE` | `Direct Website` | Booking engine / form di website hotel. |
+| `SOCIAL_MEDIA` | `Social Media` | Instagram, Facebook, TikTok, atau DM sosial. |
+| `SALES` | `Sales` | Dibawa tim sales ke perusahaan atau instansi. |
+| `TRAVEL_AGENT` | `Travel Agent` | Biro perjalanan / tour leader offline. |
+| `OTA` | Nama OTA, misal `Tiket.com`, `Traveloka` | Channel online. Bila nama OTA kosong, label jatuh ke `OTA`. |
+
+**b. Satu sumber kebenaran di kode**
+
+`src/lib/booking-sources.ts` menyimpan daftar di atas (`BOOKING_SOURCES`, `ALL_BOOKING_SOURCES`,
+`DEFAULT_BOOKING_SOURCE`, `OTA_PRESETS`) beserta:
+
+- `formatBookingSource(source, otaName)` — satu-satunya fungsi yang boleh mengubah
+  `reservations.source` menjadi teks. Untuk `OTA` ia mengembalikan `otaName` bila ada; nilai tak
+  dikenal dari build lama tetap dirapikan menjadi Title Case, jadi kunci mentah tidak pernah bocor.
+- `isBookingSource(value)` — guard untuk server action, sehingga nilai aneh dari form jatuh ke
+  `WALK_IN`, bukan error.
+
+**c. Alur UX**
+
+1. **Modal Reservasi Baru** — field **Sumber Booking** (dropdown 8 opsi) berada tepat di bawah
+   **Segmen Pasar** dan default `Walk-In`. Memilih `OTA` memunculkan field **Nama OTA** (dengan
+   saran `Tiket.com`, `Traveloka`, `Agoda`, `Booking.com`, `Airbnb`, `Expedia`, `Trip.com`,
+   `Pegipegi`) dan otomatis memindahkan Segmen ke `OTA`; segmen tetap bisa diubah manual, dan
+   memilih sumber lain mengosongkan nama OTA.
+2. **Edit Reservasi** — field yang sama muncul dengan nilai tersimpan, ikut terkirim ke
+   `updateReservation`, dan perubahan `source` / `ota_name` tercatat di `reservation_change_logs`.
+3. **Today & detail reservasi** — badge sumber pada kartu arrival memakai label bersih
+   (`Walk-In`, `Phone / WA`, `Direct Website`, `Sales`, `Travel Agent`, atau nama OTA). Tag
+   hardcoded `Walk-in Lobby` / `WALK-IN` sudah dihapus. Legenda channel di header Today kini
+   menghitung tiga sumber terbanyak dari data hari itu.
+4. **Dokumen tamu** — Registration Card, Konfirmasi Reservasi, dan detail folio memakai label yang
+   sama lewat `formatBookingSource`.
+5. **Reports → Komposisi Sumber Tamu** — baris dikelompokkan per label: OTA dipecah per nama
+   channel, sumber lain per label. Kolomnya **Sumber Booking • Reservasi • Room nights • Revenue**,
+   diurutkan dari revenue terbesar.
+
+**d. Relasi data & migrasi**
+
+- `supabase/migrations/0022_booking_sources.sql` mengubah kolom `reservations.source` dari
+  enum `public.booking_source` menjadi `text` dengan constraint `reservations_source_check`
+  berisi 8 nilai di atas. Nilai lama `DIRECT_WA` dinormalkan menjadi `PHONE_WA`, sehingga baris
+  `WALK_IN` dan `OTA` yang sudah ada tetap valid.
+- Migrasi bersifat **idempoten**: constraint lama dihapus lebih dulu, konversi tipe hanya jalan bila
+  kolomnya masih enum, dan pemasangan constraint dilewati (dengan `raise notice`) bila masih ada
+  nilai sumber tak dikenal — pola aman yang sama dengan migrasi `0021`.
+- Enum `public.booking_source` tidak dihapus; label barunya ditambahkan (`add value if not exists`)
+  agar klien lama yang masih memakai tipe tersebut tidak rusak. Migrasi ditutup
+  `notify pgrst, 'reload schema';`.
+- Kolom `ota_name` tetap jadi tempat nama channel. `ota_name` hanya disimpan saat sumber `OTA` dan
+  dikosongkan untuk sumber lain, aturan yang sama dengan v1.13.0 sehingga kerahasiaan tarif OTA
+  (`src/lib/ota.ts`) tidak berubah.
+
+**e. Pengaruh ke Sistem & Laporan**
+
+- **Tidak ada** perubahan pada perhitungan tarif, service charge, PB1, folio, shift, Night Audit,
+  `run_night_audit()`, atau kerahasiaan tarif OTA v1.13.0.
+- Channel manager (`cm_ingest_booking()`) tetap menulis `source = 'OTA'` dengan `ota_name` dari
+  payload, jadi booking OTA hasil webhook langsung punya label yang benar.
+- **Demo Mode** tetap read-only; dataset seed kini memakai kedelapan sumber, termasuk satu booking
+  `Travel Agent` dan satu `Direct Website`, supaya laporan bisa dicoba tanpa Supabase.
 
 ---
 
@@ -1361,7 +1442,8 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0021_auto_night_audit_and_timezone.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0022_booking_sources.sql` |
+| Sumber booking terstandar (v1.13.2) | `src/lib/booking-sources.ts` (`BOOKING_SOURCES`, `formatBookingSource`, `OTA_PRESETS`), migrasi `0022_booking_sources.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
 | Daftar tim properti aktif | `src/lib/team.ts` (`getPropertyTeam`) |

@@ -17,8 +17,17 @@ import {
 } from "@/lib/nightly";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, segmentLabel } from "@/lib/segments";
+import { BOOKING_SOURCES, OTA_PRESETS, bookingSourceOption } from "@/lib/booking-sources";
 import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
-import type { FolioData, GuestSegment, MealPlan, RatePlan, Room, RoomType } from "@/lib/types";
+import type {
+  BookingSource,
+  FolioData,
+  GuestSegment,
+  MealPlan,
+  RatePlan,
+  Room,
+  RoomType,
+} from "@/lib/types";
 import { searchGuests } from "@/app/actions/bookings";
 import { updateReservation } from "@/app/actions/reservation-admin";
 
@@ -65,6 +74,7 @@ export function EditReservationSheet({
   const [roomRate, setRoomRate] = useState(String(reservation.room_rate));
   const [nightlyValues, setNightlyValues] = useState<Record<string, string>>({});
   const [segment, setSegment] = useState<GuestSegment>(reservation.segment);
+  const [source, setSource] = useState<BookingSource>(reservation.source);
   const [otaName, setOtaName] = useState(reservation.ota_name ?? "");
   const [guaranteeType, setGuaranteeType] = useState(reservation.guarantee_type);
   const [adults, setAdults] = useState(String(reservation.adults));
@@ -95,6 +105,7 @@ export function EditReservationSheet({
       ),
     );
     setSegment(reservation.segment);
+    setSource(reservation.source);
     setOtaName(reservation.ota_name ?? "");
     setGuaranteeType(reservation.guarantee_type);
     setAdults(String(reservation.adults));
@@ -190,6 +201,15 @@ export function EditReservationSheet({
     setRoomRate(String(applyRatePlanModifier(selectedRoomType?.base_rate ?? 0, plan)));
     const suggested = ratePlanSegment(plan, activeSegments);
     if (suggested) setSegment(suggested);
+  };
+
+  const changeSource = (nextSource: BookingSource) => {
+    setSource(nextSource);
+    if (nextSource === "OTA") {
+      if (activeSegments.includes("OTA")) setSegment("OTA");
+      return;
+    }
+    setOtaName("");
   };
 
   const changeMealPlan = (value: string) => {
@@ -540,15 +560,36 @@ export function EditReservationSheet({
           ) : null}
         </div>
 
-        {segment === "OTA" ? (
-          <Field label="Nama OTA">
+        <Field label="Sumber Booking" hint={bookingSourceOption(source).hint}>
+          <select
+            className={inputClass}
+            name="source"
+            value={source}
+            onChange={(event) => changeSource(event.target.value as BookingSource)}
+          >
+            {BOOKING_SOURCES.map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        {source === "OTA" ? (
+          <Field label="Nama OTA" hint="Channel yang menagih tamu (OTA Collect).">
             <input
               className={inputClass}
               name="otaName"
               value={otaName}
               onChange={(event) => setOtaName(event.target.value)}
               placeholder="Traveloka, Agoda, Booking.com…"
+              list="edit-ota-name-options"
             />
+            <datalist id="edit-ota-name-options">
+              {OTA_PRESETS.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
           </Field>
         ) : null}
 

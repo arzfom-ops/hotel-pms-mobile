@@ -10,8 +10,10 @@ import {
   parseNightlyRatesPayload,
   resolveNightlyPricing,
 } from "@/lib/nightly";
+import { isBookingSource } from "@/lib/booking-sources";
 import { isGuestSegment } from "@/lib/segments";
 import type {
+  BookingSource,
   ChangeDiff,
   GuestSegment,
   GuestTitle,
@@ -205,6 +207,8 @@ export async function updateReservation(
   );
   const segmentInput = readText(formData, "segment") as GuestSegment;
   const segment = isGuestSegment(segmentInput) ? segmentInput : reservation.segment;
+  const sourceInput = readText(formData, "source");
+  const source: BookingSource = isBookingSource(sourceInput) ? sourceInput : reservation.source;
   const otaName = readText(formData, "otaName");
   const guaranteeInput = readText(formData, "guaranteeType") as GuaranteeType;
   const guaranteeType = GUARANTEE_TYPES.includes(guaranteeInput)
@@ -228,8 +232,8 @@ export async function updateReservation(
   if (submittedRate <= 0) {
     return { ok: false, message: "Tarif per malam harus lebih dari nol." };
   }
-  if (segment === "OTA" && !otaName && !reservation.ota_name) {
-    return { ok: false, message: "Nama OTA wajib diisi untuk segmen OTA." };
+  if (source === "OTA" && !otaName && !reservation.ota_name) {
+    return { ok: false, message: "Nama OTA wajib diisi untuk sumber booking OTA." };
   }
 
   const nights = nightsBetween(checkIn, checkOut);
@@ -436,7 +440,7 @@ export async function updateReservation(
       : 0;
 
   const nextRoomId = roomIdInput || null;
-  const nextOtaName = segment === "OTA" ? otaName || reservation.ota_name : null;
+  const nextOtaName = source === "OTA" ? otaName || reservation.ota_name : null;
 
   const changes: ChangeDiff = {};
   pushChange(changes, "check_in", reservation.check_in, checkIn);
@@ -457,6 +461,7 @@ export async function updateReservation(
   pushChange(changes, "breakfast_pax", reservation.breakfast_pax, effectiveBreakfastPax);
   pushChange(changes, "breakfast_allocation", Number(reservation.breakfast_allocation), breakfastAllocation);
   pushChange(changes, "segment", reservation.segment, segment);
+  pushChange(changes, "source", reservation.source, source);
   pushChange(changes, "ota_name", reservation.ota_name, nextOtaName);
   pushChange(changes, "guarantee_type", reservation.guarantee_type, guaranteeType);
   pushChange(changes, "adults", reservation.adults, adults);
@@ -525,6 +530,7 @@ export async function updateReservation(
       adults,
       children,
       segment,
+      source,
       ota_name: nextOtaName,
       guarantee_type: guaranteeType,
       room_rate: roomRate,

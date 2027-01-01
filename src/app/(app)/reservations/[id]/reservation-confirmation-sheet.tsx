@@ -5,6 +5,7 @@ import { FileText, Printer, X } from "lucide-react";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { hasVaryingNightlyRates, nightlyBreakdown } from "@/lib/nightly";
 import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
+import { formatBookingSource } from "@/lib/booking-sources";
 import { segmentLabel } from "@/lib/segments";
 import type { FolioData, ReservationStatus } from "@/lib/types";
 
@@ -97,7 +98,10 @@ function ReservationConfirmationDocument({ folio }: { folio: FolioData }) {
           <Row label="Booking Code" value={reservation.code} />
           <Row label="Status" value={STATUS_LABEL[reservation.status]} />
           <Row label="Jaminan" value={GUARANTEE_LABEL[reservation.guarantee_type]} />
-          <Row label="Segmen / Sumber" value={`${segmentLabel(reservation.segment)} • ${reservation.ota_name ?? reservation.source.replaceAll("_", " ")}`} />
+          <Row
+            label="Segmen / Sumber"
+            value={`${segmentLabel(reservation.segment)} • ${formatBookingSource(reservation.source, reservation.ota_name)}`}
+          />
         </dl>
       </section>
 
