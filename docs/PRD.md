@@ -1103,7 +1103,7 @@ no per-branch display names (one name for all branches), no password history, st
 rotation, and no change to roles, permissions, `current_property_id()`, folio, shift, Night Audit,
 subscription, or reporting.
 
-### v1.13.0 — Reservation Confirmation PDF, `Kirim Bill (WA)` Rename, Per-Night Rate Override & OTA Rate Confidentiality (Current Release)
+### v1.13.0 — Reservation Confirmation PDF, `Kirim Bill (WA)` Rename, Per-Night Rate Override & OTA Rate Confidentiality (Previous Release)
 
 Release v1.13.0 fixes three front-desk frictions in one drop. A stay can now be **priced per night**
 (weekday vs weekend, a discounted mid-week night, a corporate slab) without splitting the reservation;
@@ -1153,6 +1153,55 @@ browser Print → Save as PDF), no email/WhatsApp API integration (still a `wa.m
 rate import from the channel manager, no hiding of extra charges on OTA stays (the guest must see what
 they pay at the hotel), and no change to folio windows, split bill, shift, subscription, or reporting
 math.
+
+### v1.13.1 — Manual vs Auto Night Audit Mode + Indonesian Timezone Selector (WIB/WITA/WIT) (Current Release)
+
+Release v1.13.1 removes the one task that still required a human at midnight. A property can now run
+Night Audit in **two modes**: **`MANUAL`** (unchanged v1.0–v1.13.0 behaviour, staff presses
+`Jalankan Night Audit`) or **`AUTO`**, where the business date rolls itself forward right after
+**00:00 in the hotel's own timezone** — without closing an open cashier shift and without marking
+un-checked-in `CONFIRMED` arrivals as no-shows, so the morning team still finds both where they left
+them. In the same drop, every property is created with one of Indonesia's three real timezones
+(**WIB / WITA / WIT**) instead of a hardcoded Jakarta clock. One migration
+(`0021_auto_night_audit_and_timezone.sql`), no change to the manual audit math, revenue reporting, or
+**Demo Mode** (which stays `MANUAL` and read-only).
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 154 | **`properties.night_audit_mode`** | `text not null default 'MANUAL'` plus check constraint `night_audit_mode in ('MANUAL', 'AUTO')`. Existing properties keep the historical manual behaviour on upgrade. |
+| 155 | **`properties.timezone` for Indonesia** | Default `'Asia/Jakarta'`; the three supported zones are `Asia/Jakarta` (WIB), `Asia/Makassar` (WITA) and `Asia/Jayapura` (WIT). A `properties_timezone_check` constraint is installed **only when** every existing row is already inside that set, so a legacy zone can never break the migration. |
+| 156 | **`night_audits.run_by_label`** | `text not null default 'Manual'`; automated rows store **`Auto System`**, so the history list and any export can tell a system rollover from a staff audit. `run_night_audit()` is untouched and keeps writing the default. |
+| 157 | **RPC `run_auto_night_audit_for_property(p_property_id uuid)`** | `security definer`, `set search_path = public`. Runs only when `night_audit_mode = 'AUTO'` **and** `subscription_status in ('TRIAL','ACTIVE')`, takes `pg_advisory_xact_lock()` on the property hash **and** locks the `properties` row, then loops `while current_business_date < (now() at time zone timezone)::date` — one day per iteration (max 60 days per call as a runaway guard). Each iteration posts the room nights, snapshots the Manager Flash Report values and advances `current_business_date + 1`. |
+| 158 | **Auto rollover never blocks on the morning** | Open cashier shifts are neither closed nor waited for, and `CONFIRMED` arrivals for the closed day are **left as `CONFIRMED`** (the manual audit marks them `NO_SHOW`) so Front Office decides check-in vs no-show with the guest in front of them. |
+| 159 | **RPC `run_due_auto_night_audits()`** | `security definer`; sweeps every `AUTO` property where `(now() at time zone timezone)::date > current_business_date` and calls the per-property RPC. Each property runs in its own sub-block, so one failure never aborts the sweep. |
+| 160 | **RPC `ensure_auto_night_audit()`** | `security definer`, granted to `authenticated`; resolves `current_property_id()` and calls the per-property RPC. This is the **auto-catch-up** used by the partner app, so a hotel whose cron never fired still starts the day correctly the moment staff open the app. |
+| 161 | **Guarded `pg_cron` schedule** | `'5 * * * *'` (every hour at minute 05) covers WIT, WITA and WIB midnights within one hour. The whole block sits in `do $$ … exception when others then … end $$;`, so the migration succeeds on a Supabase project where `pg_cron` is not enabled. Migration ends with `notify pgrst, 'reload schema';`. |
+| 162 | **Onboarding + `/admin` pick the schedule** | Self-registration (`/register`) and **`/admin` → `+ Tambah Hotel Partner`** gain **Zona Waktu** (`WIB — Waktu Indonesia Barat (Asia/Jakarta)` default, `WITA — Waktu Indonesia Tengah (Asia/Makassar)`, `WIT — Waktu Indonesia Timur (Asia/Jayapura)`) and **Mode Night Audit** (`Manual` / `Otomatis (00:00 Lokal)`), each with a one-line helper explaining that open shifts and un-checked-in guests are left for the morning team. |
+| 163 | **`bootstrap_property(…, p_timezone, p_night_audit_mode)` and `admin_provision_property(…, p_timezone, p_night_audit_mode)`** | Both default to `'Asia/Jakarta'` / `'MANUAL'`, so every existing caller keeps working. Values are validated (`INVALID_TIMEZONE`, `INVALID_NIGHT_AUDIT_MODE`) and `current_business_date` is initialised as `(now() at time zone v_timezone)::date`. Old signatures are dropped first, exactly like `0016`, so named-argument PostgREST calls stay unambiguous. |
+| 164 | **Settings → Profil properti** | Owners (`settings.manage`) can now view **and** update **Zona waktu** and **Mode Night Audit**, with the helper note about `AUTO`. Only a changed value is written, and `current_business_date` stays read-only behind `protect_business_date()`. |
+| 165 | **Auto-catch-up in the app loader** | `src/app/(app)/layout.tsx` calls `ensureAutoNightAudit(viewer)` before any business-date-dependent data is read, only when **not** in Demo Mode and the active property is `AUTO`. The RPC result patches the per-request viewer, so the header badge and every page render the synced date; an RPC error (pre-0021 database) is ignored and never blocks the app. |
+| 166 | **Night Audit screen indicator** | The Night Audit tab shows a subtle badge `Night Audit: Otomatis (WIB)` / `Night Audit: Manual` (zone from the property timezone) and the history list renders `Auto System` vs `Manual` instead of a generic "Selesai". |
+| 167 | **Demo Mode intact** | The seeded workspace stays `MANUAL`, read-only, with `run_by_label: "Manual"`; the AUTO badge and `Auto System` rows can be previewed by switching the property mode, but demo data never calls the RPC. |
+
+Implementation lives in `supabase/migrations/0021_auto_night_audit_and_timezone.sql`,
+`src/lib/timezones.ts` (`TIMEZONE_OPTIONS`, `NIGHT_AUDIT_MODE_OPTIONS`, `isIndonesianTimezone`,
+`isNightAuditMode`, `nightAuditModeOf`, `nightAuditModeLabel`), `src/lib/night-audit.ts`
+(`ensureAutoNightAudit`), `src/lib/types.ts` (`NightAuditMode`, `IndonesianTimezone`,
+`Property.night_audit_mode`, `FinanceData.nightAuditMode`, `NightAudit.run_by_label`),
+`src/lib/auth.ts`, `src/lib/selectors.ts` (`buildFinance`), `src/lib/demo-data.ts`,
+`src/app/(app)/layout.tsx`, `src/app/(app)/finance/night-audit-panel.tsx`,
+`src/app/(app)/settings/settings-client.tsx`, `src/app/actions/settings.ts` (`updatePropertyProfile`),
+`src/app/actions/auth.ts` (`signUp`), `src/app/actions/platform.ts` (`adminProvisionProperty`),
+`src/components/auth/register-form.tsx`, `src/app/admin/admin-client.tsx`.
+
+**Non-goals for v1.13.1**: no arbitrary IANA timezone input (Indonesia's three zones only, enforced
+by RPC validation and a data-safe constraint), no per-branch different timezone within one property,
+no forced shift close before the automatic rollover (open shifts simply stay open), no automatic
+no-show marking in `AUTO` mode (deliberate: it is a Front Office decision), no retroactive rewrite of
+historical `night_audits` rows (`run_by_label` defaults to `Manual` for all existing rows), no change
+to `run_night_audit()`, `enforce_posting_date_lock()`, `protect_business_date()`, folio, split bill,
+tax math, subscription billing, or reporting formulas, no channel-manager or API surface change, and no
+change to Demo Mode behaviour.
 
 ---
 
@@ -1334,6 +1383,11 @@ GCF search ──▶ guest_id (auto-fill + blacklist warning)
    `business_date` is earlier than the new business date.
 6. Staff share the result with **Salin Ringkasan WA** or **Export PDF**. Past audits stay available
    in the history list.
+
+With **`night_audit_mode = 'AUTO'`** (v1.13.1) steps 2–4 happen without staff: the cron tick (or the
+first app open after midnight, via `ensure_auto_night_audit()`) posts the room nights, snapshots the
+report and advances the date at the hotel's local midnight, stamping `night_audits.run_by_label =
+'Auto System'`. Pending arrivals stay `CONFIRMED` and open shifts stay open for the morning team.
 
 Same-day check-out before Night Audit: the folio shows **Posting 1 Malam & Check-Out**, which posts
 the current night once and completes check-out when the balance is zero. Extending or shortening a

@@ -5,6 +5,12 @@ import { revalidatePath } from "next/cache";
 import { getViewer } from "@/lib/auth";
 import { recommendPlanForRooms } from "@/lib/billing";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import {
+  DEFAULT_NIGHT_AUDIT_MODE,
+  DEFAULT_TIMEZONE,
+  isIndonesianTimezone,
+  isNightAuditMode,
+} from "@/lib/timezones";
 import { readNumber, readText, type ActionState } from "./_context";
 
 const NOT_CONFIGURED =
@@ -17,6 +23,8 @@ interface BootstrapInput {
   city?: string;
   plan?: string;
   extraRooms?: number;
+  timezone?: string;
+  nightAuditMode?: string;
 }
 
 async function bootstrap(
@@ -30,6 +38,8 @@ async function bootstrap(
     p_city: input.city ?? null,
     p_plan: input.plan ?? "STARTER",
     p_extra_rooms: input.extraRooms ?? 0,
+    p_timezone: input.timezone ?? DEFAULT_TIMEZONE,
+    p_night_audit_mode: input.nightAuditMode ?? DEFAULT_NIGHT_AUDIT_MODE,
   });
   if (error) throw new Error(error.message);
 }
@@ -67,6 +77,8 @@ export async function signIn(_prev: ActionState, formData: FormData): Promise<Ac
         city: meta.property_city ? String(meta.property_city) : undefined,
         plan: meta.plan ? String(meta.plan) : undefined,
         extraRooms: Number(meta.extra_rooms ?? 0) || 0,
+        timezone: meta.timezone ? String(meta.timezone) : undefined,
+        nightAuditMode: meta.night_audit_mode ? String(meta.night_audit_mode) : undefined,
       });
     } catch (bootstrapError) {
       return {
@@ -92,6 +104,8 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
   const email = readText(formData, "email");
   const password = readText(formData, "password");
   const roomCount = Math.round(readNumber(formData, "roomCount", 10));
+  const timezone = readText(formData, "timezone") || DEFAULT_TIMEZONE;
+  const nightAuditMode = (readText(formData, "nightAuditMode") || DEFAULT_NIGHT_AUDIT_MODE).toUpperCase();
 
   if (!fullName || !propertyName || !email || !password) {
     return { ok: false, message: "Nama hotel, kota, nama owner, email dan password wajib diisi." };
@@ -102,6 +116,12 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
   }
   if (!Number.isFinite(roomCount) || roomCount < 1 || roomCount > 500) {
     return { ok: false, message: "Jumlah kamar harus antara 1 dan 500." };
+  }
+  if (!isIndonesianTimezone(timezone)) {
+    return { ok: false, message: "Zona waktu harus WIB, WITA, atau WIT." };
+  }
+  if (!isNightAuditMode(nightAuditMode)) {
+    return { ok: false, message: "Mode Night Audit harus Manual atau Otomatis." };
   }
 
   // Recomputed on the server so the stored plan and add-on always match the
@@ -120,6 +140,8 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
         room_count: roomCount,
         plan: quote.plan,
         extra_rooms: quote.extraRooms,
+        timezone,
+        night_audit_mode: nightAuditMode,
       },
     },
   });
@@ -142,6 +164,8 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
       city,
       plan: quote.plan,
       extraRooms: quote.extraRooms,
+      timezone,
+      nightAuditMode,
     });
   } catch (bootstrapError) {
     return {

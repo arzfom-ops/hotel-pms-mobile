@@ -33,6 +33,12 @@ import {
   type SubscriptionStatus,
 } from "@/lib/billing";
 import { formatDate } from "@/lib/format";
+import {
+  DEFAULT_NIGHT_AUDIT_MODE,
+  DEFAULT_TIMEZONE,
+  NIGHT_AUDIT_MODE_OPTIONS,
+  TIMEZONE_OPTIONS,
+} from "@/lib/timezones";
 import type { PlatformProperty } from "@/lib/types";
 import type { AdminKpi } from "@/lib/platform-admin";
 import {
@@ -642,6 +648,35 @@ function ProvisionPartnerForm({ onProvisioned }: { onProvisioned: (message: stri
           </select>
         </label>
       </div>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Zona Waktu</span>
+        <select className={sheetFieldClass} name="timezone" defaultValue={DEFAULT_TIMEZONE}>
+          {TIMEZONE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <span className="mt-1 block text-label-sm text-on-surface-variant">
+          Jam 00:00 hotel mengikuti zona ini untuk tanggal buku dan laporan.
+        </span>
+      </label>
+
+      <label className="block">
+        <span className={sheetLabelClass}>Mode Night Audit</span>
+        <select className={sheetFieldClass} name="nightAuditMode" defaultValue={DEFAULT_NIGHT_AUDIT_MODE}>
+          {NIGHT_AUDIT_MODE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <span className="mt-1 block text-label-sm text-on-surface-variant">
+          Otomatis: tanggal buku maju sendiri setelah jam 00:00 lokal. Shift kasir yang masih
+          terbuka dan tamu yang belum check-in tetap dibiarkan untuk staf pagi.
+        </span>
+      </label>
 
       <div className="rounded-xl bg-surface-container-low p-3">
         <div className="flex items-center justify-between gap-2">

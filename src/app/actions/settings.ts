@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { subscriptionOf } from "@/lib/billing";
 import { normalisePermissions } from "@/lib/permissions";
 import { isGuestSegment } from "@/lib/segments";
+import { isIndonesianTimezone, isNightAuditMode } from "@/lib/timezones";
 import { ensureAuthAccount, type AuthAccount } from "@/lib/supabase/admin";
 import type { AddonCategory, AddonTaxBehavior, GuestSegment, TaxMode } from "@/lib/types";
 import {
@@ -65,6 +66,24 @@ export async function updatePropertyProfile(
   const name = readText(formData, "propertyName");
   if (!name) return { ok: false, message: "Nama properti wajib diisi." };
 
+  const timezone = readText(formData, "timezone");
+  const nightAuditMode = readText(formData, "nightAuditMode").toUpperCase();
+  if (timezone && !isIndonesianTimezone(timezone)) {
+    return { ok: false, message: "Zona waktu harus WIB, WITA, atau WIT." };
+  }
+  if (nightAuditMode && !isNightAuditMode(nightAuditMode)) {
+    return { ok: false, message: "Mode Night Audit harus Manual atau Otomatis." };
+  }
+
+  // Only touch the v1.13.1 columns when the Owner actually changed them, so a
+  // database that has not applied migration 0021 still saves the plain profile.
+  const schedule =
+    timezone && timezone !== viewer.property.timezone ? { timezone } : {};
+  const auditMode =
+    nightAuditMode && nightAuditMode !== viewer.property.night_audit_mode
+      ? { night_audit_mode: nightAuditMode }
+      : {};
+
   const { error } = await supabase
     .from("properties")
     .update({
@@ -73,6 +92,8 @@ export async function updatePropertyProfile(
       phone: readText(formData, "phone") || null,
       email: readText(formData, "email") || null,
       address: readText(formData, "address") || null,
+      ...schedule,
+      ...auditMode,
     })
     .eq("id", viewer.property.id);
   if (error) return { ok: false, message: error.message };

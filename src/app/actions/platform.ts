@@ -14,6 +14,13 @@ import {
 import { getAdminProperties, getPlatformAdmin, propertyDueAt } from "@/lib/platform-admin";
 import { ensureAuthAccount, type AuthAccount } from "@/lib/supabase/admin";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import {
+  DEFAULT_NIGHT_AUDIT_MODE,
+  DEFAULT_TIMEZONE,
+  isIndonesianTimezone,
+  isNightAuditMode,
+  timezoneShortLabel,
+} from "@/lib/timezones";
 import { readNumber, readText, type ActionState } from "./_context";
 
 const NOT_CONFIGURED =
@@ -207,6 +214,8 @@ export async function adminProvisionProperty(
   const plan = readText(formData, "plan").toUpperCase();
   const extraRooms = Math.round(readNumber(formData, "extraRooms", 0));
   const initialStatus = readText(formData, "initialStatus").toUpperCase();
+  const timezone = readText(formData, "timezone") || DEFAULT_TIMEZONE;
+  const nightAuditMode = (readText(formData, "nightAuditMode") || DEFAULT_NIGHT_AUDIT_MODE).toUpperCase();
 
   if (!name) return { ok: false, message: "Nama hotel wajib diisi." };
   if (!city) return { ok: false, message: "Kota hotel wajib diisi." };
@@ -221,6 +230,12 @@ export async function adminProvisionProperty(
   }
   if (initialStatus !== "TRIAL" && initialStatus !== "ACTIVE") {
     return { ok: false, message: "Status awal harus TRIAL atau ACTIVE." };
+  }
+  if (!isIndonesianTimezone(timezone)) {
+    return { ok: false, message: "Zona waktu harus WIB, WITA, atau WIT." };
+  }
+  if (!isNightAuditMode(nightAuditMode)) {
+    return { ok: false, message: "Mode Night Audit harus Manual atau Otomatis." };
   }
 
   const days = initialStatus === "TRIAL" ? TRIAL_DAYS : BILLING_CYCLE_DAYS;
@@ -244,6 +259,8 @@ export async function adminProvisionProperty(
     p_extra_rooms: extraRooms,
     p_status: initialStatus,
     p_ends_at: endsAt,
+    p_timezone: timezone,
+    p_night_audit_mode: nightAuditMode,
   });
   if (error) {
     return {
@@ -264,6 +281,8 @@ export async function adminProvisionProperty(
     ok: true,
     message: `Hotel ${name}${city ? ` (${city})` : ""} siap dipakai. ${credentials}. Paket ${planLabel(plan)} · ${formatMonthlyPrice(
       monthlyPriceFor(plan, extraRooms),
-    )} · status ${initialStatus}.`,
+    )} · status ${initialStatus} · ${timezoneShortLabel(timezone)} · Night Audit ${
+      nightAuditMode === "AUTO" ? "Otomatis" : "Manual"
+    }.`,
   };
 }

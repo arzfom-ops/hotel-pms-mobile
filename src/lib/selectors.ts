@@ -3,6 +3,7 @@ import { sum, taxBreakdown } from "./charges";
 import { balanceDueOf, chargesTotalOfRows, creditTotals as creditTotalsOf, type CreditTotals } from "./folio";
 import { segmentLabel } from "./segments";
 import { buildShiftCashReference } from "./shift";
+import { nightAuditModeOf } from "./timezones";
 import type {
   DashboardData,
   Dataset,
@@ -600,6 +601,7 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     currentBusinessDate: businessDate,
     wallClockDate: todayInTz(dataset.property.timezone),
     canNightAudit: permissions.includes("night_audit") || isSystemOwner,
+    nightAuditMode: nightAuditModeOf(dataset.property.night_audit_mode),
     nightAudits: [...dataset.nightAudits].sort((a, b) =>
       b.business_date.localeCompare(a.business_date),
     ),

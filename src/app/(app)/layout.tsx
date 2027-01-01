@@ -7,11 +7,17 @@ import { subscriptionBlockReason, subscriptionOf } from "@/lib/billing";
 import { allowedModules, can } from "@/lib/permissions";
 import { requireViewer } from "@/lib/auth";
 import { todayInTz } from "@/lib/format";
+import { ensureAutoNightAudit } from "@/lib/night-audit";
 import { getMyProperties } from "@/lib/properties";
 import { getShiftQuickAccess } from "@/lib/data";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireViewer();
+
+  // AUTO Night Audit properties roll the hotel day themselves at local
+  // midnight. Catch up before any business-date-dependent data is read, so a
+  // morning shift always opens the app on the correct business date.
+  await ensureAutoNightAudit(viewer);
 
   // Branches this account may work in. Demo Mode has no memberships, so the
   // switcher stays hidden and the seeded workspace is unchanged.

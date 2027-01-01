@@ -42,6 +42,7 @@ const property: Property = {
   tax_mode: "EXCLUSIVE",
   cm_api_key: "demo-cm-api-key",
   current_business_date: todayInTz("Asia/Jakarta"),
+  night_audit_mode: "MANUAL",
   active_segments: [
     "WALK_IN",
     "INDIVIDUAL",
@@ -1156,6 +1157,7 @@ export function createDemoDataset(): Dataset {
       cashier_summary: { CASH: 1350000, QRIS: 402500, TRANSFER: 0, EDC: 0 },
       created_by: "staff-owner",
       created_at: `${addDays(today, -1)}T17:05:00.000Z`,
+      run_by_label: "Manual",
     },
   ];
 

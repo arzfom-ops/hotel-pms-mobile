@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { primaryButton } from "@/components/styles";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { nightAuditModeLabel } from "@/lib/timezones";
 import type { FinanceData, NightAudit, PreAuditReservation } from "@/lib/types";
 import { checkIn } from "@/app/actions/bookings";
 import { markNoShow, runNightAudit } from "@/app/actions/finance";
@@ -184,6 +185,9 @@ export function NightAuditPanel({ data }: { data: FinanceData }) {
           </div>
         </div>
         <div className="flex flex-col items-end gap-1">
+          <Badge tone={data.nightAuditMode === "AUTO" ? "emerald" : "slate"}>
+            Night Audit: {nightAuditModeLabel(data.nightAuditMode, data.propertyTimezone)}
+          </Badge>
           <Badge tone={data.wallClockDate > data.currentBusinessDate ? "amber" : "slate"}>
             Buku: {formatDate(data.currentBusinessDate)}
           </Badge>
@@ -387,7 +391,8 @@ export function NightAuditPanel({ data }: { data: FinanceData }) {
                       </p>
                     </div>
                     <span className="flex items-center gap-1 text-label-sm text-tertiary">
-                      <Check className="h-3.5 w-3.5" /> Selesai
+                      <Check className="h-3.5 w-3.5" />
+                      {audit.run_by_label === "Auto System" ? "Auto System" : "Manual"}
                     </span>
                   </li>
                 ))}
