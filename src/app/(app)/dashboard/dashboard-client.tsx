@@ -39,6 +39,7 @@ import { Badge, SourceBadge, roomStatusMeta } from "@/components/ui/badge";
 import { Chip, EmptyState, ProgressBar } from "@/components/ui/primitives";
 import { Toast } from "@/components/ui/toast";
 import { iconButtonClass, primaryButton, secondaryButton } from "@/components/styles";
+import { formatBookingSource } from "@/lib/booking-sources";
 import { can } from "@/lib/permissions";
 import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
@@ -208,21 +209,18 @@ export function DashboardClient({
       : `${checkoutToast.guestName ?? "Tamu"} berhasil Check-Out`
     : "";
 
-  const channelMix = [
-    { key: "OTA", label: "OTA", value: data.arrivals.filter((card) => card.source === "OTA").length, dot: "bg-secondary" },
-    {
-      key: "WALK_IN",
-      label: "Walk-in",
-      value: data.arrivals.filter((card) => card.source === "WALK_IN").length,
-      dot: "bg-primary",
-    },
-    {
-      key: "DIRECT",
-      label: "Direct",
-      value: data.arrivals.filter((card) => card.source === "DIRECT_WA").length,
-      dot: "bg-tertiary",
-    },
-  ];
+  // Arrival mix uses the same booking-source labels as the cards and reports,
+  // so OTA arrivals are grouped per channel (Tiket.com, Traveloka, …).
+  const arrivalMix = new Map<string, number>();
+  for (const card of data.arrivals) {
+    const label = formatBookingSource(card.source, card.otaName);
+    arrivalMix.set(label, (arrivalMix.get(label) ?? 0) + 1);
+  }
+  const channelDots = ["bg-secondary", "bg-primary", "bg-tertiary"];
+  const channelMix = [...arrivalMix.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([label, value], index) => ({ key: label, label, value, dot: channelDots[index] }));
   const cleanRooms = data.rooms.filter((room) => room.status === "CLEAN").length;
   const departuresSettled = data.departures.filter(
     (card) => card.balanceDue <= 0 || card.hasOtaCollect,
@@ -901,11 +899,6 @@ function StayCard({
                 className="h-4 w-4 flex-shrink-0 text-secondary"
                 aria-label="Data tamu terverifikasi OTA"
               />
-            ) : null}
-            {card.source === "WALK_IN" ? (
-              <span className="rounded bg-surface-container px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-on-secondary-fixed-variant">
-                Walk-in
-              </span>
             ) : null}
           </div>
           <span className="truncate text-body-sm text-on-surface-variant">ID: {card.code}</span>

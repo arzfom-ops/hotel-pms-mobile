@@ -45,6 +45,7 @@ import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
 import { inputClass, labelClass, primaryButton } from "@/components/styles";
 import { can } from "@/lib/permissions";
+import { formatBookingSource } from "@/lib/booking-sources";
 import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { addOnTax, type ChargeConfig } from "@/lib/charges";
@@ -1044,7 +1045,9 @@ export function FolioClient({
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-on-surface-variant">Sumber</dt>
-                  <dd className="text-on-surface">{reservation.ota_name ?? reservation.source}</dd>
+                  <dd className="text-on-surface">
+                    {formatBookingSource(reservation.source, reservation.ota_name)}
+                  </dd>
                 </div>
               </dl>
               {canCashier && reservation.status !== "CHECKED_OUT" ? (

@@ -2,7 +2,15 @@ import type { SubscriptionPlan, SubscriptionStatus } from "./billing";
 
 export type RoomStatus = "CLEAN" | "OCCUPIED" | "DIRTY" | "CLEANING" | "OUT_OF_ORDER";
 export type ReservationStatus = "CONFIRMED" | "IN_HOUSE" | "CHECKED_OUT" | "CANCELLED" | "NO_SHOW";
-export type BookingSource = "WALK_IN" | "DIRECT_WA" | "OTA";
+export type BookingSource =
+  | "WALK_IN"
+  | "PHONE_WA"
+  | "EMAIL"
+  | "WEBSITE"
+  | "SOCIAL_MEDIA"
+  | "SALES"
+  | "TRAVEL_AGENT"
+  | "OTA";
 export type PaymentMethod =
   | "CASH"
   | "TRANSFER"
@@ -476,8 +484,6 @@ export interface Dataset {
   roomMoves?: RoomMove[];
   changeLogs?: ReservationChangeLog[];
 }
-
-export type SourceLabel = "Walk-in" | "Direct WA" | "OTA";
 
 export interface ReservationCard {
   id: string;

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { RoomStatus } from "@/lib/types";
+import { formatBookingSource, isBookingSource } from "@/lib/booking-sources";
+import type { BookingSource, RoomStatus } from "@/lib/types";
 
 type Tone = "emerald" | "blue" | "rose" | "amber" | "slate" | "indigo" | "violet";
 
@@ -52,10 +53,20 @@ export function RoomStatusBadge({ status }: { status: RoomStatus }) {
   );
 }
 
+const SOURCE_TONES: Record<BookingSource, Tone> = {
+  WALK_IN: "amber",
+  PHONE_WA: "blue",
+  EMAIL: "slate",
+  WEBSITE: "indigo",
+  SOCIAL_MEDIA: "violet",
+  SALES: "emerald",
+  TRAVEL_AGENT: "slate",
+  OTA: "violet",
+};
+
 export function SourceBadge({ source, otaName }: { source: string; otaName?: string | null }) {
-  if (source === "OTA") return <Badge tone="violet">{otaName ?? "OTA"} (OTA)</Badge>;
-  if (source === "DIRECT_WA") return <Badge tone="blue">Direct WA</Badge>;
-  return <Badge tone="amber">Walk-in Lobby</Badge>;
+  const tone = isBookingSource(source) ? SOURCE_TONES[source] : "slate";
+  return <Badge tone={tone}>{formatBookingSource(source, otaName)}</Badge>;
 }
 
 export function ShiftStatusBadge({ status }: { status: string }) {

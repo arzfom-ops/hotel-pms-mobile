@@ -28,8 +28,15 @@ import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
 import { hasVaryingNightlyRates, stayDates, sumNightlyRates } from "@/lib/nightly";
 import { toNationalityCode } from "@/lib/ktp";
 import { activeSegmentsOf, defaultSegmentOf, segmentOption } from "@/lib/segments";
+import {
+  BOOKING_SOURCES,
+  DEFAULT_BOOKING_SOURCE,
+  OTA_PRESETS,
+  bookingSourceOption,
+} from "@/lib/booking-sources";
 import { applyRatePlanModifier, eligibleRatePlans, ratePlanSegment } from "@/lib/rates";
 import type {
+  BookingSource,
   DashboardData,
   GuestMatch,
   GuestSegment,
@@ -109,6 +116,7 @@ export function ReservationModal({
   const [idCardData, setIdCardData] = useState("");
   const [ktpNotice, setKtpNotice] = useState<string | null>(null);
   const [segment, setSegment] = useState<GuestSegment>(() => defaultSegmentOf(data.property));
+  const [source, setSource] = useState<BookingSource>(DEFAULT_BOOKING_SOURCE);
   const [otaName, setOtaName] = useState("");
 
   const [checkIn, setCheckIn] = useState(preferredCheckIn);
@@ -166,6 +174,8 @@ export function ReservationModal({
     setNightly(null);
     setRatePlanId("");
     setMealPlanId(defaultMealPlan?.id ?? "");
+    setSource(DEFAULT_BOOKING_SOURCE);
+    setOtaName("");
     setIdCardData("");
     setKtpNotice(null);
   }, [
@@ -367,6 +377,17 @@ export function ReservationModal({
     if (suggested) setSegment(suggested);
   };
 
+  // Switching the source to OTA pre-selects the OTA segment (the most common
+  // pairing) but leaves the segment choice free afterwards.
+  const changeSource = (nextSource: BookingSource) => {
+    setSource(nextSource);
+    if (nextSource === "OTA") {
+      if (activeSegments.includes("OTA")) setSegment("OTA");
+      return;
+    }
+    setOtaName("");
+  };
+
   const changeDates = (nextIn: string, nextOut: string) => {
     const nextScope = `${roomTypeId}|${nextIn}|${nextOut}`;
     setCheckIn(nextIn);
@@ -423,7 +444,6 @@ export function ReservationModal({
           <input type="hidden" name="title" value={title} />
           <input type="hidden" name="idCardData" value={idCardData} />
           <input type="hidden" name="segment" value={segment} />
-          <input type="hidden" name="source" value={segment === "OTA" ? "OTA" : "WALK_IN"} />
           <input type="hidden" name="roomTypeId" value={roomTypeId} />
           <input type="hidden" name="roomId" value={selectedRoomId} />
           <input type="hidden" name="depositMethod" value={depositMethod} />
@@ -606,19 +626,37 @@ export function ReservationModal({
                   />
                   <p className="mt-1 text-label-sm text-outline">{segmentOption(segment).hint}</p>
                 </div>
-                {segment === "OTA" ? (
-                  <div className="lg:col-span-2">
-                    <Field label="Nama OTA">
-                      <input
-                        className={inputClass}
-                        name="otaName"
-                        value={otaName}
-                        onChange={(event) => setOtaName(event.target.value)}
-                        placeholder="Traveloka / Agoda / Tiket.com / Booking.com"
-                        required
-                      />
-                    </Field>
-                  </div>
+                <Field label="Sumber Booking" hint={bookingSourceOption(source).hint}>
+                  <select
+                    className={inputClass}
+                    name="source"
+                    value={source}
+                    onChange={(event) => changeSource(event.target.value as BookingSource)}
+                  >
+                    {BOOKING_SOURCES.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {source === "OTA" ? (
+                  <Field label="Nama OTA" hint="Channel yang menagih tamu (OTA Collect).">
+                    <input
+                      className={inputClass}
+                      name="otaName"
+                      value={otaName}
+                      onChange={(event) => setOtaName(event.target.value)}
+                      placeholder="Traveloka / Agoda / Tiket.com / Booking.com"
+                      list="ota-name-options"
+                      required
+                    />
+                    <datalist id="ota-name-options">
+                      {OTA_PRESETS.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </Field>
                 ) : null}
               </Block>
 

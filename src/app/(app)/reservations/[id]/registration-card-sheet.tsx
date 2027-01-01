@@ -5,6 +5,7 @@ import { IdCard, Printer, X } from "lucide-react";
 import { getGuestSignatureUrl } from "@/app/actions/signature";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
+import { formatBookingSource } from "@/lib/booking-sources";
 import { segmentLabel } from "@/lib/segments";
 import type { FolioData } from "@/lib/types";
 
@@ -92,7 +93,10 @@ function RegistrationCardDocument({
             label="Total Menginap"
             value={ota ? OTA_RATE_LABEL : formatIDR(Number(reservation.total_amount))}
           />
-          <Row label="Sumber Booking" value={reservation.ota_name ?? reservation.source.replaceAll("_", " ")} />
+          <Row
+            label="Sumber Booking"
+            value={formatBookingSource(reservation.source, reservation.ota_name)}
+          />
           <Row label="Jaminan" value={reservation.guarantee_type.replaceAll("_", " ")} />
         </dl>
       </section>

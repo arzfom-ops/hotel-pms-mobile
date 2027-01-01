@@ -9,6 +9,7 @@ import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
 import { alignNightlyRates, parseNightlyRatesPayload, resolveNightlyPricing } from "@/lib/nightly";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { saveGuestIdCard } from "@/lib/guest-id";
+import { DEFAULT_BOOKING_SOURCE, isBookingSource } from "@/lib/booking-sources";
 import { can } from "@/lib/permissions";
 import { activeSegmentsOf, defaultSegmentOf } from "@/lib/segments";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -34,7 +35,6 @@ import {
   type ActionState,
 } from "./_context";
 
-const SOURCES: BookingSource[] = ["WALK_IN", "DIRECT_WA", "OTA"];
 const CATEGORIES: ChargeCategory[] = [
   "EXTRA_BED",
   "EARLY_CHECKOUT",
@@ -122,7 +122,12 @@ type RoomLookup = {
 
 const sourcePrefix: Record<BookingSource, string> = {
   WALK_IN: "BKG-WI",
-  DIRECT_WA: "BKG-WA",
+  PHONE_WA: "BKG-WA",
+  EMAIL: "BKG-EM",
+  WEBSITE: "BKG-WB",
+  SOCIAL_MEDIA: "BKG-SM",
+  SALES: "BKG-SL",
+  TRAVEL_AGENT: "BKG-TA",
   OTA: "BKG-OTA",
 };
 
@@ -157,8 +162,8 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
   const checkOut = readText(formData, "checkOut");
   const adults = Math.max(1, Math.round(readNumber(formData, "adults", 1)));
   const children = Math.max(0, Math.round(readNumber(formData, "children", 0)));
-  const sourceInput = readText(formData, "source") as BookingSource;
-  const source = SOURCES.includes(sourceInput) ? sourceInput : "WALK_IN";
+  const sourceInput = readText(formData, "source");
+  const source: BookingSource = isBookingSource(sourceInput) ? sourceInput : DEFAULT_BOOKING_SOURCE;
   const segmentInput = readText(formData, "segment") as GuestSegment;
   const activeSegments = activeSegmentsOf(viewer.property);
   const segment =
