@@ -186,6 +186,13 @@ export interface Guest {
   id_card_path: string | null;
 }
 
+/** One priced night of a stay. Only stored when nights differ in price. */
+export interface NightlyRate {
+  /** Stay date (the night starting on this date). */
+  date: string;
+  rate: number;
+}
+
 export interface Reservation {
   id: string;
   property_id: string;
@@ -213,6 +220,8 @@ export interface Reservation {
   segment: GuestSegment;
   room_rate: number;
   room_total: number;
+  /** Custom per-night pricing; null means every night costs `room_rate`. */
+  nightly_rates?: NightlyRate[] | null;
   service_charge: number;
   pb1: number;
   total_amount: number;
@@ -243,6 +252,8 @@ export interface SignatureSummary {
   checkOut: string;
   nights: number;
   totalAmount: number;
+  /** OTA stays hide the room rate on the guest-facing registration card. */
+  ota: boolean;
 }
 
 export interface FolioCharge {

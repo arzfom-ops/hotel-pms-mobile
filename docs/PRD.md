@@ -1072,7 +1072,7 @@ a branch checkbox, no cross-branch role inheritance (each property keeps its own
 email for the new staff account, and no change to folio, shift, Night Audit, subscription pricing, room
 quota math, or reporting.
 
-### v1.12.2 — Top-Right Avatar Profile Menu: Edit Full Name, Change Password & Sign Out (Current Release)
+### v1.12.2 — Top-Right Avatar Profile Menu: Edit Full Name, Change Password & Sign Out (Previous Release)
 
 Release v1.12.2 makes the initials avatar in the **top-right header** the account menu. One tap opens a
 popover with the signed-in identity (name, email, role badge of the active branch), **Edit Profil**,
@@ -1102,6 +1102,57 @@ editing another staff member's profile from this menu (Owner-side staff editing 
 no per-branch display names (one name for all branches), no password history, strength meter, or forced
 rotation, and no change to roles, permissions, `current_property_id()`, folio, shift, Night Audit,
 subscription, or reporting.
+
+### v1.13.0 — Reservation Confirmation PDF, `Kirim Bill (WA)` Rename, Per-Night Rate Override & OTA Rate Confidentiality (Current Release)
+
+Release v1.13.0 fixes three front-desk frictions in one drop. A stay can now be **priced per night**
+(weekday vs weekend, a discounted mid-week night, a corporate slab) without splitting the reservation;
+the `Salin Konfirmasi WA` button becomes a print-ready **`Konfirmasi Reservasi`** letter with
+**`Cetak / Simpan PDF`**, while the WhatsApp action is renamed **`Kirim Bill (WA)`** so nobody confuses
+a confirmation with a bill; and **OTA room rates stop leaking** onto every document the guest can see —
+they print `OTA` instead of Rupiah while extra charges stay fully visible. One small migration
+(`0020_nightly_rates.sql`), no change to internal Finance/Income Audit revenue, and **Demo Mode** stays
+read-only but ships a mixed-price sample stay.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 140 | **`reservations.nightly_rates` (jsonb, nullable)** | Ordered array `{ "date": "YYYY-MM-DD", "rate": number }`, one entry per night, written only when the nights actually differ. `null` keeps the v1.0–v1.12.2 behaviour (one flat `room_rate` × nights). A check constraint `nightly_rates is null or jsonb_typeof(nightly_rates) = 'array'` rejects a malformed payload, and the migration ends with `notify pgrst, 'reload schema';`. |
+| 141 | **`Atur Harga per Malam` (New & Edit Reservation)** | For stays of **2+ nights** the rate block gains a collapsible **`Atur Harga per Malam`** toggle; a 1-night stay keeps the compact single rate field. Expanded, it lists every night (`Malam 1 • 11 Des`, `Malam 2 • 12 Des`, …) pre-filled with the computed nightly rate, plus a **`Samakan semua malam`** reset and a live **`Total Harga Kamar`** equal to the sum of the nights. |
+| 142 | **Nightly pricing engine (`src/lib/nightly.ts`)** | Pure helpers shared by the form, the server actions, the demo seed, and every printed document: `stayDates`, `nightlyBreakdown`, `hasVaryingNightlyRates`, `sumNightlyRates`, `averageNightlyRate`, `normaliseNightlyRates`, `parseNightlyRatesPayload`, `alignNightlyRates`, `nightlyRatesSignature`, and `resolveNightlyPricing`. `alignNightlyRates` maps a submitted payload onto the stay's own window (unknown dates dropped, missing nights fall back to the base rate), so a stale or tampered list can never move money between nights. |
+| 143 | **`resolveNightlyPricing` contract** | Collapses the aligned list into what the row stores: `nightly_rates` (only when the nights differ), `room_rate` = **average** night, `room_total` = **sum of nights**. Service charge, PB1, and `total_amount` keep flowing through the existing `src/lib/charges.ts` math, so no report formula changes. |
+| 144 | **Persisted by every write path** | `createBooking`, `extendStay`/`updateCheckOut` (extension keeps the priced nights and appends new ones) and `updateReservation` (state-aware edit) all read, align and persist `nightly_rates`, and log the change in `reservation_change_logs` like every other money edit. |
+| 145 | **Per-night breakdown on guest bills** | When the nights differ, the Print Bill / Folio tamu and the Konfirmasi Reservasi print a clean **per-night table** (Malam, Tanggal, Tarif) and one aggregated room line; when every night costs the same, the documents keep the standard single summary line. |
+| 146 | **`Konfirmasi Reservasi` (PDF) replaces `Salin Konfirmasi WA`** | The folio header action opens **`ReservationConfirmationSheet`** — an A4/A5 print-preview with **`Cetak / Simpan PDF`** (`window.print()`). Content: property header (name, legal name, city/address, phone/email), title **`KONFIRMASI RESERVASI`**, Booking Code, status badge, guest name, phone, ID/KTP/Passport, nationality, guarantee, segment/source, Check-In `14:00` & Check-Out `12:00`, duration, adults/children, room category, room number (or *"Ditentukan saat check-in"*), meal plan, rate plan, special notes, and a **Ringkasan Tarif & Pembayaran** block with signature lines for guest and front office. |
+| 147 | **Dedicated print CSS** | `#reservation-confirmation-print` in `src/app/globals.css` hides the app shell (header, sidebar, buttons, overlay) in `@media print`, so only the letter reaches the paper — no clipped tables, no stray `Rp 0`, no dark overlay bleeding onto A4. |
+| 148 | **`Kirim WA` renamed to `Kirim Bill (WA)`** | Same `wa.me` link, same `buildReceiptText` message, clearer label: front office immediately knows the WhatsApp action sends the **bill summary**, not the booking confirmation. |
+| 149 | **`isOtaReservation()` + `OTA_RATE_LABEL` (`src/lib/ota.ts`)** | One shared definition of "this stay is sold by a channel": `segment === 'OTA'`, `source === 'OTA'`, or a non-empty `ota_name`. `OTA_RATE_LABEL = "OTA"` is the only string guest documents may show in place of the room rate. |
+| 150 | **OTA masking on all four guest documents** | Konfirmasi Reservasi, Registration Card (screen + print, including the public `/sign/[token]` page), Print Bill / Folio tamu, and the **Kirim Bill (WA)** text print **`OTA`** for the room rate and room subtotal — never Rupiah, never `Rp 0`. Extra charges (F&B, laundry, extra bed, …) stay in full Rupiah, with a subtotal/balance for what the guest actually pays at the hotel. |
+| 151 | **Internal views untouched** | Reservation form inputs, internal Folio/Cashier totals, Finance, Income Audit, and every revenue report keep reading the real `room_rate`, `room_total`, and `nightly_rates` — the actual net OTA room revenue is unchanged. |
+| 152 | **`get_signature_request()` returns `ota`** | The RPC now also exposes the channel flag so the public signing page applies the same masking rule; the token exchange, expiry and signature upload logic are untouched. |
+| 153 | **Demo Mode** | The seeded dataset gains a 3-night stay with weekday + weekend prices (`nightly_rates` filled, `room_rate` = average), so the per-night editor, the confirmation sheet, and the OTA masking can be tried without Supabase. Demo stays read-only. |
+
+Implementation lives in `supabase/migrations/0020_nightly_rates.sql`, `src/lib/nightly.ts`,
+`src/lib/ota.ts`, `src/lib/types.ts` (`NightlyRate`, `Reservation.nightly_rates`, `SignatureSummary.ota`),
+`src/lib/data.ts`, `src/lib/demo-data.ts`, `src/app/actions/bookings.ts` (`createBooking`,
+`updateCheckOut`), `src/app/actions/reservation-admin.ts` (`updateReservation`),
+`src/components/reservations/nightly-rate-editor.tsx`,
+`src/components/reservations/reservation-modal.tsx`,
+`src/components/reservations/edit-reservation-sheet.tsx`, `src/lib/receipt.ts` (`buildReceiptText`),
+`src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`,
+`src/app/(app)/reservations/[id]/invoice-sheet.tsx`,
+`src/app/(app)/reservations/[id]/registration-card-sheet.tsx`,
+`src/app/(app)/reservations/[id]/folio-client.tsx`,
+`src/components/signatures/registration-card-summary.tsx`, `src/app/sign/[token]/page.tsx`, and
+`src/app/globals.css`.
+
+**Non-goals for v1.13.0**: no splitting a reservation into multiple bookings, no seasonal or
+date-range rate calendar (only the nights of one stay are priced), no automatic weekend surcharge
+(staff still types each night), no change to `run_night_audit()` — Night Audit keeps posting one room
+charge per night from `room_total` — no server-side PDF generation or archived PDF storage (still
+browser Print → Save as PDF), no email/WhatsApp API integration (still a `wa.me` deep link), no OTA
+rate import from the channel manager, no hiding of extra charges on OTA stays (the guest must see what
+they pay at the hotel), and no change to folio windows, split bill, shift, subscription, or reporting
+math.
 
 ---
 

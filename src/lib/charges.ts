@@ -25,7 +25,18 @@ export function computeCharges(
   nights: number,
   config: ChargeConfig,
 ): ChargeBreakdown {
-  const gross = round2(ratePerNight * nights);
+  return computeChargesFromTotal(round2(ratePerNight * nights), config);
+}
+
+/**
+ * Same split as `computeCharges`, for stays whose nights are priced
+ * individually: `grossRoomTotal` is the sum of the nightly rates.
+ */
+export function computeChargesFromTotal(
+  grossRoomTotal: number,
+  config: ChargeConfig,
+): ChargeBreakdown {
+  const gross = round2(grossRoomTotal);
   const scRate = config.serviceChargeEnabled ? config.serviceChargeRate : 0;
 
   if (config.taxMode === "INCLUSIVE") {

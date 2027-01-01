@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { IdCard, Printer, X } from "lucide-react";
 import { getGuestSignatureUrl } from "@/app/actions/signature";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
 import { segmentLabel } from "@/lib/segments";
 import type { FolioData } from "@/lib/types";
 
@@ -33,6 +34,7 @@ function RegistrationCardDocument({
   signatureUrl: string | null;
 }) {
   const { property, reservation, guest, room, roomType } = folio;
+  const ota = isOtaReservation(reservation);
   const signedAt = reservation.signed_at
     ? formatDateTime(reservation.signed_at, property.timezone)
     : null;
@@ -82,8 +84,14 @@ function RegistrationCardDocument({
           <Row label="Rate Plan" value={reservation.rate_plan_code ?? "—"} />
           <Row label="Meal Plan" value={reservation.meal_plan_code} />
           <Row label="Market Segment" value={segmentLabel(reservation.segment)} />
-          <Row label="Room Rate" value={`${formatIDR(Number(reservation.room_rate))} / malam`} />
-          <Row label="Total Menginap" value={formatIDR(Number(reservation.total_amount))} />
+          <Row
+            label="Room Rate"
+            value={ota ? OTA_RATE_LABEL : `${formatIDR(Number(reservation.room_rate))} / malam`}
+          />
+          <Row
+            label="Total Menginap"
+            value={ota ? OTA_RATE_LABEL : formatIDR(Number(reservation.total_amount))}
+          />
           <Row label="Sumber Booking" value={reservation.ota_name ?? reservation.source.replaceAll("_", " ")} />
           <Row label="Jaminan" value={reservation.guarantee_type.replaceAll("_", " ")} />
         </dl>

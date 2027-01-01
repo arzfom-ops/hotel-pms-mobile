@@ -77,6 +77,7 @@ const RESERVATION_COLUMNS = [
   "segment",
   "room_rate",
   "room_total",
+  "nightly_rates",
   "service_charge",
   "pb1",
   "total_amount",

@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Clock3,
   CreditCard,
+  FileText,
   Hotel,
   IdCard,
   Info,
@@ -48,7 +49,8 @@ import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { addOnTax, type ChargeConfig } from "@/lib/charges";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
-import { buildBookingConfirmationText, buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
+import { isOtaReservation } from "@/lib/ota";
+import { buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
 import type {
   AddonCategory,
   AddonItem,
@@ -61,8 +63,9 @@ import type {
   Payment,
   PaymentMethod,
 } from "@/lib/types";
-import { CopyConfirmationButton, InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
+import { InvoiceSheet, PaymentReceiptSheet } from "./invoice-sheet";
 import { RegistrationCardSheet } from "./registration-card-sheet";
+import { ReservationConfirmationSheet } from "./reservation-confirmation-sheet";
 import { EditReservationSheet } from "@/components/reservations/edit-reservation-sheet";
 import { CheckInSignatureModal } from "@/components/reservations/checkin-signature-modal";
 import { ReservationTimeline } from "@/components/reservations/reservation-timeline";
@@ -182,6 +185,7 @@ export function FolioClient({
   const [moveOpen, setMoveOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [registrationCardOpen, setRegistrationCardOpen] = useState(false);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [receiptSequence, setReceiptSequence] = useState(0);
@@ -245,16 +249,6 @@ export function FolioClient({
 
   const receiptText = useMemo(() => buildReceiptText(folio), [folio]);
   const waLink = useMemo(() => buildWhatsAppLink(guest.phone, receiptText), [guest.phone, receiptText]);
-  const confirmationText = useMemo(
-    () =>
-      buildBookingConfirmationText({
-        property: folio.property,
-        reservation,
-        guest,
-        roomTypeName: roomType.name,
-      }),
-    [folio.property, reservation, guest, roomType.name],
-  );
   const statusLabel = reservation.status.replaceAll("_", " ");
 
   const openAddOn = (preset?: string) => {
@@ -354,7 +348,13 @@ export function FolioClient({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <CopyConfirmationButton text={confirmationText} />
+            <button
+              type="button"
+              onClick={() => setConfirmationOpen(true)}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-label-md text-on-primary shadow-sm transition hover:bg-primary"
+            >
+              <FileText className="h-[18px] w-[18px]" strokeWidth={1.9} /> Konfirmasi Reservasi
+            </button>
             {waLink ? (
               <a
                 href={waLink}
@@ -362,7 +362,7 @@ export function FolioClient({
                 rel="noreferrer"
                 className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 text-label-md text-tertiary shadow-sm transition hover:bg-surface-container"
               >
-                <MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.9} /> Kirim WA
+                <MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.9} /> Kirim Bill (WA)
               </a>
             ) : null}
             <button
@@ -425,10 +425,13 @@ export function FolioClient({
                 per malam saat Night Audit.
               </span>
             </p>
-            <CopyConfirmationButton
-              text={confirmationText}
+            <button
+              type="button"
+              onClick={() => setConfirmationOpen(true)}
               className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-on-tertiary-fixed/10 px-3 text-label-sm text-on-tertiary-fixed transition hover:bg-on-tertiary-fixed/20"
-            />
+            >
+              <FileText className="h-[18px] w-[18px]" strokeWidth={1.9} /> Konfirmasi Reservasi
+            </button>
           </div>
         ) : null}
 
@@ -1211,6 +1214,11 @@ export function FolioClient({
         onClose={() => setRegistrationCardOpen(false)}
         folio={folio}
       />
+      <ReservationConfirmationSheet
+        open={confirmationOpen}
+        onClose={() => setConfirmationOpen(false)}
+        folio={folio}
+      />
       <PaymentReceiptSheet
         open={receiptPayment !== null}
         onClose={() => setReceiptPayment(null)}
@@ -1233,6 +1241,7 @@ export function FolioClient({
             checkOut: reservation.check_out,
             nights: reservation.nights,
             totalAmount: Number(reservation.total_amount),
+            ota: isOtaReservation(reservation),
           }}
           onCheckedIn={() => router.refresh()}
         />

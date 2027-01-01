@@ -1,5 +1,6 @@
 import { addDays, nightsBetween, todayInTz } from "./format";
-import { computeCharges, taxBreakdown } from "./charges";
+import { computeChargesFromTotal, taxBreakdown } from "./charges";
+import { alignNightlyRates, resolveNightlyPricing } from "./nightly";
 import type {
   AddonItem,
   DailyAri,
@@ -422,6 +423,8 @@ interface Seed {
   guaranteeType?: Reservation["guarantee_type"];
   segment?: Reservation["segment"];
   rate: number;
+  /** Optional per-night prices, in order, when the stay is not flat-rated. */
+  nightlyRates?: number[];
   adults?: number;
   notes?: string;
   checkedInAt?: string;
@@ -432,7 +435,17 @@ interface Seed {
 
 function reservationFromSeed(seed: Seed): Reservation {
   const nights = nightsBetween(seed.checkIn, seed.checkOut);
-  const charges = computeCharges(seed.rate, nights, {
+  const nightly = seed.nightlyRates?.length
+    ? alignNightlyRates(
+        seed.nightlyRates.slice(0, nights).map((rate, index) => ({
+          date: addDays(seed.checkIn, index),
+          rate,
+        })),
+        { checkIn: seed.checkIn, checkOut: seed.checkOut, nights, fallbackRate: seed.rate },
+      )
+    : [];
+  const pricing = resolveNightlyPricing(nightly, seed.rate, nights);
+  const charges = computeChargesFromTotal(pricing.roomGross, {
     pb1Rate: property.pb1_rate,
     serviceChargeEnabled: property.service_charge_enabled,
     serviceChargeRate: property.service_charge_rate,
@@ -471,8 +484,9 @@ function reservationFromSeed(seed: Seed): Reservation {
     status: seed.status,
     guarantee_type: seed.guaranteeType ?? "GUARANTEED",
     segment: seed.segment ?? (seed.source === "OTA" ? "OTA" : "WALK_IN"),
-    room_rate: seed.rate,
+    room_rate: pricing.roomRate,
     room_total: charges.roomTotal,
+    nightly_rates: pricing.nightly,
     service_charge: charges.serviceCharge,
     pb1: charges.pb1,
     total_amount: charges.total,
@@ -539,6 +553,9 @@ export function createDemoDataset(): Dataset {
       status: "CONFIRMED",
       segment: "CORPORATE",
       rate: 427500,
+      // Weekday + weekend mix: exercises the v1.13 per-night rate editor and the
+      // per-night breakdown on the guest bill.
+      nightlyRates: [427500, 499000, 380000],
       notes: "Corporate rate, invoice to PT Sinar Abadi.",
     },
     {

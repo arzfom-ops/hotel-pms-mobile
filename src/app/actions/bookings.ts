@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { addOnTax, computeCharges } from "@/lib/charges";
+import { addOnTax, computeChargesFromTotal } from "@/lib/charges";
 import { getViewer } from "@/lib/auth";
 import { createDemoDataset } from "@/lib/demo-data";
 import { formatIDR, minutesInTz, nightsBetween, todayInTz } from "@/lib/format";
+import { alignNightlyRates, parseNightlyRatesPayload, resolveNightlyPricing } from "@/lib/nightly";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
 import { saveGuestIdCard } from "@/lib/guest-id";
 import { can } from "@/lib/permissions";
@@ -256,11 +257,26 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
     }
   }
 
-  const rate = readNumber(formData, "roomRate", 0) || Number(roomTypeRow.base_rate);
-  if (rate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+  const baseRate = readNumber(formData, "roomRate", 0) || Number(roomTypeRow.base_rate);
+  if (baseRate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
 
   const nights = nightsBetween(checkIn, checkOut);
-  const breakdown = computeCharges(rate, nights, {
+  // Per-night pricing is authoritative when the desk sets different prices:
+  // room_total becomes the sum of the nights, room_rate their average.
+  const pricing = resolveNightlyPricing(
+    alignNightlyRates(parseNightlyRatesPayload(readText(formData, "nightlyRates")), {
+      checkIn,
+      checkOut,
+      nights,
+      fallbackRate: baseRate,
+    }),
+    baseRate,
+    nights,
+  );
+  const rate = pricing.roomRate;
+  if (rate <= 0) return { ok: false, message: "Tarif per malam harus lebih dari nol." };
+
+  const breakdown = computeChargesFromTotal(pricing.roomGross, {
     pb1Rate: Number(viewer.property.pb1_rate),
     serviceChargeEnabled: viewer.property.service_charge_enabled,
     serviceChargeRate: Number(viewer.property.service_charge_rate),
@@ -412,6 +428,7 @@ export async function createBooking(_prev: ActionState, formData: FormData): Pro
       segment,
       room_rate: rate,
       room_total: breakdown.roomTotal,
+      nightly_rates: pricing.nightly,
       service_charge: breakdown.serviceCharge,
       pb1: breakdown.pb1,
       total_amount: breakdown.total,
@@ -576,7 +593,7 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
   const { data: row } = await supabase
     .from("reservations")
     .select(
-      "id, code, status, check_in, check_out, nights, room_id, room_rate, room_total, service_charge, pb1, total_amount, breakfast_pax, breakfast_rate_per_pax, breakfast_allocation, meal_plan_code",
+      "id, code, status, check_in, check_out, nights, room_id, room_rate, room_total, nightly_rates, service_charge, pb1, total_amount, breakfast_pax, breakfast_rate_per_pax, breakfast_allocation, meal_plan_code",
     )
     .eq("id", reservationId)
     .eq("property_id", viewer.property.id)
@@ -612,7 +629,22 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
   }
 
   const nights = nightsBetween(row.check_in as string, checkOut);
-  const breakdown = computeCharges(Number(row.room_rate), nights, {
+  // New nights added by the extension are sold at the stored room_rate; the
+  // nights that were already priced keep their own amount.
+  const pricing = resolveNightlyPricing(
+    alignNightlyRates(
+      parseNightlyRatesPayload(row.nightly_rates),
+      {
+        checkIn: row.check_in as string,
+        checkOut,
+        nights,
+        fallbackRate: Number(row.room_rate),
+      },
+    ),
+    Number(row.room_rate),
+    nights,
+  );
+  const breakdown = computeChargesFromTotal(pricing.roomGross, {
     pb1Rate: Number(viewer.property.pb1_rate),
     serviceChargeEnabled: viewer.property.service_charge_enabled,
     serviceChargeRate: Number(viewer.property.service_charge_rate),
@@ -632,7 +664,9 @@ export async function updateCheckOut(_prev: ActionState, formData: FormData): Pr
     .update({
       check_out: checkOut,
       nights,
+      room_rate: pricing.roomRate,
       room_total: breakdown.roomTotal,
+      nightly_rates: pricing.nightly,
       service_charge: breakdown.serviceCharge,
       pb1: breakdown.pb1,
       total_amount: breakdown.total,
