@@ -27,6 +27,7 @@ import { formatDate, formatDateTime, formatIDR, formatTime, shiftTypeLabel } fro
 import type { FinanceData, Shift } from "@/lib/types";
 import { recordHangingPayment, settleReceivable, verifyShift } from "@/app/actions/finance";
 import { NightAuditPanel } from "./night-audit-panel";
+import { CashDropList, CashDropSheet } from "@/components/finance/cash-drop-sheet";
 import { CloseShiftSheet } from "@/components/finance/close-shift-sheet";
 import { OpenShiftSheet } from "@/components/finance/open-shift-sheet";
 import { ShiftReportSheet } from "@/components/finance/shift-report-sheet";
@@ -43,6 +44,7 @@ export function FinanceClient({ data }: { data: FinanceData }) {
   const [verifyTarget, setVerifyTarget] = useState<Shift | null>(null);
   const [openShiftOpen, setOpenShiftOpen] = useState(false);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [cashDropOpen, setCashDropOpen] = useState(false);
   const [reportShift, setReportShift] = useState<Shift | null>(null);
 
   const canVerify = can(data.permissions, "finance.verify");
@@ -220,7 +222,29 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                         {formatDate(data.activeShift.business_date ?? data.currentBusinessDate)}
                       </span>
                     </div>
+                    <div className="rounded-xl bg-surface-container-low p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Refund Tunai
+                      </span>
+                      <span className="tnum mt-0.5 block text-label-lg font-semibold text-error">
+                        {activeReference ? `- ${formatIDR(activeReference.cashRefunds)}` : "—"}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-surface-container-low p-space-sm">
+                      <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                        Mid-Shift Drop
+                      </span>
+                      <span className="tnum mt-0.5 block text-label-lg font-semibold text-error">
+                        {activeReference ? `- ${formatIDR(activeReference.midShiftDrops)}` : "—"}
+                      </span>
+                    </div>
                   </div>
+
+                  <CashDropList
+                    drops={data.activeShiftCashDrops}
+                    dropTotal={data.activeShiftCashDropTotal}
+                    onAdd={() => setCashDropOpen(true)}
+                  />
 
                   <button type="button" onClick={() => setCloseShiftOpen(true)} className={primaryButton}>
                     <LockKeyhole className="h-5 w-5" /> Tutup Shift &amp; Serah Terima Kas
@@ -636,7 +660,29 @@ export function FinanceClient({ data }: { data: FinanceData }) {
                     {formatDate(data.activeShift.business_date ?? data.currentBusinessDate)}
                   </span>
                 </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Refund Tunai
+                  </span>
+                  <span className="tnum mt-0.5 block text-label-md font-semibold text-error">
+                    {activeReference ? `- ${formatIDR(activeReference.cashRefunds)}` : "—"}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                    Mid-Shift Drop
+                  </span>
+                  <span className="tnum mt-0.5 block text-label-md font-semibold text-error">
+                    {activeReference ? `- ${formatIDR(activeReference.midShiftDrops)}` : "—"}
+                  </span>
+                </div>
               </div>
+
+              <CashDropList
+                drops={data.activeShiftCashDrops}
+                dropTotal={data.activeShiftCashDropTotal}
+                onAdd={() => setCashDropOpen(true)}
+              />
 
               <button type="button" onClick={() => setCloseShiftOpen(true)} className={primaryButton}>
                 <LockKeyhole className="h-5 w-5" /> Tutup Shift &amp; Serah Terima Kas
@@ -877,6 +923,17 @@ export function FinanceClient({ data }: { data: FinanceData }) {
         businessDate={data.currentBusinessDate}
         timezone={data.propertyTimezone}
       />
+
+      {data.activeShift ? (
+        <CashDropSheet
+          open={cashDropOpen}
+          onClose={() => setCashDropOpen(false)}
+          shift={data.activeShift}
+          cashReference={data.activeShiftCashReference}
+          drops={data.activeShiftCashDrops}
+          dropTotal={data.activeShiftCashDropTotal}
+        />
+      ) : null}
 
       {data.activeShift ? (
         <CloseShiftSheet

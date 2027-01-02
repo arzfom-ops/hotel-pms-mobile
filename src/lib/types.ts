@@ -16,6 +16,8 @@ export type PaymentMethod =
   | "TRANSFER"
   | "QRIS"
   | "EDC"
+  /** Company / corporate / OTA AR: settled later by Finance, never drawer cash. */
+  | "CITY_LEDGER"
   | "OTA_COLLECT"
   | "DEPOSIT"
   | "DEPOSIT_REFUND";
@@ -327,7 +329,29 @@ export interface Payment {
   received_by: string | null;
   folio_window: FolioWindow;
   business_date: string | null;
+  /** Money paid back to the guest (deposit return / overpayment). Never an inflow. */
+  is_refund: boolean;
   created_at: string;
+}
+
+/** One mid-shift cash drop (Setor Brankas) recorded inside an open shift. */
+export interface ShiftCashDrop {
+  id: string;
+  property_id: string;
+  shift_id: string;
+  amount: number;
+  envelope_number: string | null;
+  notes: string | null;
+  dropped_by: string | null;
+  witness_name: string | null;
+  created_at: string;
+}
+
+/** 5-point Front Office closing SOP stored in `shifts.closing_checklist`. */
+export interface ShiftClosingChecklist {
+  items?: Record<string, boolean>;
+  all_checked?: boolean;
+  submitted_at?: string;
 }
 
 export interface Shift {
@@ -353,18 +377,35 @@ export interface Shift {
   expected_transfer: number;
   expected_edc: number;
   denominations: ShiftDenominations;
+  /** Petty cash left in the drawer for the next shift (v1.15 SOP). */
+  cash_float_retained?: number;
+  /** Sealed envelope handed to Finance at close. */
+  remittance_amount?: number;
+  /** Sum of every mid-shift cash drop recorded during the shift. */
+  cash_drop_total?: number;
+  /** Over/short of the drawer against the system expectation. */
+  variance_amount?: number;
+  variance_note?: string | null;
+  closing_checklist?: ShiftClosingChecklist | null;
 }
 
 export interface ShiftCashReference {
   shiftId: string;
   cashFloat: number;
   systemCashSales: number;
+  /** Refunds paid out of the drawer (cash outflow). */
+  cashRefunds: number;
+  /** Every refund of the shift, whatever the method. */
+  refundTotal: number;
+  /** Mid-shift drops already sealed into the safe. */
+  midShiftDrops: number;
   expectedDrawerTotal: number;
   targetDeposit: number;
   nonCash: {
     QRIS: number;
     TRANSFER: number;
     EDC: number;
+    CITY_LEDGER: number;
   };
   paymentCount: number;
 }
@@ -380,13 +421,20 @@ export interface ShiftReportTransaction {
   methodLabel: string;
   reference: string;
   amount: number;
+  /** Refund / deposit return: an outflow, never counted as an inflow. */
+  isRefund: boolean;
 }
 
 export interface ShiftReportMethodTotal {
   method: string;
   label: string;
   count: number;
+  /** Gross inflow of this method (refunds excluded). */
   subtotal: number;
+  refundCount: number;
+  refundSubtotal: number;
+  /** subtotal - refundSubtotal. */
+  net: number;
 }
 
 export interface ShiftReportReconciliation {
@@ -396,6 +444,51 @@ export interface ShiftReportReconciliation {
   actualCash: number | null;
   targetDeposit: number;
   variance: number | null;
+  cashRefunds: number;
+  midShiftDrops: number;
+  remittance: number;
+}
+
+/** Non-voided charges posted during the shift, grouped by charge category. */
+export interface ShiftReportSalesRow {
+  category: ChargeCategory;
+  label: string;
+  count: number;
+  /** Nett amount (before tax). */
+  net: number;
+  tax: number;
+  gross: number;
+}
+
+/** Internal audit trail of same-day voids and negative rebate rows. */
+export interface ShiftReportVoidRebate {
+  voidCount: number;
+  voidTotal: number;
+  rebateCount: number;
+  rebateTotal: number;
+}
+
+export interface ShiftReportSalesSummary {
+  rows: ShiftReportSalesRow[];
+  netTotal: number;
+  taxTotal: number;
+  grossTotal: number;
+  voidRebate: ShiftReportVoidRebate;
+}
+
+export interface ShiftReportCashDrop {
+  id: string;
+  amount: number;
+  envelopeNumber: string | null;
+  witnessName: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface ShiftReportChecklistItem {
+  key: string;
+  label: string;
+  checked: boolean;
 }
 
 /** Full cashier shift report consumed by `ShiftReportSheet` and its CSV export. */
@@ -417,6 +510,51 @@ export interface ShiftReport {
   transactions: ShiftReportTransaction[];
   transactionCount: number;
   transactionTotal: number;
+  sales: ShiftReportSalesSummary;
+  cashDrops: ShiftReportCashDrop[];
+  cashDropTotal: number;
+  refundTotal: number;
+  cityLedgerTotal: number;
+  varianceNote: string | null;
+  checklist: ShiftReportChecklistItem[];
+  checklistComplete: boolean;
+}
+
+/** One shift inside the Night Audit End-of-Day bundle. */
+export interface EodBundleShift {
+  shiftId: string;
+  shiftLabel: string;
+  cashierName: string;
+  status: ShiftStatus;
+  openedAt: string;
+  closedAt: string | null;
+  methods: ShiftReportMethodTotal[];
+  reconciliation: ShiftReportReconciliation;
+  cashDrops: ShiftReportCashDrop[];
+  cashDropTotal: number;
+  varianceNote: string | null;
+}
+
+/** Accounting-ready consolidated day report (all shifts of one business date). */
+export interface EodBundle {
+  propertyName: string;
+  propertyTimezone: string;
+  businessDate: string;
+  sales: ShiftReportSalesSummary;
+  methods: ShiftReportMethodTotal[];
+  reconciliation: {
+    cashFloat: number;
+    cashSales: number;
+    cashRefunds: number;
+    midShiftDrops: number;
+    expectedDrawerTotal: number;
+    /** null when no shift of the day has been counted yet. */
+    actualCash: number | null;
+    remittance: number;
+    variance: number | null;
+  };
+  shifts: EodBundleShift[];
+  nightAudit: NightAudit | null;
 }
 
 export interface OtaReceivable {
@@ -508,6 +646,8 @@ export interface Dataset {
   charges: FolioCharge[];
   payments: Payment[];
   shifts: Shift[];
+  /** Mid-shift cash drops (v1.15). Empty on databases before migration 0026. */
+  cashDrops: ShiftCashDrop[];
   receivables: OtaReceivable[];
   housekeeping: HousekeepingLog[];
   ari: DailyAri[];
@@ -739,6 +879,9 @@ export interface FinanceData {
   activeShift: Shift | null;
   activeShiftCashReference: ShiftCashReference | null;
   activeShiftPaymentCount: number;
+  /** Mid-shift drops recorded inside the active shift (v1.15). */
+  activeShiftCashDrops: ShiftCashDrop[];
+  activeShiftCashDropTotal: number;
   shifts: Shift[];
   staffNames: Record<string, string>;
   receivables: {

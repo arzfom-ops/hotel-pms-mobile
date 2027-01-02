@@ -58,8 +58,11 @@ interface InvoiceTotals {
  */
 function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: boolean): InvoiceTotals {
   const ota = isOtaReservation(folio.reservation);
+  // A voided charge is an internal same-day correction: it stays on the Folio
+  // ledger (strikethrough + VOID badge) but never reaches the guest bill. Rebate
+  // rows are real negative line items and must remain visible.
   const charges = folio.charges.filter(
-    (charge) => scope === "ALL" || charge.folio_window === scope,
+    (charge) => (scope === "ALL" || charge.folio_window === scope) && !charge.is_voided,
   );
   const payments = folio.payments.filter(
     (payment) =>
@@ -87,7 +90,7 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
 
   const postedDates = new Set(
     folio.charges
-      .filter((charge) => charge.is_room_night_charge)
+      .filter((charge) => charge.is_room_night_charge && !charge.is_voided)
       .map((charge) => charge.business_date)
       .filter((date): date is string => Boolean(date)),
   );
@@ -97,7 +100,7 @@ function invoiceTotals(folio: FolioData, scope: InvoiceScope, includeProforma: b
     folio.reservation.nights,
     sum(
       folio.charges
-        .filter((charge) => charge.category === "ROOM" && !charge.is_room_night_charge)
+        .filter((charge) => charge.category === "ROOM" && !charge.is_room_night_charge && !charge.is_voided)
         .map((charge) => charge.quantity),
     ),
   );

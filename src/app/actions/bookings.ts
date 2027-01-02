@@ -94,10 +94,13 @@ const METHODS: PaymentMethod[] = [
   "TRANSFER",
   "QRIS",
   "EDC",
+  "CITY_LEDGER",
   "OTA_COLLECT",
   "DEPOSIT",
   "DEPOSIT_REFUND",
 ];
+
+const REFUND_METHODS: PaymentMethod[] = ["CASH", "TRANSFER", "QRIS", "EDC"];
 
 const DEPOSIT_METHODS: PaymentMethod[] = ["CASH", "QRIS", "TRANSFER", "EDC"];
 const TITLES: GuestTitle[] = ["Mr.", "Mrs.", "Ms."];
@@ -906,9 +909,17 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
   const reference = readText(formData, "reference");
   const notes = readText(formData, "notes");
   const folioWindow = readFolioWindow(formData);
+  const isRefund = ["1", "true", "on"].includes(readText(formData, "isRefund"));
+  const refundReason = readText(formData, "refundReason");
 
   if (!reservationId) return { ok: false, message: "Reservation is required." };
   if (amount <= 0) return { ok: false, message: "Amount must be greater than zero." };
+  if (isRefund && !REFUND_METHODS.includes(method)) {
+    return { ok: false, message: "Refund hanya bisa dicatat lewat Cash, Transfer, QRIS, atau EDC." };
+  }
+  if (isRefund && !refundReason) {
+    return { ok: false, message: "Alasan refund wajib diisi (mis. deposit dikembalikan)." };
+  }
 
   const { data: reservationRow } = await supabase
     .from("reservations")
@@ -932,14 +943,15 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
     method,
     amount,
     reference: reference || null,
-    notes: notes || null,
+    notes: isRefund ? `Refund: ${refundReason}` : notes || null,
     folio_window: folioWindow,
     business_date: viewer.property.current_business_date,
     received_by: viewer.staff.id,
+    is_refund: isRefund,
   });
   if (error) return { ok: false, message: postingErrorMessage(error.message) };
 
-  if (method === "OTA_COLLECT") {
+  if (method === "OTA_COLLECT" && !isRefund) {
     const otaName = reservationRow.ota_name || readText(formData, "otaName") || "OTA";
     const { data: existing } = await supabase
       .from("ota_receivables")
@@ -973,8 +985,9 @@ export async function recordPayment(_prev: ActionState, formData: FormData): Pro
   revalidateStay(reservationId);
   return {
     ok: true,
-    message:
-      method === "OTA_COLLECT"
+    message: isRefund
+      ? `Refund ${formatIDR(amount)} via ${method.replaceAll("_", " ")} recorded and deducted from the drawer.`
+      : method === "OTA_COLLECT"
         ? `${formatIDR(amount)} recorded as OTA Collect. Receivable added for ${reservationRow.ota_name ?? "OTA"}.`
         : `${formatIDR(amount)} recorded via ${method.replaceAll("_", " ")}.`,
   };

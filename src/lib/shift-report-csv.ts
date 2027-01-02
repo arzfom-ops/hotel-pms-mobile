@@ -58,20 +58,95 @@ export function shiftReportToCsv(report: ShiftReport): string {
 
   lines.push(row(["RINGKASAN REKONSILIASI KAS TUNAI"]));
   lines.push(row(["Komponen", "Nominal (IDR)"]));
-  lines.push(row(["Modal Laci", money(reconciliation.cashFloat)]));
-  lines.push(row(["Pemasukan Tunai", money(reconciliation.systemCashSales)]));
-  lines.push(row(["Total Seharusnya di Laci", money(reconciliation.expectedDrawerTotal)]));
+  lines.push(row(["Modal Awal (Cash Float)", money(reconciliation.cashFloat)]));
+  lines.push(row(["Tunai Masuk", money(reconciliation.systemCashSales)]));
+  lines.push(row(["Refund Tunai", money(reconciliation.cashRefunds)]));
+  lines.push(row(["Mid-Shift Drop", money(reconciliation.midShiftDrops)]));
+  lines.push(row(["Ekspektasi Tunai di Laci", money(reconciliation.expectedDrawerTotal)]));
   lines.push(row(["Uang Fisik", money(reconciliation.actualCash)]));
-  lines.push(row(["Setoran Finance", money(reconciliation.targetDeposit)]));
+  lines.push(row(["Uang Setoran (Amplop)", money(reconciliation.remittance)]));
   lines.push(row(["Selisih Kas", money(reconciliation.variance)]));
+  lines.push(row(["Alasan Selisih", report.varianceNote ?? ""]));
   lines.push("");
 
   lines.push(row(["REKAP PER METODE PEMBAYARAN"]));
-  lines.push(row(["Metode", "Jumlah Transaksi", "Subtotal (IDR)"]));
+  lines.push(row(["Metode", "Jumlah Transaksi", "Masuk (IDR)", "Refund (IDR)", "Net (IDR)"]));
   for (const method of report.methods) {
-    lines.push(row([`${method.label} (${method.method})`, method.count, money(method.subtotal)]));
+    lines.push(
+      row([
+        `${method.label} (${method.method})`,
+        method.count,
+        money(method.subtotal),
+        money(method.refundSubtotal),
+        money(method.net),
+      ]),
+    );
   }
-  lines.push(row(["TOTAL", report.transactionCount, money(report.transactionTotal)]));
+  lines.push(
+    row([
+      "TOTAL",
+      report.transactionCount,
+      money(report.methods.reduce((total, method) => total + method.subtotal, 0)),
+      money(report.methods.reduce((total, method) => total + method.refundSubtotal, 0)),
+      money(report.methods.reduce((total, method) => total + method.net, 0)),
+    ]),
+  );
+  lines.push("");
+
+  lines.push(row(["RINGKASAN PENJUALAN PER KATEGORI (NON-VOID)"]));
+  lines.push(row(["Kategori", "Item", "Nett (IDR)", "Service + PB1 (IDR)", "Total (IDR)"]));
+  for (const salesRow of report.sales.rows) {
+    lines.push(
+      row([`${salesRow.label} (${salesRow.category})`, salesRow.count, money(salesRow.net), money(salesRow.tax), money(salesRow.gross)]),
+    );
+  }
+  lines.push(
+    row([
+      "TOTAL PENJUALAN SHIFT",
+      report.sales.rows.reduce((total, salesRow) => total + salesRow.count, 0),
+      money(report.sales.netTotal),
+      money(report.sales.taxTotal),
+      money(report.sales.grossTotal),
+    ]),
+  );
+  lines.push(
+    row([
+      "VOID (internal)",
+      report.sales.voidRebate.voidCount,
+      "",
+      "",
+      money(report.sales.voidRebate.voidTotal),
+    ]),
+  );
+  lines.push(
+    row([
+      "REBATE (internal)",
+      report.sales.voidRebate.rebateCount,
+      "",
+      "",
+      money(report.sales.voidRebate.rebateTotal),
+    ]),
+  );
+  lines.push("");
+
+  lines.push(row(["MID-SHIFT CASH DROP (SETOR BRANKAS)"]));
+  lines.push(row(["Waktu", "No. Amplop", "Saksi", "Catatan", "Nominal (IDR)"]));
+  if (report.cashDrops.length === 0) {
+    lines.push(row(["Tidak ada cash drop pada shift ini."]));
+  } else {
+    for (const drop of report.cashDrops) {
+      lines.push(
+        row([
+          dateTimeCell(drop.createdAt, report.propertyTimezone),
+          drop.envelopeNumber ?? "",
+          drop.witnessName ?? "",
+          drop.notes ?? "",
+          money(drop.amount),
+        ]),
+      );
+    }
+  }
+  lines.push(row(["TOTAL DROP", "", "", "", money(report.cashDropTotal)]));
   lines.push("");
 
   lines.push(row(["RINCIAN TRANSAKSI SHIFT INI"]));
@@ -95,8 +170,17 @@ export function shiftReportToCsv(report: ShiftReport): string {
   }
   lines.push("");
 
+  lines.push(row(["CHECKLIST SOP TUTUP SHIFT (5 POIN)"]));
+  lines.push(row(["Poin", "Checklist", "Status"]));
+  report.checklist.forEach((item, index) => {
+    lines.push(row([index + 1, item.label, item.checked ? "OK" : "BELUM"]));
+  });
+  lines.push("");
+
   lines.push(row(["TANDA TANGAN"]));
-  lines.push(row(["Kasir / Front Office", report.cashierName, "Income Audit / Supervisor", ""]));
+  lines.push(row(["Diserahkan Oleh — Kasir Shift", report.cashierName]));
+  lines.push(row(["Diperiksa Oleh — Supervisor / Shift Berikutnya", ""]));
+  lines.push(row(["Diterima Oleh — Night Audit / Accounting", ""]));
 
   return `\uFEFF${lines.join("\n")}\n`;
 }

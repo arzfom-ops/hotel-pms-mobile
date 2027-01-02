@@ -1247,7 +1247,69 @@ the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no rena
 `market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
 Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
-### v1.14.3 — Exact Per-Night Rate Posting in Night Audit, Locked Past/Posted Nights in Edit Reservation & In-House Per-Night UI Sync (Current Release)
+### v1.15.0 — Hospitality Front Office Cashier & Shift SOP (Mid-Shift Cash Drop, City Ledger, Refund, Close-Shift Checklist, per-Shift Sales/Cashier Summary, EOD Bundle) + Guest Invoice Void Fix (Current Release)
+
+Release v1.15.0 makes the cashier drawer behave like a real hotel cash office instead of a single
+start-to-finish counter. Until now cash could only leave the drawer in one place — when the shift was
+closed — so a long or busy shift had no way to move cash into the safe, and a settlement that was
+billed to a company (City Ledger) or a deposit returned to a guest (refund) had no home in the payment
+vocabulary: `CITY_LEDGER` did not exist, `payments.is_refund` did not exist, and the close-shift modal
+subtracted the float from the counted cash with no written trail and no mandatory checks. v1.15.0
+adds **mid-shift cash drops** (`Setor Brankas`) stored in `public.shift_cash_drops` with envelope
+number and witness name, **`CITY_LEDGER`** as a first-class payment channel, **refunds** tracked
+separately through `payments.is_refund` with a mandatory reason, and a **close-shift SOP** that
+separates the **Modal Awal** kept in the drawer from the **Uang Setoran** sealed in the envelope,
+requires a written **Alasan Selisih** whenever the counted cash is over or short, and blocks the
+**Tutup Shift** button until all five SOP checks are ticked (enforced again server-side). Two printable
+documents ship with it — **Sales Summary per Shift** (non-void charges per category plus an internal
+void/rebate line) and **Cashier Summary per Shift** (inflows and refunds per method, cash float, drops,
+remittance, variance and three signature blocks) — and Night Audit gains an **EOD Bundle** that
+consolidates every shift of one business date into a single accounting-ready PDF. The release also
+fixes a customer-facing accounting bug: the **Guest Invoice / PDF Invoice now hides voided charges**
+(`is_voided = true`) from lines, subtotal, tax and grand total, while **Rebate** rows stay visible as
+negative line items and the internal Folio keeps showing voided rows with strikethrough + **VOID**.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 236 | **`public.shift_cash_drops`** | New table: `id`, `property_id` (FK, cascade), `shift_id` (FK `shift` cascade), `amount numeric(14,2) check (amount > 0)`, `envelope_number`, `notes`, `dropped_by`, `witness_name`, `created_at`. Indexed by `(shift_id, created_at)` and `(property_id, created_at desc)`; RLS `property_id = public.current_property_id()` for `select/insert/update` (needs `fo.actions` \| `finance` \| `settings.manage`) and `delete` (needs `finance` \| `settings.manage`). |
+| 237 | **`payments.method` accepts `CITY_LEDGER`** | The legacy `public.payment_method` enum column is converted to `text` guarded by `payments_method_check` (same pattern as `reservations.source` in 0022) listing `CASH`, `TRANSFER`, `QRIS`, `EDC`, `CITY_LEDGER`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`; the enum itself also gains `CITY_LEDGER` for partner integrations. Legacy rows never violate the constraint (the check is only installed when every stored value fits). |
+| 238 | **`payments.is_refund` + guaranteed `shift_id`** | `is_refund boolean not null default false` marks money paid back to the guest, and `shift_id` is added when missing with FK `references public.shifts (id) on delete set null`, plus an index on `(shift_id, is_refund)`, so every payment or refund is attributable to a drawer shift. |
+| 239 | **Shift close audit columns** | `public.shifts` gains `cash_float_retained`, `remittance_amount`, `cash_drop_total`, `variance_amount` (`numeric(14,2) not null default 0`), `variance_note text` and `closing_checklist jsonb`; closed legacy shifts are backfilled from `cash_drop` / `cash_float` / `opening_cash` / `variance` without touching the verification workflow. |
+| 240 | **Night Audit cashier summary** | `run_night_audit()` and `run_auto_night_audit_for_property(uuid)` are re-created with the v1.14.3 body plus `cashier_summary` keys `CITY_LEDGER` (gross inflow, refunds excluded) and `REFUND` (gross refunds of the business date). `CASH`, `QRIS`, `TRANSFER` and `EDC` keep their names and now exclude refunds, so history stays readable and Manager Flash Reports gain two chips. |
+| 241 | **Mid-Shift Cash Drop UI** | Active-shift panel (`/finance`, desktop + mobile) shows a **Mid-Shift Cash Drop** card with the running total, the drop history (envelope, witness, time) and a **Cash Drop** button opening a compact modal: `Nominal Drop`, `No. Amplop (opsional)`, `Nama Saksi/Supervisor`, `Catatan`, with live `Modal Awal (Float)` / `Ekspektasi di Laci` context. `recordCashDrop` refuses non-positive amounts, closed shifts, and amounts above the expected drawer, then refreshes `shifts.cash_drop_total`. |
+| 242 | **City Ledger in the payment modal** | `CITY_LEDGER` sits next to Cash / Transfer / QRIS / EDC with a note that it is billed to the company and collected through Finance AR, not drawer cash. `recordPayment` validates it against the shared method list. |
+| 243 | **Catat Refund** | A **Catat Refund (uang kembali ke tamu)** toggle restricts the method list to `CASH`, `TRANSFER`, `QRIS`, `EDC`, requires a non-empty `refundReason`, stores `is_refund = true` with `notes = "Refund: <reason>"`, renders red minus rows in the folio payment list, and deducts the refund from the expected drawer / remittance when paid in cash. |
+| 244 | **Close Shift — Modal vs Setoran** | The close-shift sheet shows the live system reference (cash in, cash refunds, mid-shift drops, **Ekspektasi Tunai di Laci** = float + cash in − refunds − drops, **Ekspektasi Uang Setoran** = cash in − refunds − drops, plus non-cash per method), an editable **Modal Awal yang Ditinggal di Laci**, and a summary **Uang Fisik → Modal Awal tetap di laci → Uang Setoran (Amplop)** where `remittance = max(0, actual − retained float)`. |
+| 245 | **Mandatory variance note** | When the counted cash differs from the expectation, the sheet shows an Over/Short banner and a required **Alasan Selisih (Over/Short)** textarea; `closeShift` recomputes the variance from the database (payments + drops) and rejects the submission with *"Selisih … wajib diberi Alasan Selisih"* when the note is missing. |
+| 246 | **5-point SOP closing checklist** | `SHIFT_CLOSING_CHECKLIST` (sales posting vs Sales Summary, EDC settlement vs Cashier Summary, physical cash vs cash float, sealed remittance envelope in the drop box, ready to close and log out) is required in full: the **Tutup Shift** button stays disabled until every box is ticked **and** `closeShift` re-validates the payload, storing `closing_checklist = { items, all_checked, submitted_at }`. |
+| 247 | **Sales Summary per Shift** | Printable/PDF document: non-void `folio_charges` posted during the shift grouped by category (`ROOM`, `FNB`, `LAUNDRY`, `EXTRA`, …) with nett / service + PB1 / total per category and a compact internal **Void** and **Rebate** line for audit transparency. |
+| 248 | **Cashier Summary per Shift** | Printable/PDF document: cash float, cash in, cash refunds, mid-shift drops, expected drawer, counted cash, remittance, variance + note, inflow/refund/net per method (`CASH`, `EDC`, `QRIS`, `TRANSFER`, `CITY_LEDGER`, …), the drop table, the transaction listing and the **5-point checklist**, closed by three signature blocks — **Diserahkan Oleh — Kasir Shift**, **Diperiksa Oleh — Supervisor / Shift Berikutnya**, **Diterima Oleh — Night Audit / Accounting**. |
+| 249 | **EOD Bundle (Night Audit)** | A **Cetak / PDF Laporan Gabungan Harian (EOD Bundle)** card on the Night Audit tab takes a `business_date` and renders one accounting-ready document: consolidated Sales Summary (with void/rebate line), consolidated Cashier Summary per method, daily cash reconciliation, per-shift breakdown (cashier, status, cash, refunds, drops, remittance, variance) with the written variance notes, and signature blocks. Uncounted shifts render `—`, never Rp 0. |
+| 250 | **Guest Invoice hides voided charges** | `invoiceTotals()` in `invoice-sheet.tsx` filters `is_voided = true` before computing lines, subtotal, service charge, PB1 and grand total, and no longer treats a voided room-night row as an already posted night for the pro-forma. **Rebate** rows (`is_rebate = true`) stay visible as negative lines. The internal Folio keeps voided rows with strikethrough + **VOID**. |
+| 251 | **Shift report CSV** | The CSV/Excel export gains refund columns per method, cash float / refunds / drops / remittance / variance note, the non-void sales summary with void + rebate lines, the cash-drop table and the checklist status per point. |
+| 252 | **Demo Mode intact** | The demo dataset seeds one mid-shift drop (ENV-001), one `CITY_LEDGER` payment, one cash refund, and a closed shift carrying `cash_float_retained`, `remittance_amount`, `variance_amount`, `variance_note` and a completed checklist, so every new screen and report is demonstrable without Supabase. Writes still return the read-only demo message. |
+
+Implementation lives in `supabase/migrations/0026_cashier_shift_sop.sql`,
+`src/app/actions/finance.ts` (`recordCashDrop`, `closeShift`, `getEodBundleAction`),
+`src/app/actions/bookings.ts` (`recordPayment`), `src/lib/shift.ts` (`shiftCashFloat`,
+`buildShiftCashReference`, `buildShiftReport`, `buildShiftSalesSummary`, `buildEodBundle`,
+`SHIFT_CLOSING_CHECKLIST`), `src/lib/folio.ts` (`PaymentLike`, `creditTotals`), `src/lib/data.ts`
+(`getShiftReport`, `getEodBundle`, cash-drop loading), `src/components/finance/cash-drop-sheet.tsx`,
+`src/components/finance/close-shift-sheet.tsx`, `src/components/finance/shift-report-sheet.tsx`,
+`src/components/finance/eod-bundle-sheet.tsx`, `src/app/(app)/finance/finance-client.tsx`,
+`src/app/(app)/finance/night-audit-panel.tsx`, `src/app/(app)/reservations/[id]/folio-client.tsx`,
+`src/app/(app)/reservations/[id]/invoice-sheet.tsx`, `src/lib/shift-report-csv.ts`, and the print rule
+`#eod-bundle-print` in `src/app/globals.css`.
+
+**Non-goals for v1.15.0**: no city-ledger invoice generator or AR statement (a `CITY_LEDGER` payment
+credits the folio and is reported per shift; collection stays in Finance → Piutang), no automatic
+receivable row per City Ledger payment, no partial-refund workflow against a specific payment row, no
+editing or deleting a cash drop after it is sealed (only `finance` / `settings.manage` can delete),
+no cash-denomination OCR, no re-posting or reclassification of historic `cashier_summary` rows, and no
+change to tax math, folio windows, per-night pricing, Night Audit posting, OTA rate confidentiality,
+subscription gating, or the Manager Flash Report formulas.
+
+### v1.14.3 — Exact Per-Night Rate Posting in Night Audit, Locked Past/Posted Nights in Edit Reservation & In-House Per-Night UI Sync (Previous Release)
 
 Release v1.14.3 closes the gap between what the guest is charged per night and what Night Audit posts.
 Until now both Night Audit writers posted the **stay average**: `room_total / nights` for the net room
@@ -2347,6 +2409,10 @@ access gate, and server-side room quota enforcement.
 | `folio_charges` (v1.14.0) | `is_voided` (`BOOLEAN NOT NULL DEFAULT false`), `voided_at` (`TIMESTAMPTZ`), `voided_by` (`UUID`), `void_reason` (`TEXT`), `rebate_of_charge_id` (`UUID` → `folio_charges.id`, `ON DELETE SET NULL`), `is_rebate` (`BOOLEAN NOT NULL DEFAULT false`); partial indexes `folio_charges_void_idx (reservation_id) WHERE is_voided` and `folio_charges_rebate_idx (rebate_of_charge_id) WHERE rebate_of_charge_id IS NOT NULL`. Voided rows stay in the table and are excluded from every balance; rebate rows carry a negative `amount` / `tax_amount`. |
 | `get_guest_latest_signature()` / `void_folio_charge()` / `rebate_folio_charge()` / `segment_allows_zero_rate()` (v1.14.0) | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated`. The first answers the repeater lookup, the middle two perform the audited folio corrections, and `segment_allows_zero_rate(p_property_id, p_segment)` is the single SQL answer to *"may this stay be priced Rp 0?"*. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
+| `shift_cash_drops` (v1.15.0) | `id` (`UUID PK`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `shift_id` (`UUID NOT NULL REFERENCES shifts(id) ON DELETE CASCADE`), `amount` (`NUMERIC(14,2) NOT NULL CHECK (amount > 0)`), `envelope_number` (`TEXT`), `notes` (`TEXT`), `dropped_by` (`UUID`), `witness_name` (`TEXT`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`); indexes `shift_cash_drops_shift_idx (shift_id, created_at)` and `shift_cash_drops_property_idx (property_id, created_at DESC)`; RLS `SELECT`/`INSERT`/`UPDATE` for the active property (`fo.actions` \| `finance` \| `settings.manage`), `DELETE` only for `finance` \| `settings.manage`. |
+| `payments` (v1.15.0) | `method` becomes `TEXT NOT NULL` guarded by `payments_method_check` (`CASH`, `TRANSFER`, `QRIS`, `EDC`, `CITY_LEDGER`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`); `public.payment_method` keeps `CITY_LEDGER` for partner casts. `is_refund` (`BOOLEAN NOT NULL DEFAULT false`), `shift_id` guaranteed (`UUID REFERENCES shifts(id) ON DELETE SET NULL`), index `payments_shift_refund_idx (shift_id, is_refund)`. |
+| `shifts` (v1.15.0) | `cash_float_retained`, `remittance_amount`, `cash_drop_total`, `variance_amount` (`NUMERIC(14,2) NOT NULL DEFAULT 0`), `variance_note` (`TEXT`), `closing_checklist` (`JSONB`: `{ items, all_checked, submitted_at }`). Closed legacy shifts are backfilled from `cash_drop` / `cash_float` / `opening_cash` / `variance`. |
+| `run_night_audit()` / `run_auto_night_audit_for_property()` (v1.15.0) | Bodies identical to v1.14.3 (including `reservation_night_rate()` pricing) except `cashier_summary`, which keeps `CASH` / `QRIS` / `TRANSFER` / `EDC` (now excluding `is_refund` rows) and adds `CITY_LEDGER` (gross inflow) and `REFUND` (gross refunds of the business date). No column is repurposed, so historical audit rows stay readable. |
 | `reservation_night_rate()` / `run_night_audit()` / `run_auto_night_audit_for_property()` (v1.14.3) | No new columns or tables. `reservation_night_rate(p_reservation public.reservations, p_business_date date)` is `IMMUTABLE` SQL that resolves one night's net room price (ISO date match in `reservations.nightly_rates` → positional night index → `coalesce(room_rate, round(room_total / greatest(nights, 1), 2))`) and is granted to `authenticated, service_role`. Both Night Audit writers are re-created to insert `unit_price` = the night rate, `amount` = net room share × night share, and `tax_amount` = `(service_charge + pb1) / nights` × night share, so each posted night matches the guest's bill while the sum still equals `reservations.total_amount`. |
 
 ---

@@ -227,6 +227,8 @@
   #payment-receipt-print *,
   #shift-report-print,
   #shift-report-print *,
+  #eod-bundle-print,
+  #eod-bundle-print *,
   #reports-print,
   #reports-print * {
     visibility: visible;
@@ -238,6 +240,7 @@
   #registration-card-print,
   #payment-receipt-print,
   #shift-report-print,
+  #eod-bundle-print,
   #reports-print {
     display: block !important;
     position: absolute;
