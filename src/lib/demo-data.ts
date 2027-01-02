@@ -54,6 +54,9 @@ const property: Property = {
     "VIP",
   ],
   default_segment: "WALK_IN",
+  // null keeps the six built-in hospitality defaults visible in Demo Mode.
+  house_rules: null,
+  show_house_rules_on_confirmation: false,
   // Demo Mode never runs through the subscription gate (the layout skips
   // demo viewers) and has no expiry, so the seeded workspace stays usable.
   subscription_plan: "PRO",

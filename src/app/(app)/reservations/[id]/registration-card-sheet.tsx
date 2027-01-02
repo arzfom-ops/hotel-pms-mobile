@@ -4,19 +4,11 @@ import { useEffect, useState } from "react";
 import { IdCard, Printer, X } from "lucide-react";
 import { getGuestSignatureUrl } from "@/app/actions/signature";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { resolveHouseRules } from "@/lib/house-rules";
 import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
 import { formatBookingSource } from "@/lib/booking-sources";
 import { segmentLabel } from "@/lib/segments";
 import type { FolioData } from "@/lib/types";
-
-const HOUSE_RULES = [
-  "Waktu Check-In pukul 14:00 dan Check-Out pukul 12:00. Early Check-In maupun Late Check-Out mengikuti ketersediaan kamar.",
-  "Late Check-Out dikenakan biaya sesuai kebijakan properti (umumnya 50% tarif kamar per malam sampai pukul 18:00 dan 100% setelah pukul 18:00).",
-  "Tamu bertanggung jawab atas seluruh tagihan kamar, service charge, PB1, serta fasilitas hotel yang digunakan selama menginap.",
-  "Kerusakan atau kehilangan inventaris kamar menjadi tanggung jawab tamu dan dibebankan sesuai nilai penggantian.",
-  "Dilarang merokok di dalam kamar dan area tertutup, membawa barang terlarang, serta menambah penghuni kamar tanpa pencatatan resepsionis.",
-  "Hotel tidak bertanggung jawab atas kehilangan barang berharga yang tidak dititipkan di front office atau safe deposit box.",
-];
 
 function Row({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
   return (
@@ -36,6 +28,7 @@ function RegistrationCardDocument({
 }) {
   const { property, reservation, guest, room, roomType } = folio;
   const ota = isOtaReservation(reservation);
+  const houseRules = resolveHouseRules(property.house_rules);
   const signedAt = reservation.signed_at
     ? formatDateTime(reservation.signed_at, property.timezone)
     : null;
@@ -104,7 +97,7 @@ function RegistrationCardDocument({
       <section className="mt-3 border-b border-black/30 pb-3">
         <p className="text-[10px] font-bold uppercase tracking-wider">Ketentuan Menginap (House Rules)</p>
         <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] leading-snug">
-          {HOUSE_RULES.map((rule) => (
+          {houseRules.map((rule) => (
             <li key={rule}>{rule}</li>
           ))}
         </ol>

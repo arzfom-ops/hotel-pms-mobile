@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { subscriptionOf } from "@/lib/billing";
 import { normalisePermissions } from "@/lib/permissions";
+import { sanitizeHouseRules } from "@/lib/house-rules";
 import { isGuestSegment } from "@/lib/segments";
 import { isIndonesianTimezone, isNightAuditMode } from "@/lib/timezones";
 import { ensureAuthAccount, type AuthAccount } from "@/lib/supabase/admin";
@@ -100,6 +101,51 @@ export async function updatePropertyProfile(
 
   revalidateSettings();
   return { ok: true, message: "Profil properti disimpan." };
+}
+
+const HOUSE_RULES_MAX_COUNT = 20;
+const HOUSE_RULES_MAX_LENGTH = 500;
+
+function houseRulesErrorMessage(message: string): string {
+  if (message.includes("house_rules")) {
+    return "Migrasi 0024_custom_house_rules.sql belum dijalankan pada database ini.";
+  }
+  return message;
+}
+
+/**
+ * Ketentuan Menginap (House Rules) live on the property row, so every guest
+ * document (registration card, signature modal, QR page, confirmation PDF)
+ * reads the same resolved list. A property that never saved rules keeps
+ * `house_rules = null` and therefore the six built-in defaults.
+ */
+export async function updateHouseRules(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("settings.manage");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const rules = sanitizeHouseRules(readList(formData, "rule"));
+  if (rules.length === 0) {
+    return { ok: false, message: "Minimal satu ketentuan menginap wajib diisi." };
+  }
+  if (rules.length > HOUSE_RULES_MAX_COUNT) {
+    return { ok: false, message: `Maksimal ${HOUSE_RULES_MAX_COUNT} ketentuan menginap.` };
+  }
+  if (rules.some((rule) => rule.length > HOUSE_RULES_MAX_LENGTH)) {
+    return { ok: false, message: `Setiap ketentuan maksimal ${HOUSE_RULES_MAX_LENGTH} karakter.` };
+  }
+
+  const { error } = await supabase
+    .from("properties")
+    .update({
+      house_rules: rules,
+      show_house_rules_on_confirmation: readText(formData, "showOnConfirmation") === "on",
+    })
+    .eq("id", viewer.property.id);
+  if (error) return { ok: false, message: houseRulesErrorMessage(error.message) };
+
+  revalidateSettings();
+  return { ok: true, message: "Ketentuan menginap disimpan." };
 }
 
 function segmentCodeFrom(input: string, fallbackLabel: string): string {

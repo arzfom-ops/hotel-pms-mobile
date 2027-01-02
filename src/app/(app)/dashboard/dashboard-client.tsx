@@ -44,6 +44,7 @@ import { can } from "@/lib/permissions";
 import { segmentLabel } from "@/lib/segments";
 import { addDays, formatDate, formatDateShort, formatIDR, longToday, minutesInTz, shiftLabel } from "@/lib/format";
 import { checkIn, checkOut, releaseSixPmRoom } from "@/app/actions/bookings";
+import { resolveHouseRules } from "@/lib/house-rules";
 import type { BreakfastStatus, DashboardData, ReservationCard, SignatureSummary } from "@/lib/types";
 import { isOtaReservation } from "@/lib/ota";
 import { ReservationModal } from "@/components/reservations/reservation-modal";
@@ -834,6 +835,7 @@ export function DashboardClient({
                 source: signatureTarget.source,
                 ota_name: signatureTarget.otaName,
               }),
+              houseRules: resolveHouseRules(data.property.house_rules),
             } satisfies SignatureSummary
           }
           onCheckedIn={() => router.refresh()}

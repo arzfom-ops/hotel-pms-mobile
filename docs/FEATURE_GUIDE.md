@@ -9,8 +9,22 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.14.1**. Migrasi terakhir: `supabase/migrations/0023_repeater_sig_segments_void_rebate.sql`
-(release v1.14.1 tidak menambah migrasi).
+Versi aplikasi: **v1.14.2**. Migrasi terakhir: `supabase/migrations/0024_custom_house_rules.sql`.
+Release v1.14.2 mengubah **Ketentuan Menginap (House Rules)** dari teks mati menjadi data milik properti.
+Dulu enam poin ketentuan Indonesia yang sama tertanam di Registration Card, sementara kotak tanda tangan
+check-in mencetak ringkasan tiga baris yang berbeda — hotel dengan check-out pukul 13:00, larangan hewan,
+atau deposit wajib tidak punya cara menyebutkannya. Sekarang Owner mengedit satu daftar berurutan di
+**Settings → Profil Properti → Ketentuan Menginap (House Rules)**: ubah teks tiap poin, **+ Tambah Poin**,
+hapus poin, geser dengan tombol Naik/Turun, atau tekan **Reset ke Default**. Kolom
+`properties.house_rules` bersifat nullable dan **`null` berarti enam ketentuan bawaan**, sehingga properti
+lama maupun partner baru langsung jalan tanpa backfill. Satu checkbox, **Tampilkan juga di Konfirmasi
+Reservasi (PDF)**, menentukan apakah surat konfirmasi ikut mencetak blok ketentuan ringkas — default
+`false`, jadi surat konfirmasi tetap sama seperti v1.14.1. Daftar yang sama kini dipakai **Guest
+Registration Card**, **modal Tanda Tangan Check-In**, dan **halaman QR publik** (lewat
+`get_signature_request()`), sehingga tamu membaca dan menandatangani ketentuan hotel yang sebenarnya.
+Satu perbaikan kosmetik ikut dikirim: top bar desktop tidak lagi menampilkan tombol ganda
+**`+ Booking / Walk-in`** di samping pil status shift; tombol **`+ Walk-in / Booking`** yang berfungsi di
+header Today tetap ada, dan tidak ada layout mobile atau pemicu booking mobile yang berubah.
 Release v1.14.1 memindahkan pemindaian identitas ke jalur **AI**: foto KTP/paspor yang sudah dikompres
 dikirim ke `POST /api/ocr/ktp`, lalu server mencoba antrean model vision `:free` OpenRouter
 (`google/gemma-3-27b-it:free`, `qwen/qwen2.5-vl-72b-instruct:free`,
@@ -566,6 +580,23 @@ yang sudah bersih.
 
 ---
 
+### 2.9 Ketentuan Menginap di Modal TTD & Halaman QR (v1.14.2)
+
+Sebelum v1.14.2 kotak **Ketentuan Singkat** di kartu registrasi hanya berisi tiga baris tetap yang tidak
+sama dengan Registration Card. Sejak v1.14.2 kotak itu berganti nama menjadi **Ketentuan Menginap** dan
+menampilkan daftar ketentuan properti yang sebenarnya, dalam area yang bisa di-scroll
+(`max-h-32 overflow-y-auto`) agar modal check-in tetap ringkas di layar 390–430 px.
+
+- **Modal Tanda Tangan Check-In** (`checkin-signature-modal.tsx`) menerima daftar lewat
+  `SignatureSummary.houseRules`. Today mengisinya dari `data.property.house_rules` dan Folio dari
+  `folio.property.house_rules`, keduanya lewat `resolveHouseRules()`.
+- **Halaman QR publik** (`/sign/[token]`) tidak punya sesi, jadi daftar diambil dari RPC
+  `get_signature_request(p_token)` yang kini juga mengembalikan `house_rules`. Halaman merapikannya
+  dengan `resolveHouseRules()` sebelum dirender, sehingga `null` tetap menampilkan enam ketentuan bawaan.
+- Tamu melihat ketentuan yang sama di HP-nya dan di layar resepsionis, lalu menandatangani; alur
+  penyimpanan tanda tangan (bucket `guest-signatures`, TTL token 15 menit, reuse TTD repeater) tidak
+  berubah sama sekali.
+
 ## 3. Folio Utama & Folio Kedua (Dynamic Folio & Move Charges/Payments)
 
 ### 3.1 Arti & Definisi
@@ -666,8 +697,9 @@ Alur UX:
 2. **Cetak Reg. Card** membuka `RegistrationCardSheet` berisi pratinjau A4/A5: header properti +
    judul **GUEST REGISTRATION CARD** + booking code, **Data Tamu** (nama, No. KTP/Passport,
    telepon, email, alamat lengkap), **Detail Menginap** (kamar & kategori, check-in/check-out,
-   malam, dewasa/anak, rate plan, meal plan, market segment, room rate), **Ketentuan Menginap**
-   (house rules), dan blok tanda tangan.
+   malam, dewasa/anak, rate plan, meal plan, market segment, room rate), **KETENTUAN MENGINAP
+   (HOUSE RULES)** yang diambil dari `resolveHouseRules(property.house_rules)` — lihat §6.16 —
+   dan blok tanda tangan.
 3. Tombol **Cetak Registration Card** memanggil `window.print()`. Print CSS hanya menampilkan
    `#registration-card-print`, sehingga tidak ada chrome aplikasi yang ikut tercetak.
 4. Bila `reservations.signature_path` ada, blok *Tamu / Guest* menampilkan gambar tanda tangan
@@ -1556,6 +1588,51 @@ Sebelum v1.14.0 front office bisa melihat dua input tarif yang saling bertentang
 4. **Samakan semua malam** mengosongkan daftar per malam **dan** menutup panel, sehingga modal kembali
    rapi ke satu input tarif datar.
 
+### 6.16 Ketentuan Menginap (House Rules) per Properti (v1.14.2)
+
+**Arti & definisi**
+
+- `properties.house_rules` (`JSONB`, nullable) — daftar teks ketentuan menginap milik satu properti,
+  urut dari atas ke bawah. `null` berarti hotel belum pernah mengubah ketentuan, sehingga dipakai
+  **enam ketentuan bawaan** di `src/lib/house-rules.ts` (`DEFAULT_HOUSE_RULES`). Konstrain
+  `properties_house_rules_array_check` menjaga kolom ini selalu array (atau `null`).
+- `properties.show_house_rules_on_confirmation` (`BOOLEAN NOT NULL DEFAULT false`) — satu-satunya
+  saklar yang menentukan apakah **Konfirmasi Reservasi (PDF)** ikut mencetak blok ketentuan.
+- `resolveHouseRules(rules)` — satu-satunya cara membaca daftar ini: memangkas spasi, membuang entri
+  kosong, lalu memakai daftar kustom bila ada isinya atau `DEFAULT_HOUSE_RULES` bila tidak.
+
+**Di dokumen mana daftar ini muncul**
+
+| Dokumen | Sumber | Kapan tampil |
+| --- | --- | --- |
+| **Guest Registration Card** (cetak/PDF) | `resolveHouseRules(property.house_rules)` | Selalu, di bawah **KETENTUAN MENGINAP (HOUSE RULES)** |
+| **Modal Tanda Tangan Check-In** | `SignatureSummary.houseRules` (dari Today/Folio) | Selalu, di dalam kotak **Ketentuan Menginap** yang bisa di-scroll |
+| **Halaman QR publik `/sign/[token]`** | `get_signature_request()` → `house_rules` | Selalu, kotak yang sama dengan modal |
+| **Konfirmasi Reservasi (PDF)** | `resolveHouseRules(property.house_rules)` | Hanya bila `show_house_rules_on_confirmation = true` |
+
+**Alur UX editor (Settings → Profil Properti)**
+
+1. Tab **Profil & Channel Manager** menampilkan kartu **Ketentuan Menginap (House Rules)** berisi daftar
+   bernomor; isinya diinisialisasi dari `resolveHouseRules(property.house_rules)` sehingga properti baru
+   langsung memperlihatkan enam ketentuan bawaan.
+2. Setiap poin bisa diubah langsung di kotak teksnya. Tiga tombol kecil di bawah tiap poin: **naik**,
+   **turun**, dan **hapus** (poin terakhir tidak bisa dihapus agar daftar tidak kosong).
+3. **+ Tambah Poin** menambah baris baru (maksimal 20 poin, tiap poin maksimal 500 karakter).
+4. **Reset ke Default** mengembalikan keenam ketentuan bawaan ke editor — belum tersimpan sampai
+   **Simpan ketentuan menginap** ditekan.
+5. Checkbox **Tampilkan juga di Konfirmasi Reservasi (PDF)** menyimpan `show_house_rules_on_confirmation`.
+6. Tombol simpan memanggil `updateHouseRules()` (`settings.manage`), menulis `house_rules` dan
+   `show_house_rules_on_confirmation`, lalu me-revalidate Settings, Today, Rooms, Finance, dan Reports.
+   Role tanpa `settings.manage` melihat daftar dalam kondisi read-only.
+
+**Pengaruh ke sistem & laporan**
+
+- Semua dokumen tamu membaca **satu** sumber, jadi tidak ada lagi ketentuan yang berbeda antara kartu
+  registrasi, kotak tanda tangan, dan halaman QR.
+- Perubahan tidak menyentuh transaksi apa pun: tarif, pajak, folio, Night Audit, dan laporan tetap sama.
+- Demo Mode: properti demo memakai `house_rules = null`, jadi enam ketentuan bawaan tampil di semua
+  dokumen; editor tetap bisa dicoba tetapi read-only (`DEMO_MESSAGE`).
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -1723,7 +1800,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0022_booking_sources.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0024_custom_house_rules.sql` |
 | Sumber booking terstandar (v1.13.2) | `src/lib/booking-sources.ts` (`BOOKING_SOURCES`, `formatBookingSource`, `OTA_PRESETS`), migrasi `0022_booking_sources.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
@@ -1737,6 +1814,9 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Folio Void & Rebate (v1.14.0) | `src/app/actions/bookings.ts` (`voidFolioCharge`, `rebateFolioCharge`), `src/app/(app)/reservations/[id]/folio-client.tsx`, `src/lib/folio.ts` (`chargesTotalOfRows`), RPC `void_folio_charge()` / `rebate_folio_charge()` |
 | Scan KTP/Paspor AI (v1.14.1) | `src/app/api/ocr/ktp/route.ts` (auth, `NO_API_KEY`, antrean model, timeout 7 s/model & 20 s total, sanitasi JSON), `src/lib/ktp-ai.ts` (`DEFAULT_KTP_MODELS`, `ktpModelQueue`, `KTP_AI_PROMPT`, `parseKtpAiContent`, `normalizeKtpAiData`) |
 | Kompresi & fallback OCR di klien (v1.14.1) | `src/lib/ktp-ai-client.ts` (`compressForAiScan` 1024 px/0.75, `requestAiKtpScan`), `src/components/reservations/ktp-scanner.tsx` (AI → `tesseract.js`), `src/lib/ktp-ocr.ts` (tidak berubah) |
+| Ketentuan menginap per properti (v1.14.2) | `src/lib/house-rules.ts` (`DEFAULT_HOUSE_RULES`, `sanitizeHouseRules`, `resolveHouseRules`), `src/app/actions/settings.ts` (`updateHouseRules`), `HouseRulesSection` di `src/app/(app)/settings/settings-client.tsx`, migrasi `0024_custom_house_rules.sql` (`properties.house_rules`, `properties.show_house_rules_on_confirmation`, `get_signature_request()`) |
+| Sinkronisasi ketentuan ke dokumen tamu (v1.14.2) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx`, `src/components/signatures/registration-card-summary.tsx`, `src/app/sign/[token]/page.tsx`, `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx` |
+| Top bar desktop tanpa tombol booking ganda (v1.14.2) | `src/components/shell/desktop-shell.tsx` (`DesktopTopbar`), `src/app/(app)/layout.tsx`; tombol `+ Walk-in / Booking` di header Today (`src/app/(app)/dashboard/dashboard-client.tsx`) tidak berubah |
 | Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
 | Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
 | Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |
@@ -1759,7 +1839,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Modal reservasi baru | `src/components/reservations/reservation-modal.tsx` |
 | Sheet edit reservasi | `src/components/reservations/edit-reservation-sheet.tsx` |
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |
-| Registration Card (TTD digital + house rules) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` |
+| Registration Card (TTD digital + house rules properti) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` |
 | Cashier Shift Report (Income Audit, print + CSV) | `src/components/finance/shift-report-sheet.tsx`, `src/lib/shift-report-csv.ts` |
 | Loader & server action report shift | `src/lib/data.ts` (`getShiftReport`), `src/app/actions/finance.ts` (`getShiftReportAction`) |
 | CSS print dokumen (`@media print`) | `src/app/globals.css` |

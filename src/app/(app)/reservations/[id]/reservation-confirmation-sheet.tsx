@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { FileText, Printer, X } from "lucide-react";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
+import { resolveHouseRules } from "@/lib/house-rules";
 import { hasVaryingNightlyRates, nightlyBreakdown } from "@/lib/nightly";
 import { isOtaReservation, OTA_RATE_LABEL } from "@/lib/ota";
 import { formatBookingSource } from "@/lib/booking-sources";
@@ -37,6 +38,9 @@ function Row({ label, value }: { label: string; value: string }) {
 function ReservationConfirmationDocument({ folio }: { folio: FolioData }) {
   const { property, reservation, guest, room, roomType, charges } = folio;
   const ota = isOtaReservation(reservation);
+  const houseRules = property.show_house_rules_on_confirmation
+    ? resolveHouseRules(property.house_rules)
+    : [];
 
   const summary = useMemo(() => {
     const extras = charges.filter((charge) => charge.category !== "ROOM");
@@ -225,6 +229,17 @@ function ReservationConfirmationDocument({ folio }: { folio: FolioData }) {
           Simpan dokumen ini sebagai bukti reservasi.
         </p>
       </section>
+
+      {houseRules.length > 0 ? (
+        <section className="mt-2 border-t border-black/30 pt-2 text-[9px] leading-snug">
+          <p className="text-[10px] font-bold uppercase tracking-wider">Ketentuan Menginap</p>
+          <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+            {houseRules.map((rule) => (
+              <li key={rule}>{rule}</li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
 
       <footer className="mt-6 grid grid-cols-2 gap-6 text-center text-[11px]">
         <div>

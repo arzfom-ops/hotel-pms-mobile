@@ -6,7 +6,6 @@ import {
   Bell,
   CloudCheck,
   Command,
-  Plus,
   Search,
   UnfoldVertical,
 } from "lucide-react";
@@ -133,7 +132,6 @@ export function DesktopTopbar({
   staffName,
   staffEmail,
   roleName,
-  canBook,
   businessDate,
   wallClockDate,
   timezone,
@@ -145,7 +143,6 @@ export function DesktopTopbar({
   staffName: string;
   staffEmail: string;
   roleName: string;
-  canBook: boolean;
   businessDate: string;
   wallClockDate: string;
   timezone: string;
@@ -178,15 +175,6 @@ export function DesktopTopbar({
             timezone={timezone}
             variant="desktop"
           />
-        ) : null}
-        {canBook ? (
-          <Link
-            href="/dashboard?new=1"
-            className="flex h-11 items-center gap-space-xs rounded-lg bg-primary px-space-md text-label-lg text-on-primary shadow-[0_1px_8px_rgba(0,0,0,0.04)] transition hover:bg-primary-container"
-          >
-            <Plus className="h-[18px] w-[18px]" strokeWidth={2} />
-            <span>Booking / Walk-in</span>
-          </Link>
         ) : null}
         <Link
           href="/dashboard"

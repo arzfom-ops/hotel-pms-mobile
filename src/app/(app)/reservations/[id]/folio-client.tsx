@@ -53,6 +53,7 @@ import { addDays, formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { addOnTax, type ChargeConfig } from "@/lib/charges";
 import { isPostingLocked, postingDateOf } from "@/lib/posting";
 import { isOtaReservation } from "@/lib/ota";
+import { resolveHouseRules } from "@/lib/house-rules";
 import { buildReceiptText, buildWhatsAppLink } from "@/lib/receipt";
 import type {
   AddonCategory,
@@ -1344,6 +1345,7 @@ export function FolioClient({
             nights: reservation.nights,
             totalAmount: Number(reservation.total_amount),
             ota: isOtaReservation(reservation),
+            houseRules: resolveHouseRules(folio.property.house_rules),
           }}
           onCheckedIn={() => router.refresh()}
         />

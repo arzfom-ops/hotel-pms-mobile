@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { CheckCircle2, Clock3, ShieldAlert } from "lucide-react";
 import { GuestSignClient } from "@/components/signatures/guest-sign-client";
+import { resolveHouseRules } from "@/lib/house-rules";
 import { createSupabaseAnonClient } from "@/lib/supabase/anon";
 import type { SignatureSummary } from "@/lib/types";
 
@@ -26,6 +27,8 @@ interface SignatureRequest {
   total_amount: number;
   ota: boolean;
   already_signed: boolean;
+  /** Custom property rules; null keeps the six built-in hospitality defaults. */
+  house_rules: string[] | null;
 }
 
 async function loadSignatureRequest(token: string): Promise<SignatureRequest | null> {
@@ -50,6 +53,7 @@ async function loadSignatureRequest(token: string): Promise<SignatureRequest | n
     total_amount: Number(row.total_amount ?? 0),
     ota: Boolean(row.ota),
     already_signed: Boolean(row.already_signed),
+    house_rules: Array.isArray(row.house_rules) ? row.house_rules : null,
   };
 }
 
@@ -82,6 +86,7 @@ export default async function GuestSignPage({ params }: { params: Promise<{ toke
                   nights: request.nights,
                   totalAmount: request.total_amount,
                   ota: request.ota,
+                  houseRules: resolveHouseRules(request.house_rules),
                 } satisfies SignatureSummary
               }
             />
