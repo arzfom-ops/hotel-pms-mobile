@@ -3,11 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { addDays, detectShiftType, formatDate, formatIDR, todayInTz } from "@/lib/format";
 import { getViewer } from "@/lib/auth";
-import { getShiftCashReference, getShiftReport } from "@/lib/data";
+import { getEodBundle, getShiftCashReference, getShiftReport } from "@/lib/data";
 import { can } from "@/lib/permissions";
 import { balanceDueOf, chargesTotalOfRows, creditTotals } from "@/lib/folio";
-import { buildShiftCashReference } from "@/lib/shift";
-import type { Shift, ShiftCashReference, ShiftReport, ShiftType } from "@/lib/types";
+import { buildShiftCashReference, SHIFT_CLOSING_CHECKLIST } from "@/lib/shift";
+import type { EodBundle, Shift, ShiftCashReference, ShiftReport, ShiftType } from "@/lib/types";
 import { actionContext, readNumber, readText, type ActionState } from "./_context";
 
 const SHIFT_TYPES: ShiftType[] = ["MORNING", "AFTERNOON", "NIGHT", "LONG_SHIFT"];
@@ -37,6 +37,21 @@ export async function getShiftCashReferenceAction(shiftId: string): Promise<Shif
     return null;
   }
   return getShiftCashReference(viewer, shiftId || undefined);
+}
+
+export async function getEodBundleAction(businessDate: string): Promise<EodBundle | null> {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  if (
+    !viewer.isDemo &&
+    !viewer.role.is_system_owner &&
+    !can(viewer.permissions, "finance") &&
+    !can(viewer.permissions, "night_audit") &&
+    !can(viewer.permissions, "reports.export")
+  ) {
+    return null;
+  }
+  return getEodBundle(viewer, businessDate);
 }
 
 export async function getShiftReportAction(shiftId: string): Promise<ShiftReport | null> {
@@ -159,6 +174,85 @@ export async function openShift(_prev: ActionState, formData: FormData): Promise
   return { ok: true, message: `Shift opened with ${formatIDR(cashFloat)} petty cash float.` };
 }
 
+export async function recordCashDrop(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ctx = await actionContext("fo.actions");
+  if ("error" in ctx) return { ok: false, message: ctx.error };
+  const { supabase, viewer } = ctx;
+
+  const shiftId = readText(formData, "shiftId");
+  const amount = Math.round(readNumber(formData, "amount", 0) * 100) / 100;
+  const envelopeNumber = readText(formData, "envelopeNumber");
+  const witnessName = readText(formData, "witnessName");
+  const notes = readText(formData, "notes");
+
+  if (!shiftId) return { ok: false, message: "Shift tidak ditemukan." };
+  if (amount <= 0) return { ok: false, message: "Nominal cash drop harus lebih besar dari nol." };
+
+  const { data: shiftRow } = await supabase
+    .from("shifts")
+    .select("*")
+    .eq("id", shiftId)
+    .eq("property_id", viewer.property.id)
+    .maybeSingle();
+  if (!shiftRow) return { ok: false, message: "Shift tidak ditemukan." };
+  const shift = shiftRow as Shift;
+  if (shift.status !== "OPEN") return { ok: false, message: "Shift sudah ditutup." };
+
+  const [{ data: paymentRows }, { data: dropRows }] = await Promise.all([
+    supabase.from("payments").select("method, amount, is_refund").eq("shift_id", shiftId),
+    supabase.from("shift_cash_drops").select("id, amount").eq("shift_id", shiftId),
+  ]);
+  const drops = (dropRows ?? []) as { id: string; amount: number }[];
+  const reference = buildShiftCashReference(
+    shift,
+    (paymentRows ?? []) as { method: string; amount: number; is_refund?: boolean }[],
+    drops,
+  );
+
+  if (amount > reference.expectedDrawerTotal) {
+    return {
+      ok: false,
+      message: `Nominal melebihi uang yang seharusnya ada di laci (${formatIDR(reference.expectedDrawerTotal)}).`,
+    };
+  }
+
+  const { error } = await supabase.from("shift_cash_drops").insert({
+    property_id: viewer.property.id,
+    shift_id: shiftId,
+    amount,
+    envelope_number: envelopeNumber || null,
+    notes: notes || null,
+    dropped_by: viewer.staff.id,
+    witness_name: witnessName || null,
+  });
+  if (error) {
+    if (error.message.includes("shift_cash_drops") || error.code === "42P01") {
+      return {
+        ok: false,
+        message: "Tabel cash drop belum tersedia. Terapkan migrasi 0026 lalu coba lagi.",
+      };
+    }
+    return { ok: false, message: error.message };
+  }
+
+  // `cash_drop_total` is a denormalised snapshot for the close-shift sheet and
+  // the printed Cashier Summary; the drop table stays the source of truth.
+  const cashDropTotal = Math.round((reference.midShiftDrops + amount) * 100) / 100;
+  await supabase
+    .from("shifts")
+    .update({ cash_drop_total: cashDropTotal })
+    .eq("id", shiftId)
+    .eq("property_id", viewer.property.id);
+
+  revalidateFinance();
+  return {
+    ok: true,
+    message: `Cash drop ${formatIDR(amount)} tercatat${
+      envelopeNumber ? ` (amplop ${envelopeNumber})` : ""
+    }. Total drop shift ini ${formatIDR(cashDropTotal)}.`,
+  };
+}
+
 export async function closeShift(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const ctx = await actionContext("finance");
   if ("error" in ctx) return { ok: false, message: ctx.error };
@@ -166,8 +260,21 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
 
   const shiftId = readText(formData, "shiftId");
   const closingNotes = readText(formData, "closingNotes");
+  const varianceNote = readText(formData, "varianceNote");
 
   if (!shiftId) return { ok: false, message: "Shift not found." };
+
+  // Hospitality SOP: the five closing checks are mandatory, never advisory.
+  const checklistItems = Object.fromEntries(
+    SHIFT_CLOSING_CHECKLIST.map((item) => [item.key, formData.get(`checklist_${item.key}`) === "on"]),
+  );
+  const unchecked = SHIFT_CLOSING_CHECKLIST.filter((item) => !checklistItems[item.key]);
+  if (unchecked.length > 0) {
+    return {
+      ok: false,
+      message: `Checklist SOP belum lengkap (${unchecked.length} poin). Semua 5 poin wajib dicentang sebelum tutup shift.`,
+    };
+  }
 
   const { data: shift } = await supabase
     .from("shifts")
@@ -195,20 +302,35 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
   const actualCash = postedCash > 0 ? postedCash : countedCash;
   const usesDenominations = countedCash > 0;
 
-  const { data: paymentRows } = await supabase
-    .from("payments")
-    .select("method, amount")
-    .eq("shift_id", shiftId);
+  const [{ data: paymentRows }, { data: dropRows }] = await Promise.all([
+    supabase.from("payments").select("method, amount, is_refund").eq("shift_id", shiftId),
+    supabase.from("shift_cash_drops").select("amount").eq("shift_id", shiftId),
+  ]);
 
   const reference = buildShiftCashReference(
     shift as Pick<Shift, "id" | "cash_float" | "opening_cash">,
-    (paymentRows ?? []) as { method: string; amount: number }[],
+    (paymentRows ?? []) as { method: string; amount: number; is_refund?: boolean }[],
+    (dropRows ?? []) as { amount: number }[],
   );
 
-  const cashFloat = reference.cashFloat;
+  // Modal Awal stays in the drawer for the next shift, everything above it goes
+  // into the sealed remittance envelope.
+  const requestedFloat = formData.has("cashFloatRetained")
+    ? Math.max(0, roundMoney(readNumber(formData, "cashFloatRetained", reference.cashFloat)))
+    : reference.cashFloat;
+  const cashFloatRetained = Math.min(requestedFloat, actualCash);
   const expectedCash = reference.expectedDrawerTotal;
-  const cashDrop = Math.max(0, roundMoney(actualCash - cashFloat));
+  const remittance = Math.max(0, roundMoney(actualCash - cashFloatRetained));
   const variance = roundMoney(actualCash - expectedCash);
+
+  if (Math.abs(variance) > 0.005 && !varianceNote) {
+    return {
+      ok: false,
+      message: `Selisih ${formatIDR(Math.abs(variance))} (${
+        variance > 0 ? "Over" : "Short"
+      }) wajib diberi Alasan Selisih sebelum shift ditutup.`,
+    };
+  }
 
   const { error } = await supabase
     .from("shifts")
@@ -216,11 +338,21 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
       closed_at: new Date().toISOString(),
       expected_cash: expectedCash,
       actual_cash: actualCash,
-      cash_drop: cashDrop,
+      cash_drop: remittance,
+      cash_float_retained: cashFloatRetained,
+      remittance_amount: remittance,
+      cash_drop_total: reference.midShiftDrops,
       expected_qris: reference.nonCash.QRIS,
       expected_transfer: reference.nonCash.TRANSFER,
       expected_edc: reference.nonCash.EDC,
       variance,
+      variance_amount: variance,
+      variance_note: varianceNote || null,
+      closing_checklist: {
+        items: checklistItems,
+        all_checked: true,
+        submitted_at: new Date().toISOString(),
+      },
       denominations: usesDenominations ? { counts, coins, total: actualCash } : { total: actualCash },
       status: "PENDING_VERIFICATION",
       closing_notes: closingNotes || null,
@@ -230,9 +362,15 @@ export async function closeShift(_prev: ActionState, formData: FormData): Promis
   if (error) return { ok: false, message: error.message };
 
   revalidateFinance();
+  const varianceLabel =
+    Math.abs(variance) < 0.005
+      ? "selisih Rp 0"
+      : `${variance > 0 ? "over" : "short"} ${formatIDR(Math.abs(variance))}`;
   return {
     ok: true,
-    message: `Shift closed. Cash drop ${formatIDR(cashDrop)} sent to Finance for verification.`,
+    message: `Shift closed. Modal ${formatIDR(cashFloatRetained)} tetap di laci, setoran ${formatIDR(
+      remittance,
+    )} ke Finance (${varianceLabel}).`,
   };
 }
 
@@ -324,7 +462,9 @@ export async function recordHangingPayment(_prev: ActionState, formData: FormDat
   const reference = readText(formData, "reference");
   const notes = readText(formData, "notes");
   const methodInput = readText(formData, "method");
-  const method = ["CASH", "TRANSFER", "QRIS"].includes(methodInput) ? methodInput : "CASH";
+  const method = ["CASH", "TRANSFER", "QRIS", "EDC", "CITY_LEDGER"].includes(methodInput)
+    ? methodInput
+    : "CASH";
 
   if (!reservationId) return { ok: false, message: "Reservation is required." };
   if (amount <= 0) return { ok: false, message: "Amount must be greater than zero." };

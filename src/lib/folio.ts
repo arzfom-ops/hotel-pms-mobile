@@ -3,6 +3,8 @@ import type { PaymentMethod } from "./types";
 export interface PaymentLike {
   method: string;
   amount: number;
+  /** Money returned to the guest: an outflow that lowers the folio credits. */
+  is_refund?: boolean;
 }
 
 export interface CreditTotals {
@@ -13,12 +15,14 @@ export interface CreditTotals {
 }
 
 // Methods that reduce a folio balance. EDC is a first-class card-terminal
-// collection and must be counted like cash / QRIS / transfer.
+// collection and must be counted like cash / QRIS / transfer. CITY_LEDGER is a
+// company / corporate / OTA AR settlement that Finance collects later.
 export const CREDIT_METHODS: ReadonlySet<string> = new Set<string>([
   "CASH",
   "TRANSFER",
   "QRIS",
   "EDC",
+  "CITY_LEDGER",
   "OTA_COLLECT",
 ]);
 
@@ -31,9 +35,14 @@ export function creditTotals(payments: PaymentLike[]): CreditTotals {
 
   for (const payment of payments) {
     const amount = Number(payment.amount) || 0;
-    if (payment.method === "DEPOSIT") depositLiability += amount;
-    else if (payment.method === "DEPOSIT_REFUND") depositLiability -= amount;
-    else if (CREDIT_METHODS.has(payment.method)) paymentsReceived += amount;
+    const refund = payment.is_refund === true;
+    if (payment.method === "DEPOSIT") {
+      depositLiability += refund ? -amount : amount;
+    } else if (payment.method === "DEPOSIT_REFUND") {
+      depositLiability -= amount;
+    } else if (CREDIT_METHODS.has(payment.method)) {
+      paymentsReceived += refund ? -amount : amount;
+    }
     if (payment.method === "OTA_COLLECT") hasOtaCollect = true;
   }
 

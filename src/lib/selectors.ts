@@ -581,10 +581,16 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
   const businessDate = dataset.property.current_business_date;
   const isSystemOwner =
     dataset.roles.find((role) => role.id === dataset.currentStaff.role_id)?.is_system_owner ?? false;
+  const activeShiftCashDrops = activeShift
+    ? dataset.cashDrops
+        .filter((drop) => drop.shift_id === activeShift.id)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    : [];
   const activeShiftCashReference = activeShift
     ? buildShiftCashReference(
         activeShift,
         dataset.payments.filter((payment) => payment.shift_id === activeShift.id),
+        activeShiftCashDrops,
       )
     : null;
 
@@ -592,6 +598,10 @@ export function buildFinance(dataset: Dataset, permissions: string[]): FinanceDa
     activeShift,
     activeShiftCashReference,
     activeShiftPaymentCount: activeShiftCashReference?.paymentCount ?? 0,
+    activeShiftCashDrops,
+    activeShiftCashDropTotal: Math.round(
+      activeShiftCashDrops.reduce((total, drop) => total + Number(drop.amount || 0), 0) * 100,
+    ) / 100,
     shifts: [...dataset.shifts].sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
     staffNames: Object.fromEntries(dataset.staff.map((member) => [member.id, member.full_name])),
     receivables,

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   FileDown,
+  Layers,
   LockKeyhole,
   MoonStar,
   Printer,
@@ -21,6 +22,7 @@ import { EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { primaryButton } from "@/components/styles";
 import { formatDate, formatDateTime, formatIDR } from "@/lib/format";
 import { nightAuditModeLabel } from "@/lib/timezones";
+import { EodBundleSheet } from "@/components/finance/eod-bundle-sheet";
 import type { FinanceData, NightAudit, PreAuditReservation } from "@/lib/types";
 import { checkIn } from "@/app/actions/bookings";
 import { markNoShow, runNightAudit } from "@/app/actions/finance";
@@ -138,6 +140,8 @@ function Metric({ label, value }: { label: string; value: string }) {
 
 export function NightAuditPanel({ data }: { data: FinanceData }) {
   const [toast, setToast] = useState("");
+  const [eodOpen, setEodOpen] = useState(false);
+  const [eodDate, setEodDate] = useState(data.currentBusinessDate);
   const latest = data.nightAudits[0] ?? null;
   const alreadyRun = data.nightAudits.some(
     (audit) => audit.business_date === data.currentBusinessDate,
@@ -317,6 +321,42 @@ export function NightAuditPanel({ data }: { data: FinanceData }) {
             ) : null}
           </section>
 
+          <section className="rounded-xl bg-surface-container-lowest p-space-lg shadow-md">
+            <div className="flex items-start gap-space-sm">
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-tertiary-container text-on-tertiary-container">
+                <Layers className="h-5 w-5" strokeWidth={1.9} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-label-lg text-on-surface">Laporan Gabungan Harian (EOD Bundle)</p>
+                <p className="text-body-sm text-on-surface-variant">
+                  Konsolidasi seluruh shift (Pagi, Sore, Malam) pada satu tanggal buku: Sales Summary +
+                  Cashier Summary + breakdown per shift dalam satu PDF siap accounting.
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="flex-1">
+                <span className="mb-1 block text-label-sm uppercase tracking-wide text-on-surface-variant">
+                  Tanggal Buku
+                </span>
+                <input
+                  type="date"
+                  value={eodDate}
+                  onChange={(event) => setEodDate(event.target.value)}
+                  aria-label="Tanggal buku laporan gabungan"
+                  className="h-10 w-full rounded-lg bg-surface-container-low px-3 text-label-md text-on-surface outline-none focus:ring-2 focus:ring-primary"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setEodOpen(true)}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-primary-container px-3 text-label-md text-on-primary shadow-sm"
+              >
+                <Printer className="h-4 w-4" strokeWidth={1.9} /> Cetak / PDF EOD Bundle
+              </button>
+            </div>
+          </section>
+
           {latest ? (
             <section className="rounded-xl bg-surface-container-lowest p-space-lg shadow-md">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -353,8 +393,8 @@ export function NightAuditPanel({ data }: { data: FinanceData }) {
                 <Metric label="Breakfast Nett" value={formatIDR(latest.breakfast_revenue_nett)} />
                 <Metric label="Kas Masuk" value={formatIDR(cashierTotal(latest))} />
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(["CASH", "QRIS", "TRANSFER", "EDC"] as const).map((method) => (
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {(["CASH", "QRIS", "TRANSFER", "EDC", "CITY_LEDGER", "REFUND"] as const).map((method) => (
                   <div key={method} className="rounded-lg bg-surface-container-low px-2.5 py-1.5">
                     <p className="text-label-sm text-on-surface-variant">{method}</p>
                     <p className="tnum text-label-md text-on-surface">
@@ -401,6 +441,12 @@ export function NightAuditPanel({ data }: { data: FinanceData }) {
           ) : null}
         </div>
       </div>
+
+      <EodBundleSheet
+        open={eodOpen}
+        onClose={() => setEodOpen(false)}
+        businessDate={eodDate || data.currentBusinessDate}
+      />
 
       {latest ? (
         <div id="night-audit-print" className="hidden print:block">

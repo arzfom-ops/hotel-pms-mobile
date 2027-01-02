@@ -9,7 +9,27 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.14.3**. Migrasi terakhir: `supabase/migrations/0025_nightly_rate_posting.sql`.
+Versi aplikasi: **v1.15.0**. Migrasi terakhir: `supabase/migrations/0026_cashier_shift_sop.sql`.
+Release v1.15.0 membawa prosedur kasir front office ke standar hospitality. Tiga hal baru, satu
+perbaikan. **Pertama, cash drop di tengah shift (`Setor Brankas`)**: kasir bisa menyetor uang laci ke
+brankas kapan pun tanpa menutup shift, lengkap dengan nomor amplop, nama saksi/supervisor, dan catatan;
+setiap drop tersimpan di tabel baru `shift_cash_drops` (RLS per properti) dan otomatis mengurangi
+ekspektasi kas laci. **Kedua, City Ledger & Refund**: metode pembayaran kini punya `CITY_LEDGER` untuk
+tagihan perusahaan / corporate / OTA yang ditagih Finance, dan kasir dapat mencatat **refund**
+(`payments.is_refund = true`) dengan alasan wajib — refund tunai langsung mengurangi ekspektasi setoran
+shift. **Ketiga, Tutup Shift SOP**: modal awal yang tinggal di laci (cash float) dipisahkan tegas dari
+uang setoran (remittance), sistem menghitung `Ekspektasi Tunai di Laci = Float + Tunai Masuk − Refund
+Tunai − Mid-Shift Drop` dan `Ekspektasi Uang Setoran = Tunai Masuk − Refund Tunai − Mid-Shift Drop`,
+selisih over/short **wajib** diberi alasan tertulis, dan lima poin checklist SOP harus dicentang sebelum
+tombol **Tutup Shift** aktif (ditegakkan juga di server, bukan hanya di layar). Dua dokumen cetak baru
+menemani: **Sales Summary per Shift** (breakdown charge non-void per kategori + ringkasan void/rebate
+internal) dan **Cashier Summary per Shift** (arus kas per metode, cash float, drop, setoran, variance,
+tiga blok tanda tangan), plus **EOD Bundle** di layar Night Audit yang menggabungkan seluruh shift satu
+tanggal buku ke dalam satu PDF siap accounting. Perbaikannya: **Guest Invoice tidak lagi menampilkan
+charge yang di-void**. Baris `is_voided = true` tetap terlihat bergaris coret + badge **VOID** di Folio
+internal dan laporan audit, tetapi tidak ikut subtotal, pajak, maupun grand total invoice/PDF tamu —
+sementara baris **Rebate** tetap tampil sebagai item negatif sesuai standar akuntansi hotel.
+
 Release v1.14.3 membereskan dua hal yang selama ini membuat angka kamar tidak cocok dengan struk tamu.
 Pertama, **Night Audit kini memposting tarif malam yang sebenarnya**. Sebelumnya `run_night_audit()` dan
 `run_auto_night_audit_for_property()` membagi `room_total` rata untuk semua malam, sehingga stay
@@ -675,6 +695,13 @@ reservations 1 ──▶ n payments      (folio_window 'A'|'B', method, shift_id
 - **Check-out lock** memakai `Total Sisa = Sisa Folio Utama + Sisa Folio Kedua`. Bila > 0, check-out
   standar diblokir; hanya **Force Check-Out (Tagihan Gantung)** dengan alasan yang bisa melewati.
 - **Invoice/PDF** mengikuti scope yang dipilih; nomor invoice `'B'` memakai sufiks `-B`.
+- **Baris void tidak ikut invoice (v1.15.0)**: `invoiceTotals()` di
+  `src/app/(app)/reservations/[id]/invoice-sheet.tsx` membuang setiap charge `is_voided = true`
+  sebelum menghitung baris, subtotal, service charge, PB1, dan grand total, dan juga tidak
+  menghitungnya sebagai malam yang sudah terposting pada pro-forma. Baris **Rebate**
+  (`is_rebate = true`) tetap tampil sebagai item negatif karena rebate adalah koreksi komersial yang
+  memang harus dibaca tamu. Folio internal tetap menampilkan baris void dengan garis coret + badge
+  **VOID** supaya salah posting di hari yang sama tetap terlacak auditor.
 - **Night Audit** dan laporan revenue membaca `folio_charges` tanpa peduli folio, jadi pemisahan
   folio tidak mengubah total pendapatan properti.
 - **Audit** mencatat aktor dan waktu pada baris yang dipindah; perubahan lain pada baris terkunci
@@ -1078,6 +1105,109 @@ Contoh (EXCLUSIVE, service charge 5%, PB1 10%, `room_total = 600.000`):
 Migrasi `0025_nightly_rate_posting.sql` bersifat idempoten: `create or replace` untuk fungsi bantu dan
 kedua RPC, lalu ditutup `notify pgrst, 'reload schema'`. Tidak ada perubahan skema, jadi database
 v1.14.2 cukup menjalankan migrasi ini.
+
+---
+
+## 4A. SOP Kasir Shift: Mid-Shift Cash Drop, City Ledger, Refund & Close-Shift Checklist (v1.15.0)
+
+### 4A.1 Arti & Definisi
+
+- **Mid-Shift Cash Drop (`Setor Brankas`)** = setoran uang tunai dari laci ke brankas **di tengah
+  shift**, tanpa menutup shift. Disimpan di `public.shift_cash_drops` (`amount`, `envelope_number`,
+  `witness_name`, `notes`, `dropped_by`, `shift_id`).
+- **Modal Awal / Cash Float (`cash_float_retained`)** = uang yang **tetap tinggal di laci** untuk shift
+  berikutnya. Bukan setoran.
+- **Uang Setoran / Remittance (`remittance_amount`)** = `uang fisik − modal awal yang ditinggal`, masuk
+  amplop tersegel dan diserahkan ke Finance.
+- **City Ledger (`CITY_LEDGER`)** = pembayaran yang ditagihkan ke perusahaan / corporate / OTA (AR),
+  tidak menambah uang laci dan tidak dihitung sebagai kas masuk tunai.
+- **Refund (`payments.is_refund = true`)** = uang kembali ke tamu (deposit / kelebihan bayar). Refund
+  tunai mengurangi ekspektasi kas laci dan ekspektasi setoran.
+- **Ekspektasi Tunai di Laci** = `cash_float_retained acuan + Tunai Masuk − Refund Tunai − Mid-Shift Drop`.
+- **Ekspektasi Uang Setoran** = `Tunai Masuk − Refund Tunai − Mid-Shift Drop`.
+- **Variance (`variance_amount`)** = `uang fisik − ekspektasi tunai di laci`. Positif = **Over**,
+  negatif = **Short**. Setiap nilai ≠ 0 wajib punya `variance_note`.
+- **Checklist SOP Tutup Shift** = lima poin (`closing_checklist`) yang semuanya wajib dicentang.
+
+### 4A.2 Kegunaan
+
+- **Uang laci tidak menumpuk**: drop tengah shift mengurangi risiko kehilangan uang tunai pada shift
+  panjang atau jam ramai.
+- **Amplop bisa dilacak**: nomor amplop + nama saksi membuat setoran dapat dicocokkan Finance.
+- **City Ledger tidak mengacaukan laci**: tagihan korporat dicatat sebagai AR, bukan kas.
+- **Refund transparan**: uang keluar tercatat terpisah (`is_refund`), bukan pembayaran negatif.
+- **Modal vs setoran jelas**: kasir tahu berapa yang ditinggal dan berapa yang disetor.
+- **Selisih tidak bisa dihapus**: over/short tanpa alasan tertulis ditolak server.
+- **SOP bisa diaudit**: lima poin checklist tersimpan sebagai JSONB di baris shift.
+
+### 4A.3 Alur UX
+
+1. **Cash Drop** — di panel **Shift Aktif** (`/finance`) ada kartu **Mid-Shift Cash Drop** dengan total
+   drop shift berjalan dan tombol **Cash Drop**. Modal kecil berisi `Nominal Drop`, `No. Amplop
+   (opsional)`, `Nama Saksi / Supervisor`, `Catatan`, serta ringkasan `Modal Awal (Float)`,
+   `Ekspektasi di Laci`, dan riwayat drop. Nominal tidak boleh melebihi ekspektasi kas laci.
+2. **City Ledger / Refund** — pada **Catat Pembayaran** di folio, method selector memuat **City
+   Ledger**. Checkbox **Catat Refund (uang kembali ke tamu)** membatasi metode ke `CASH`, `TRANSFER`,
+   `QRIS`, `EDC` dan mewajibkan **Alasan refund**; baris refund tampil merah dengan tanda minus di
+   daftar pembayaran folio.
+3. **Tutup Shift** — sheet `Tutup Shift & Serah Terima Kas` menampilkan **Acuan Sistem Shift Ini**
+   (Tunai Masuk, Refund Tunai, Mid-Shift Drop, Ekspektasi Tunai di Laci, Ekspektasi Uang Setoran,
+   non-cash per metode), lalu:
+   - input **Total Uang Fisik di Laci** (manual atau via **Hitung per Pecahan**),
+   - input **Modal Awal yang Ditinggal di Laci** (default = modal awal shift),
+   - banner **Selisih** + textarea **Alasan Selisih (Over/Short)** yang wajib diisi bila ≠ 0,
+   - ringkasan **Uang Fisik → Modal Awal tetap di laci → Uang Setoran (Amplop)**,
+   - **Checklist SOP Tutup Shift (5 Poin)**; tombol **Tutup Shift & Setor ke Finance** nonaktif
+     sampai total fisik terisi dan kelima poin tercentang.
+4. **Laporan** — tombol **Report Shift** (di shift aktif, riwayat, dan sheet close shift) membuka dua
+   dokumen: **Cashier Summary** dan **Sales Summary**, masing-masing dapat dicetak (Print / Save as PDF)
+   atau diekspor CSV/Excel.
+5. **EOD Bundle** — tab **Night Audit** menampilkan kartu **Laporan Gabungan Harian (EOD Bundle)**
+   dengan pilihan **Tanggal Buku** dan tombol **Cetak / PDF EOD Bundle**.
+
+### 4A.4 Lima Poin Checklist SOP (wajib semua)
+
+1. Seluruh transaksi tamu pada shift berjalan sudah ter-posting dan sesuai dengan Sales Summary.
+2. Mesin EDC sudah di-settlement dan totalnya cocok dengan Cashier Summary.
+3. Uang fisik tunai sesuai sistem dan uang modal (cash float) sudah dipisahkan dengan benar.
+4. Amplop setoran (remittance envelope) sudah tersegel, ditandatangani, dan dimasukkan ke drop box.
+5. Akun kasir siap di-close shift dan logout.
+
+Server (`closeShift` di `src/app/actions/finance.ts`) memeriksa ulang poin-poin ini; payload yang
+melewatkan satu poin ditolak dengan pesan *"Checklist SOP belum lengkap …"*.
+
+### 4A.5 Relasi Data
+
+| Data | Tabel / kolom |
+| --- | --- |
+| Mid-shift drop | `public.shift_cash_drops` (`property_id`, `shift_id`, `amount > 0`, `envelope_number`, `notes`, `dropped_by`, `witness_name`, `created_at`) — RLS `property_id = current_property_id()` |
+| Channel pembayaran | `public.payments.method` (`CASH`, `TRANSFER`, `QRIS`, `EDC`, `CITY_LEDGER`, `OTA_COLLECT`, `DEPOSIT`, `DEPOSIT_REFUND`) + check constraint |
+| Refund | `public.payments.is_refund boolean not null default false` |
+| Atribusi shift | `public.payments.shift_id uuid references public.shifts (id)` |
+| Audit tutup shift | `public.shifts.cash_float_retained`, `remittance_amount`, `cash_drop_total`, `variance_amount`, `variance_note`, `closing_checklist jsonb` |
+| Ringkasan Night Audit | `night_audits.cashier_summary` kini juga memuat `CITY_LEDGER` dan `REFUND` |
+
+### 4A.6 Pengaruh ke Sistem & Laporan
+
+- **Night Audit tidak berubah rumus**: `run_night_audit()` dan
+  `run_auto_night_audit_for_property(uuid)` tetap menulis `cashier_summary`, hanya menambah dua kunci
+  baru (`CITY_LEDGER` dana masuk netto, `REFUND` total refund bruto). Histori audit lama tetap terbaca.
+- **Manager Flash Report** menampilkan chip `CITY_LEDGER` dan `REFUND` di samping `CASH`, `QRIS`,
+  `TRANSFER`, `EDC`.
+- **Sales Summary per Shift** menghitung hanya charge `is_voided = false`, dikelompokkan per kategori
+  (`ROOM`, `FNB`, `LAUNDRY`, `EXTRA`, …), dengan baris ringkas **Void** dan **Rebate** untuk audit
+  internal.
+- **Cashier Summary per Shift** menampilkan masuk / refund / netto per metode, cash float, daftar drop,
+  setoran, variance + alasan, lalu **tiga blok tanda tangan**: **Diserahkan Oleh — Kasir Shift**,
+  **Diperiksa Oleh — Supervisor / Shift Berikutnya**, **Diterima Oleh — Night Audit / Accounting**.
+- **EOD Bundle** mengonsolidasikan seluruh shift satu `business_date`: Sales Summary gabungan,
+  Cashier Summary gabungan, rekonsiliasi kas harian, dan tabel breakdown per shift; shift yang belum
+  dihitung tampil `—` (bukan Rp 0) agar tidak terbaca sebagai selisih nol.
+- **Guest Invoice** (perbaikan v1.15.0) menyaring `is_voided = true` dari baris, subtotal, pajak, dan
+  grand total; baris **Rebate** tetap tampil negatif. Folio internal tetap menampilkan baris void
+  dengan garis coret + badge **VOID**.
+- **Demo Mode** menyertakan satu mid-shift drop, satu pembayaran City Ledger, satu refund tunai, dan
+  checklist/varian pada shift tertutup, sehingga seluruh alur dapat dicoba tanpa Supabase.
 
 ---
 
@@ -1922,7 +2052,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0025_nightly_rate_posting.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0026_cashier_shift_sop.sql` |
 | Sumber booking terstandar (v1.13.2) | `src/lib/booking-sources.ts` (`BOOKING_SOURCES`, `formatBookingSource`, `OTA_PRESETS`), migrasi `0022_booking_sources.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
@@ -1965,6 +2095,11 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Folio & invoice | `src/app/(app)/reservations/[id]/` |
 | Registration Card (TTD digital + house rules properti) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx` |
 | Cashier Shift Report (Income Audit, print + CSV) | `src/components/finance/shift-report-sheet.tsx`, `src/lib/shift-report-csv.ts` |
+| Mid-shift cash drop (v1.15.0) | `src/components/finance/cash-drop-sheet.tsx` (`CashDropSheet`, `CashDropList`), `recordCashDrop` di `src/app/actions/finance.ts`, tabel `shift_cash_drops` (migrasi `0026`) |
+| City Ledger & Refund (v1.15.0) | `src/app/(app)/reservations/[id]/folio-client.tsx` (`PAYMENT_METHODS`, `REFUND_METHODS`, toggle **Catat Refund**), `recordPayment` di `src/app/actions/bookings.ts`, `src/lib/folio.ts` (`PaymentLike`, `creditTotals`) |
+| Close Shift SOP & checklist (v1.15.0) | `src/components/finance/close-shift-sheet.tsx`, `closeShift` di `src/app/actions/finance.ts`, `SHIFT_CLOSING_CHECKLIST` di `src/lib/shift.ts` |
+| Sales Summary & Cashier Summary per shift (v1.15.0) | `ShiftSalesSummaryDocument` / `ShiftCashierSummaryDocument` di `src/components/finance/shift-report-sheet.tsx`, `buildShiftSalesSummary` di `src/lib/shift.ts` |
+| EOD Bundle (v1.15.0) | `src/components/finance/eod-bundle-sheet.tsx`, `buildEodBundle` di `src/lib/shift.ts`, `getEodBundle` di `src/lib/data.ts`, `getEodBundleAction` di `src/app/actions/finance.ts`, CSS print `#eod-bundle-print` di `src/app/globals.css` |
 | Loader & server action report shift | `src/lib/data.ts` (`getShiftReport`), `src/app/actions/finance.ts` (`getShiftReportAction`) |
 | CSS print dokumen (`@media print`) | `src/app/globals.css` |
 | Today dashboard & tab deep link | `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/dashboard/dashboard-client.tsx` |

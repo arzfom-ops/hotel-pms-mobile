@@ -113,10 +113,14 @@ const PAYMENT_METHODS: { key: PaymentMethod; label: string }[] = [
   { key: "TRANSFER", label: "Transfer" },
   { key: "QRIS", label: "QRIS" },
   { key: "EDC", label: "EDC" },
+  { key: "CITY_LEDGER", label: "City Ledger" },
   { key: "OTA_COLLECT", label: "OTA Collect" },
   { key: "DEPOSIT", label: "Deposit" },
   { key: "DEPOSIT_REFUND", label: "Refund" },
 ];
+
+/** Refunds leave the drawer / bank account, so they use the four real channels. */
+const REFUND_METHODS: PaymentMethod[] = ["CASH", "TRANSFER", "QRIS", "EDC"];
 
 const CATEGORY_ICON: Record<string, typeof Hotel> = {
   ROOM: Hotel,
@@ -145,6 +149,7 @@ const METHOD_ICON: Record<string, typeof Hotel> = {
   TRANSFER: Landmark,
   QRIS: QrCode,
   EDC: CreditCard,
+  CITY_LEDGER: Building2,
   OTA_COLLECT: Building2,
   DEPOSIT: ShieldCheck,
   DEPOSIT_REFUND: Undo2,
@@ -155,6 +160,7 @@ const METHOD_LABEL: Record<string, string> = {
   TRANSFER: "Transfer Bank",
   QRIS: "QRIS",
   EDC: "Kartu EDC",
+  CITY_LEDGER: "City Ledger",
   OTA_COLLECT: "OTA Collect",
   DEPOSIT: "Deposit Jaminan",
   DEPOSIT_REFUND: "Pengembalian Deposit",
@@ -739,7 +745,7 @@ export function FolioClient({
               <div className="flex flex-col gap-2">
                 {windowPayments.map((payment) => {
                   const Icon = METHOD_ICON[payment.method] ?? CreditCard;
-                  const refund = payment.method === "DEPOSIT_REFUND";
+                  const refund = payment.is_refund || payment.method === "DEPOSIT_REFUND";
                   const locked = paymentLocked(payment);
                   const movable = payment.method !== "OTA_COLLECT";
                   const target: FolioWindow = payment.folio_window === "A" ? "B" : "A";
@@ -1906,23 +1912,37 @@ function PaymentSheet({
 }) {
   const [method, setMethod] = useState<PaymentMethod>("CASH");
   const [window, setWindow] = useState<FolioWindow>(defaultWindow);
+  const [isRefund, setIsRefund] = useState(false);
   const balanceDue = window === "A" ? folioA.balanceDue : folioB.balanceDue;
+  const refundMode = isRefund || method === "DEPOSIT_REFUND";
+  const availableMethods = refundMode
+    ? PAYMENT_METHODS.filter((item) => REFUND_METHODS.includes(item.key))
+    : PAYMENT_METHODS;
 
   useEffect(() => {
-    if (open) setWindow(defaultWindow);
+    if (open) {
+      setWindow(defaultWindow);
+      setIsRefund(false);
+      setMethod("CASH");
+    }
   }, [open, defaultWindow]);
 
+  useEffect(() => {
+    if (refundMode && !REFUND_METHODS.includes(method)) setMethod("CASH");
+  }, [refundMode, method]);
+
   return (
-    <BottomSheet open={open} onClose={onClose} title="Catat Pembayaran" subtitle="Kasir & ledger deposit">
+    <BottomSheet open={open} onClose={onClose} title="Catat Pembayaran" subtitle="Kasir, city ledger & refund">
       <ActionForm
         action={recordPayment}
-        submitLabel={method === "DEPOSIT_REFUND" ? "Catat Refund" : "Simpan Pembayaran"}
+        submitLabel={refundMode ? "Catat Refund" : "Simpan Pembayaran"}
         pendingLabel="Menyimpan…"
         onSuccess={onClose}
       >
         <input type="hidden" name="reservationId" value={reservationId} />
         <input type="hidden" name="method" value={method} />
         <input type="hidden" name="folioWindow" value={window} />
+        <input type="hidden" name="isRefund" value={refundMode ? "1" : ""} />
 
         <WindowSelector
           value={window}
@@ -1931,10 +1951,26 @@ function PaymentSheet({
           onRevealSecondWindow={onRevealSecondWindow}
         />
 
+        <label className="flex items-start gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-label-md text-on-surface">
+          <input
+            type="checkbox"
+            checked={refundMode}
+            onChange={(event) => setIsRefund(event.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary"
+          />
+          <span>
+            Catat Refund (uang kembali ke tamu)
+            <span className="block text-label-sm text-on-surface-variant">
+              Deposit / kelebihan bayar dikembalikan. Refund tunai otomatis mengurangi ekspektasi
+              kas laci pada shift aktif.
+            </span>
+          </span>
+        </label>
+
         <div>
           <span className={labelClass}>Metode</span>
           <div className="grid grid-cols-3 gap-1.5">
-            {PAYMENT_METHODS.map((item) => (
+            {availableMethods.map((item) => (
               <button
                 key={item.key}
                 type="button"
@@ -1951,6 +1987,22 @@ function PaymentSheet({
           </div>
         </div>
 
+        {refundMode ? (
+          <Field label="Alasan refund (wajib)">
+            <input
+              className={inputClass}
+              name="refundReason"
+              required
+              placeholder="Deposit dikembalikan saat check-out, kelebihan bayar, dll."
+            />
+          </Field>
+        ) : null}
+        {method === "CITY_LEDGER" && !refundMode ? (
+          <p className="rounded-lg bg-surface-container-highest px-3 py-2 text-body-sm text-secondary">
+            Ditagihkan ke perusahaan / corporate / OTA (City Ledger AR). Tidak menambah uang laci;
+            Finance menagih lewat menu Piutang.
+          </p>
+        ) : null}
         {method === "OTA_COLLECT" ? (
           <p className="rounded-lg bg-surface-container-highest px-3 py-2 text-body-sm text-secondary">
             Membuat piutang UNSETTLED untuk {otaName ?? "OTA"}, diselesaikan Finance → Piutang OTA.

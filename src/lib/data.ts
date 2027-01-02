@@ -16,6 +16,7 @@ import type {
   DailyAri,
   DashboardData,
   Dataset,
+  EodBundle,
   FinanceData,
   FolioCharge,
   FolioData,
@@ -39,6 +40,7 @@ import type {
   RoomsData,
   SettingsData,
   Shift,
+  ShiftCashDrop,
   ShiftCashReference,
   ShiftReport,
   ShiftReportTransaction,
@@ -46,7 +48,7 @@ import type {
 } from "./types";
 import type { DashboardFilters } from "./selectors";
 import type { Viewer } from "./auth";
-import { buildShiftCashReference, buildShiftReport, paymentMethodLabel } from "./shift";
+import { buildEodBundle, buildShiftCashReference, buildShiftReport, paymentMethodLabel } from "./shift";
 import type { ShiftQuickAccess } from "./shift";
 
 let demoCache: { day: string; dataset: Dataset } | null = null;
@@ -102,7 +104,10 @@ const FOLIO_CHARGE_COLUMNS =
   "id, property_id, reservation_id, category, description, quantity, unit_price, amount, tax_amount, folio_window, business_date, is_room_night_charge, is_voided, voided_at, voided_by, void_reason, rebate_of_charge_id, is_rebate, created_at";
 
 const PAYMENT_COLUMNS =
-  "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, business_date, created_at";
+  "id, property_id, reservation_id, shift_id, method, amount, reference, notes, folio_window, business_date, is_refund, created_at";
+
+const SHIFT_CASH_DROP_COLUMNS =
+  "id, property_id, shift_id, amount, envelope_number, notes, dropped_by, witness_name, created_at";
 
 const HOUSEKEEPING_LOG_COLUMNS =
   "id, property_id, room_id, staff_id, started_at, completed_at, duration_minutes, notes";
@@ -187,6 +192,14 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
   const firstError = results.find((result) => result.error)?.error;
   if (firstError) throw new Error(`Unable to load property data: ${firstError.message}`);
 
+  // Mid-shift drops are a v1.15 table: a database without 0026 keeps working.
+  const cashDropResult = await supabase
+    .from("shift_cash_drops")
+    .select(SHIFT_CASH_DROP_COLUMNS)
+    .eq("property_id", propertyId)
+    .order("created_at", { ascending: false })
+    .limit(1000);
+
   const rows = <T,>(index: number): T[] => (results[index].data ?? []) as unknown as T[];
 
   const marketSegments = marketSegmentResult.error
@@ -207,6 +220,7 @@ const loadDataset = cache(async (viewer: Viewer): Promise<Dataset> => {
     charges: rows<FolioCharge>(7),
     payments: rows<Payment>(8),
     shifts: rows<Shift>(9),
+    cashDrops: cashDropResult.error ? [] : ((cashDropResult.data ?? []) as unknown as ShiftCashDrop[]),
     receivables: rows<OtaReceivable>(10),
     housekeeping: rows<HousekeepingLog>(11),
     ari: rows<DailyAri>(12),
@@ -319,6 +333,7 @@ export async function getShiftCashReference(
     return buildShiftCashReference(
       shift,
       dataset.payments.filter((payment) => payment.shift_id === shift.id),
+      dataset.cashDrops.filter((drop) => drop.shift_id === shift.id),
     );
   }
 
@@ -333,15 +348,23 @@ export async function getShiftCashReference(
     : await base.order("opened_at", { ascending: false }).limit(1).maybeSingle();
   if (!shift) return null;
 
-  const { data: payments } = await supabase
-    .from("payments")
-    .select("method, amount")
-    .eq("property_id", viewer.property.id)
-    .eq("shift_id", shift.id);
+  const [{ data: payments }, dropResult] = await Promise.all([
+    supabase
+      .from("payments")
+      .select("method, amount, is_refund")
+      .eq("property_id", viewer.property.id)
+      .eq("shift_id", shift.id),
+    supabase
+      .from("shift_cash_drops")
+      .select("amount")
+      .eq("property_id", viewer.property.id)
+      .eq("shift_id", shift.id),
+  ]);
 
   return buildShiftCashReference(
     shift as Pick<Shift, "id" | "cash_float" | "opening_cash">,
     (payments ?? []) as Pick<Payment, "method" | "amount">[],
+    dropResult.error ? [] : ((dropResult.data ?? []) as { amount: number }[]),
   );
 }
 
@@ -364,6 +387,7 @@ function shiftReportTransaction(
     methodLabel: paymentMethodLabel(payment.method),
     reference: reference || "—",
     amount: Number(payment.amount) || 0,
+    isRefund: payment.is_refund === true || payment.method === "DEPOSIT_REFUND",
   };
 }
 
@@ -402,6 +426,8 @@ export async function getShiftReport(viewer: Viewer, shiftId: string): Promise<S
       shift,
       cashierName,
       transactions,
+      charges: dataset.charges.filter((charge) => withinShift(charge.created_at, shift)),
+      cashDrops: dataset.cashDrops.filter((drop) => drop.shift_id === shift.id),
     });
   }
 
@@ -415,13 +441,32 @@ export async function getShiftReport(viewer: Viewer, shiftId: string): Promise<S
   if (!shiftRow) return null;
   const shift = shiftRow as Shift;
 
-  const { data: paymentRows } = await supabase
-    .from("payments")
-    .select(PAYMENT_COLUMNS)
-    .eq("property_id", viewer.property.id)
-    .eq("shift_id", shift.id)
-    .order("created_at", { ascending: true });
+  const windowEnd = shift.closed_at ?? new Date().toISOString();
+  const [{ data: paymentRows }, chargeResult, dropResult] = await Promise.all([
+    supabase
+      .from("payments")
+      .select(PAYMENT_COLUMNS)
+      .eq("property_id", viewer.property.id)
+      .eq("shift_id", shift.id)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("folio_charges")
+      .select(FOLIO_CHARGE_COLUMNS)
+      .eq("property_id", viewer.property.id)
+      .gte("created_at", shift.opened_at)
+      .lte("created_at", windowEnd)
+      .order("created_at", { ascending: true })
+      .limit(2000),
+    supabase
+      .from("shift_cash_drops")
+      .select(SHIFT_CASH_DROP_COLUMNS)
+      .eq("property_id", viewer.property.id)
+      .eq("shift_id", shift.id)
+      .order("created_at", { ascending: true }),
+  ]);
   const payments = (paymentRows ?? []) as unknown as Payment[];
+  const charges = chargeResult.error ? [] : ((chargeResult.data ?? []) as unknown as FolioCharge[]);
+  const cashDrops = dropResult.error ? [] : ((dropResult.data ?? []) as unknown as ShiftCashDrop[]);
 
   let cashierName = viewer.staff.full_name;
   if (shift.opened_by && shift.opened_by !== viewer.staff.id) {
@@ -484,6 +529,168 @@ export async function getShiftReport(viewer: Viewer, shiftId: string): Promise<S
     shift,
     cashierName,
     transactions,
+    charges,
+    cashDrops,
+  });
+}
+
+/** True when a ledger timestamp falls inside the shift window (open shifts: now). */
+function withinShift(iso: string | null | undefined, shift: Shift): boolean {
+  if (!iso) return false;
+  const at = new Date(iso).getTime();
+  const start = new Date(shift.opened_at).getTime();
+  if (Number.isNaN(at) || Number.isNaN(start) || at < start) return false;
+  if (!shift.closed_at) return true;
+  const end = new Date(shift.closed_at).getTime();
+  return Number.isNaN(end) || at <= end;
+}
+
+// Night Audit End-of-Day bundle: every shift of one business date, consolidated.
+export async function getEodBundle(viewer: Viewer, businessDate: string): Promise<EodBundle> {
+  const date = businessDate || viewer.property.current_business_date;
+
+  if (viewer.isDemo || !isSupabaseConfigured()) {
+    const dataset = demoDataset();
+    const shifts = dataset.shifts.filter((shift) => shift.business_date === date);
+    return buildEodBundle({
+      propertyName: dataset.property.name,
+      propertyTimezone: dataset.property.timezone,
+      businessDate: date,
+      shifts: shifts.map((shift) => ({
+        shift,
+        cashierName:
+          dataset.staff.find((member) => member.id === shift.opened_by)?.full_name ??
+          dataset.currentStaff.full_name,
+        transactions: dataset.payments
+          .filter((payment) => payment.shift_id === shift.id)
+          .map((payment) => {
+            const reservation = payment.reservation_id
+              ? dataset.reservations.find((item) => item.id === payment.reservation_id)
+              : undefined;
+            return shiftReportTransaction(payment, {
+              bookingCode: reservation?.code,
+              roomNumber: reservation?.room_id
+                ? dataset.rooms.find((room) => room.id === reservation.room_id)?.room_number
+                : null,
+              guestName: reservation
+                ? dataset.guests.find((guest) => guest.id === reservation.guest_id)?.full_name
+                : null,
+            });
+          }),
+        charges: dataset.charges.filter((charge) => withinShift(charge.created_at, shift)),
+        cashDrops: dataset.cashDrops.filter((drop) => drop.shift_id === shift.id),
+      })),
+      nightAudit: dataset.nightAudits.find((audit) => audit.business_date === date) ?? null,
+    });
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data: shiftRows } = await supabase
+    .from("shifts")
+    .select("*")
+    .eq("property_id", viewer.property.id)
+    .eq("business_date", date)
+    .order("opened_at", { ascending: true });
+  const shifts = (shiftRows ?? []) as Shift[];
+
+  const shiftIds = shifts.map((shift) => shift.id);
+  const [paymentResult, dropResult, staffResult, auditResult] = await Promise.all([
+    shiftIds.length
+      ? supabase
+          .from("payments")
+          .select(PAYMENT_COLUMNS)
+          .eq("property_id", viewer.property.id)
+          .in("shift_id", shiftIds)
+          .order("created_at", { ascending: true })
+      : Promise.resolve({ data: [] as Payment[], error: null }),
+    shiftIds.length
+      ? supabase
+          .from("shift_cash_drops")
+          .select(SHIFT_CASH_DROP_COLUMNS)
+          .eq("property_id", viewer.property.id)
+          .in("shift_id", shiftIds)
+          .order("created_at", { ascending: true })
+      : Promise.resolve({ data: [] as ShiftCashDrop[], error: null }),
+    supabase.from("staff").select("id, full_name").eq("property_id", viewer.property.id),
+    supabase
+      .from("night_audits")
+      .select("*")
+      .eq("property_id", viewer.property.id)
+      .eq("business_date", date)
+      .maybeSingle(),
+  ]);
+
+  const payments = (paymentResult.data ?? []) as unknown as Payment[];
+  const cashDrops = dropResult.error ? [] : ((dropResult.data ?? []) as unknown as ShiftCashDrop[]);
+  const staffNames = new Map(
+    ((staffResult.data ?? []) as { id: string; full_name: string }[]).map((member) => [
+      member.id,
+      member.full_name,
+    ]),
+  );
+
+  const openedTimes = shifts.map((shift) => new Date(shift.opened_at).getTime()).filter((at) => !Number.isNaN(at));
+  const earliest = openedTimes.length ? new Date(Math.min(...openedTimes)).toISOString() : `${date}T00:00:00.000Z`;
+  const chargeResult = await supabase
+    .from("folio_charges")
+    .select(FOLIO_CHARGE_COLUMNS)
+    .eq("property_id", viewer.property.id)
+    .gte("created_at", earliest)
+    .order("created_at", { ascending: true })
+    .limit(5000);
+  const charges = chargeResult.error ? [] : ((chargeResult.data ?? []) as unknown as FolioCharge[]);
+
+  const reservationIds = [
+    ...new Set(payments.map((payment) => payment.reservation_id).filter((id): id is string => Boolean(id))),
+  ];
+  const { data: reservationRows } = reservationIds.length
+    ? await supabase.from("reservations").select("id, code, room_id, guest_id").in("id", reservationIds)
+    : { data: [] as Pick<Reservation, "id" | "code" | "room_id" | "guest_id">[] };
+  const reservations = (reservationRows ?? []) as Pick<Reservation, "id" | "code" | "room_id" | "guest_id">[];
+
+  const roomIds = [
+    ...new Set(reservations.map((reservation) => reservation.room_id).filter((id): id is string => Boolean(id))),
+  ];
+  const guestIds = [
+    ...new Set(reservations.map((reservation) => reservation.guest_id).filter((id): id is string => Boolean(id))),
+  ];
+  const [roomResult, guestResult] = await Promise.all([
+    roomIds.length
+      ? supabase.from("rooms").select("id, room_number").in("id", roomIds)
+      : Promise.resolve({ data: [] as Pick<Room, "id" | "room_number">[] }),
+    guestIds.length
+      ? supabase.from("guests").select("id, full_name").in("id", guestIds)
+      : Promise.resolve({ data: [] as Pick<Guest, "id" | "full_name">[] }),
+  ]);
+  const roomNumbers = new Map(
+    ((roomResult.data ?? []) as Pick<Room, "id" | "room_number">[]).map((room) => [room.id, room.room_number]),
+  );
+  const guestNames = new Map(
+    ((guestResult.data ?? []) as Pick<Guest, "id" | "full_name">[]).map((guest) => [guest.id, guest.full_name]),
+  );
+  const reservationsById = new Map(reservations.map((reservation) => [reservation.id, reservation]));
+
+  return buildEodBundle({
+    propertyName: viewer.property.name,
+    propertyTimezone: viewer.property.timezone,
+    businessDate: date,
+    shifts: shifts.map((shift) => ({
+      shift,
+      cashierName: (shift.opened_by ? staffNames.get(shift.opened_by) : null) ?? viewer.staff.full_name,
+      transactions: payments
+        .filter((payment) => payment.shift_id === shift.id)
+        .map((payment) => {
+          const reservation = payment.reservation_id ? reservationsById.get(payment.reservation_id) : undefined;
+          return shiftReportTransaction(payment, {
+            bookingCode: reservation?.code,
+            roomNumber: reservation?.room_id ? roomNumbers.get(reservation.room_id) : null,
+            guestName: reservation ? guestNames.get(reservation.guest_id) : null,
+          });
+        }),
+      charges: charges.filter((charge) => withinShift(charge.created_at, shift)),
+      cashDrops: cashDrops.filter((drop) => drop.shift_id === shift.id),
+    })),
+    nightAudit: auditResult.error ? null : ((auditResult.data as NightAudit | null) ?? null),
   });
 }
 

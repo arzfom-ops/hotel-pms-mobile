@@ -22,6 +22,7 @@ import type {
   RoomMove,
   RoomType,
   Shift,
+  ShiftCashDrop,
   StaffMember,
 } from "./types";
 
@@ -889,6 +890,7 @@ export function createDemoDataset(): Dataset {
         received_by: null,
         folio_window: "A",
         business_date: reservation.check_in,
+        is_refund: false,
         created_at: `${reservation.check_in}T04:00:00.000Z`,
       });
       const settled = reservation.external_ref === "TVL-88101" || reservation.external_ref === "BDC-7711980";
@@ -918,6 +920,7 @@ export function createDemoDataset(): Dataset {
         received_by: "staff-owner",
         folio_window: "A",
         business_date: (reservation.checked_in_at ?? reservation.check_in).slice(0, 10),
+        is_refund: false,
         created_at: `${(reservation.checked_in_at ?? reservation.check_in).slice(0, 10)}T05:00:00.000Z`,
       });
     }
@@ -936,6 +939,7 @@ export function createDemoDataset(): Dataset {
     received_by: "staff-owner",
     folio_window: "A",
     business_date: today,
+    is_refund: false,
     created_at: `${today}T02:30:00.000Z`,
   });
   payments.push({
@@ -950,7 +954,41 @@ export function createDemoDataset(): Dataset {
     received_by: "staff-owner",
     folio_window: "A",
     business_date: today,
+    is_refund: false,
     created_at: `${today}T03:10:00.000Z`,
+  });
+
+  // v1.15 cashier SOP demo rows: one mid-shift drop, one corporate City Ledger
+  // settlement and one cash refund inside the active shift.
+  payments.push({
+    id: `pay-${paymentSeq++}`,
+    property_id: PROPERTY_ID,
+    reservation_id: "res-9",
+    shift_id: "shift-open",
+    method: "CITY_LEDGER",
+    amount: 750000,
+    reference: "PO-CORP-2291",
+    notes: "Invoice perusahaan — ditagih Finance",
+    received_by: "staff-owner",
+    folio_window: "A",
+    business_date: today,
+    is_refund: false,
+    created_at: `${today}T03:40:00.000Z`,
+  });
+  payments.push({
+    id: `pay-${paymentSeq++}`,
+    property_id: PROPERTY_ID,
+    reservation_id: "res-11",
+    shift_id: "shift-open",
+    method: "CASH",
+    amount: 100000,
+    reference: "Kelebihan bayar dikembalikan",
+    notes: "Refund tunai ke tamu",
+    received_by: "staff-owner",
+    folio_window: "A",
+    business_date: today,
+    is_refund: true,
+    created_at: `${today}T04:05:00.000Z`,
   });
 
   const addOns: [string, FolioCharge["category"], string, number, number][] = [
@@ -1085,6 +1123,20 @@ export function createDemoDataset(): Dataset {
     });
   }
 
+  const cashDrops: ShiftCashDrop[] = [
+    {
+      id: "drop-1",
+      property_id: PROPERTY_ID,
+      shift_id: "shift-open",
+      amount: 500000,
+      envelope_number: "ENV-001",
+      notes: "Setor brankas jam 10:00",
+      dropped_by: "staff-owner",
+      witness_name: "Supervisor FO",
+      created_at: `${today}T03:00:00.000Z`,
+    },
+  ];
+
   const shifts: Shift[] = [
     {
       id: "shift-verified",
@@ -1140,6 +1192,21 @@ export function createDemoDataset(): Dataset {
         counts: { "100000": 25, "50000": 10, "20000": 5, "10000": 4, "5000": 2 },
         coins: 0,
         total: 3150000,
+      },
+      cash_float_retained: 300000,
+      remittance_amount: 2850000,
+      cash_drop_total: 0,
+      variance_amount: -35000,
+      variance_note: "Kurang Rp 35.000 — kembalian tamu tidak tercatat, sudah dilaporkan ke supervisor.",
+      closing_checklist: {
+        items: {
+          sales_summary: true,
+          edc_settlement: true,
+          cash_float: true,
+          remittance_envelope: true,
+          logout_ready: true,
+        },
+        all_checked: true,
       },
     },
     {
@@ -1303,6 +1370,7 @@ export function createDemoDataset(): Dataset {
     charges,
     payments,
     shifts,
+    cashDrops,
     receivables,
     housekeeping,
     ari,
