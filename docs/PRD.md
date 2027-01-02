@@ -1245,7 +1245,51 @@ the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no rena
 `market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
 Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
-### v1.14.0 — Repeater Guest Signature Reuse, Per-Night Rate UI Sync, Full Market Segment CRUD & Hospitality Folio Void/Rebate (Current Release)
+### v1.14.1 — AI KTP / Passport Scan via OpenRouter Multi-Model `:free` with Automatic Local OCR Fallback (Current Release)
+
+Release v1.14.1 makes the front desk faster at the one moment that always has a queue behind it:
+reading an identity document. Since v1.8 the scan was **local only** (`tesseract.js` in the browser),
+which is private but slow on a cheap lobby phone and could not infer a salutation or a passport number.
+Now a compressed copy of the photo is sent to **OpenRouter** from an authenticated server route, which
+walks a queue of `:free` vision models until one returns usable JSON. The browser fills **Title**,
+**Kewarganegaraan**, **Nama Lengkap** and **No. KTP / Paspor** in seconds, and shows a subtle provenance
+note. Nothing is removed: when the key is absent, every model is rate-limited, a call times out, or the
+answer is unparseable, the client silently runs the **existing local OCR** — the front office never sees
+an error and never has to press a second button. The photo is processed **strictly in memory**: it is
+never written to Storage, a temp file, or a log line. No database migration ships with this release.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 197 | **`POST /api/ocr/ktp`** | Authenticated server route (`getViewer()`); unauthenticated callers — including Demo Mode, which has no session — get `401 { ok: false, fallback: true, reason: 'UNAUTHENTICATED' }`. Body contract: `{ imageDataUrl: string }`. |
+| 198 | **Missing key is not an error** | When `OPENROUTER_API_KEY` is empty the route answers HTTP `200` with `{ ok: false, fallback: true, reason: 'NO_API_KEY' }`, so a deployment without AI simply keeps local OCR and the FO sees no toast. |
+| 199 | **Payload guard** | `imageDataUrl` must match `data:image/(png|jpeg|webp);base64,…` and stay `<= 2 MB`; the JSON body is capped at ~2 MB + 64 KB. Oversized or malformed payloads answer `PAYLOAD_TOO_LARGE` (413) / `INVALID_PAYLOAD` (400), both with `fallback: true`. |
+| 200 | **Multi-model `:free` queue** | Ordered fallback: `google/gemma-3-27b-it:free` → `qwen/qwen2.5-vl-72b-instruct:free` → `meta-llama/llama-3.2-11b-vision-instruct:free` → `openrouter/free`. `OPENROUTER_KTP_MODELS` (comma separated) overrides the list at runtime, so a retired `:free` model is swapped in the Vercel dashboard without a redeploy. |
+| 201 | **Strict timeouts** | `AbortController` with **7 s per model** and a **20 s total budget** (`min(7 s, remaining)`, loop stops below 1.2 s), comfortably inside the Vercel Hobby limit; `maxDuration = 30` documents the ceiling. |
+| 202 | **Skip on 429 / 5xx / timeout / bad JSON** | A non-`ok` response, an abort, or an unparseable answer immediately continues with the next model. Only a parseable answer with at least a name or a document number is accepted. |
+| 203 | **Structured extraction prompt** | System prompt demands **strict JSON only** (no fences, no prose) with `nik`, `full_name`, `nationality`, `title`; `HTTP-Referer` and `X-Title` headers identify the app to OpenRouter. |
+| 204 | **Sanitisation** | Markdown fences and surrounding prose are stripped, the first `{…}` object is parsed, then fields are normalised: `nik` keeps a 16-digit NIK or an alphanumeric passport number (spaces/dots removed, `""` when unreadable), `full_name` drops labels like `Nama:` and is title-cased when the model shouts, `nationality` becomes a 3-letter code via `toNationalityCode()` with `INA` as default, `title` maps `LAKI-LAKI`/`M` → `"Mr."`, `PEREMPUAN`/`F` → `"Mrs."`, otherwise `""`. |
+| 205 | **Success payload** | `{ ok: true, engine: 'openrouter', model, data: { nik, full_name, nationality, title } }` with `Cache-Control: no-store`. If the whole queue fails: `{ ok: false, fallback: true, reason: 'ALL_MODELS_FAILED' }` (HTTP 200). |
+| 206 | **Client compression** | Before the request the browser re-encodes the capture on an offscreen `<canvas>` at **max width 1024 px / JPEG 0.75** (`compressForAiScan()`), so a lobby phone on weak Wi-Fi uploads ~100–180 KB. The 1000 px / 0.7 copy used for Storage is untouched. |
+| 207 | **AI-first scan flow** | Tapping **Scan KTP** shows *"Memindai KTP…"*, posts to `/api/ocr/ktp`, and on `ok: true` fills **Title** (only when detected), **Kewarganegaraan**, **Nama Lengkap** and **No. KTP / Paspor** in `reservation-modal.tsx` (and the Edit Reservasi guest profile) with the note *"Dipindai via AI — periksa & koreksi sebelum menyimpan."* |
+| 208 | **Seamless local fallback** | `fallback: true`, `401`, a timeout, or any network failure switches to the unchanged v1.8 `tesseract.js` path and the note becomes *"Dipindai via OCR lokal — periksa & koreksi sebelum menyimpan."* No error banner, no second tap, no lost photo. |
+| 209 | **Privacy unchanged** | The image travels in the request body only; the route never writes it to disk, Supabase Storage, or logs, and the client keeps it in React state until the form is saved. Passports are supported for the first time (`nik` = passport number, `nationality` = ISO-3, `title` from passport sex). |
+| 210 | **Demo Mode intact** | Demo has no session, so the route answers `401` and the scanner goes straight to local OCR; every v1.0–v1.14.0 feature, the `:free` key being optional, and the existing tesseract.js fallback keep working with no database and no key. |
+
+Implementation lives in `src/app/api/ocr/ktp/route.ts`, `src/lib/ktp-ai.ts` (`DEFAULT_KTP_MODELS`,
+`ktpModelQueue`, `KTP_AI_PROMPT`, `parseKtpAiContent`, `normalizeKtpAiData`),
+`src/lib/ktp-ai-client.ts` (`compressForAiScan`, `requestAiKtpScan`),
+`src/components/reservations/ktp-scanner.tsx` (AI-first flow, `KtpScanEngine`, `title`),
+`src/components/reservations/reservation-modal.tsx`, `src/components/reservations/edit-reservation-sheet.tsx`,
+and `.env.example` (`OPENROUTER_API_KEY`, `OPENROUTER_KTP_MODELS`).
+
+**Non-goals for v1.14.1**: no schema change or migration, no image persistence of any kind (no bucket,
+no temp file, no log), no paid models and no automatic paid upgrade when the free queue is exhausted, no
+streaming or partial results, no address extraction from the AI pass (local OCR still fills `Alamat`),
+no confidence score or per-field manual review gate, no change to `extractKtpFromImage()` parsing rules,
+no change to GCF duplicate detection, registration cards, folio, tax math, Night Audit, Shift Handover,
+subscription guards, or any v1.0–v1.14.0 behaviour.
+
+### v1.14.0 — Repeater Guest Signature Reuse, Per-Night Rate UI Sync, Full Market Segment CRUD & Hospitality Folio Void/Rebate (Previous Release)
 
 Release v1.14.0 closes four gaps that a real front desk hits every week. A **returning (repeater)
 guest** no longer signs twice: the signature already on file is reused, and no second PNG is uploaded

@@ -5,7 +5,11 @@ import { ArrowLeftRight, Lock, UserCog } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Field } from "@/components/ui/primitives";
-import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
+import {
+  KtpScanner,
+  type KtpScanEngine,
+  type KtpScanOutcome,
+} from "@/components/reservations/ktp-scanner";
 import { NightlyRateEditor } from "@/components/reservations/nightly-rate-editor";
 import { inputClass } from "@/components/styles";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
@@ -88,6 +92,7 @@ export function EditReservationSheet({
   const [guestNationality, setGuestNationality] = useState(guest.nationality);
   const [idCardData, setIdCardData] = useState("");
   const [ktpNotice, setKtpNotice] = useState<string | null>(null);
+  const [ktpEngine, setKtpEngine] = useState<KtpScanEngine | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -227,6 +232,7 @@ export function EditReservationSheet({
     if (outcome.address) setGuestAddress(outcome.address);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setGuestNationality(nationalityCode);
+    setKtpEngine(outcome.engine);
     setKtpNotice(null);
 
     // Guard against duplicates: warn when the NIK already belongs to another guest.
@@ -249,6 +255,7 @@ export function EditReservationSheet({
   const clearKtpScan = () => {
     setIdCardData("");
     setKtpNotice(null);
+    setKtpEngine(null);
   };
 
   if (isClosed) {
@@ -610,6 +617,13 @@ export function EditReservationSheet({
           </p>
           <div className="mb-3">
             <KtpScanner onScanned={applyKtpScan} onCleared={clearKtpScan} />
+            {ktpEngine ? (
+              <p className="mt-1 text-label-sm text-outline">
+                {ktpEngine === "ai"
+                  ? "Dipindai via AI — periksa & koreksi sebelum menyimpan."
+                  : "Dipindai via OCR lokal — periksa & koreksi sebelum menyimpan."}
+              </p>
+            ) : null}
             {ktpNotice ? (
               <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
                 {ktpNotice}
