@@ -881,7 +881,7 @@ schema migration is required and every v1.0–v1.10.2 behaviour is unchanged.
 | --- | --- | --- |
 | 87 | **No digital signature on the print bill** | `InvoiceDocument` no longer receives a `signatureUrl` prop and never renders an `<img>` of `reservations.signature_path`; `folio-client.tsx` dropped the `invoiceSignatureUrl` state and the effect that resolved a signed URL when the invoice opened. The invoice footer is a two-column manual block — **Tamu / Guest** with the guest name printed under the line, **Kasir / Front Office** with a blank staff line — plus a caption stating the document is signed by hand on hand-over. |
 | 88 | **Cetak Reg. Card action** | A secondary button **Cetak Reg. Card** (`IdCard` icon) sits in the Folio header right beside **Cetak / PDF Invoice** and opens the new `RegistrationCardSheet`. The sheet is a bottom sheet on `< 1024px` and a centred dialog (`max-w-4xl`) on `>= 1024px`, matching the invoice and receipt sheets. |
-| 89 | **Guest Registration Card document** | `registration-card-sheet.tsx` renders a print-ready card: property header (name, legal name, address, phone/email) with the title **GUEST REGISTRATION CARD** + booking code; **Data Tamu** (full name with title, ID/KTP/Passport number, nationality, phone, email, full address); **Detail Menginap** (room number & category, check-in 14:00, check-out 12:00, nights, adults/children, rate plan, meal plan, market segment, room rate, total stay, booking source, guarantee); six **Ketentuan Menginap** house rules (check-in/check-out hours, late check-out charge, room & facility billing responsibility, inventory damage, smoking/prohibited items/extra occupants, valuables); and the signature block. The **Tamu / Guest** side prints the digital check-in signature through a 5-minute signed URL plus `signed_at`, or a blank signature line when `signature_path` is empty (pre-printing for `CONFIRMED` arrivals); the **Front Office / Resepsionis** side always stays blank. |
+| 89 | **Guest Registration Card document** | `registration-card-sheet.tsx` renders a print-ready card: property header (name, legal name, address, phone/email) with the title **GUEST REGISTRATION CARD** + booking code; **Data Tamu** (full name with title, ID/KTP/Passport number, nationality, phone, email, full address); **Detail Menginap** (room number & category, check-in 14:00, check-out 12:00, nights, adults/children, rate plan, meal plan, market segment, room rate, total stay, booking source, guarantee); the property's resolved **Ketentuan Menginap** house rules (Settings → Profil Properti, six built-in hospitality defaults when `properties.house_rules` is null, v1.14.2); and the signature block. The **Tamu / Guest** side prints the digital check-in signature through a 5-minute signed URL plus `signed_at`, or a blank signature line when `signature_path` is empty (pre-printing for `CONFIRMED` arrivals); the **Front Office / Resepsionis** side always stays blank. |
 | 90 | **Print isolation** | **Cetak Registration Card** calls `window.print()`; `@media print` in `src/app/globals.css` now whitelists `#registration-card-print`, so only the card prints on A4/A5 without app chrome. The modal shows a non-printing notice when the guest has not signed yet or when the signed URL cannot be resolved. |
 
 Implementation lives in `src/app/(app)/reservations/[id]/invoice-sheet.tsx`,
@@ -1245,7 +1245,54 @@ the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no rena
 `market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
 Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
-### v1.14.1 — AI KTP / Passport Scan via OpenRouter Multi-Model `:free` with Automatic Local OCR Fallback (Current Release)
+### v1.14.2 — Customisable House Rules per Property with Default Fallback & Guest Document Sync + Desktop Top Bar Cleanup (Current Release)
+
+Release v1.14.2 turns the six hardcoded **Ketentuan Menginap** bullets into per-property master data.
+Until now the same six Indonesian hospitality terms were baked into the registration card, while the
+check-in signature box printed a shorter, different summary — so a hotel with a 13:00 check-out, a pet
+policy, or a mandatory deposit had no way to say it. The Owner now edits one ordered list in
+**Settings → Profil Properti → Ketentuan Menginap (House Rules)**: edit each point inline, add a point,
+delete a point, reorder with Up/Down, or press **Reset ke Default**. `properties.house_rules` is nullable
+and **null means the six built-in defaults**, so every existing property and every newly provisioned
+partner keeps working with no backfill and no seed script. One switch, **Tampilkan juga di Konfirmasi
+Reservasi (PDF)**, decides whether the confirmation letter carries a compact house-rules block —
+default `false`, so confirmation letters stay exactly as they were in v1.14.1. The same resolved list now
+feeds the **Guest Registration Card**, the **check-in signature modal** and the **public QR signing page**
+(through `get_signature_request()`), so the guest reviews and signs the hotel's actual rules. A cosmetic
+front-desk annoyance is fixed in the same drop: the desktop top bar no longer shows the duplicate
+**`+ Booking / Walk-in`** button next to the shift status pill; the working **`+ Walk-in / Booking`**
+button on the Today header stays, and no mobile layout or mobile booking trigger is touched.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 211 | **`properties.house_rules`** | `JSONB`, nullable, plus `properties_house_rules_array_check` (`house_rules IS NULL OR jsonb_typeof(house_rules) = 'array'`). `null` = the six built-in hospitality defaults, so no backfill is required for existing or newly provisioned properties. |
+| 212 | **`properties.show_house_rules_on_confirmation`** | `BOOLEAN NOT NULL DEFAULT false`. Opt-in compact block on the Reservation Confirmation PDF; `false` keeps the v1.14.1 letter byte-for-byte. |
+| 213 | **Shared default list** | `src/lib/house-rules.ts` exports `DEFAULT_HOUSE_RULES` — the six Indonesian hospitality rules: 14:00 check-in / 12:00 check-out, late check-out charge, responsibility for room, service charge, PB1 and facilities, inventory damage or loss, smoking / prohibited items / unregistered occupants, and valuables not deposited at the front office or safe deposit box. |
+| 214 | **`resolveHouseRules()` / `sanitizeHouseRules()`** | Sanitisation trims every entry and drops blanks or non-strings; `resolveHouseRules(rules)` returns the sanitised non-empty custom array when present, otherwise a copy of `DEFAULT_HOUSE_RULES`. One answer for every guest-facing document. |
+| 215 | **Settings → Profil Properti editor** | New **Ketentuan Menginap (House Rules)** card initialised from `resolveHouseRules(property.house_rules)`: numbered inline textareas, **+ Tambah Poin**, per-rule Up/Down reorder, delete (the last rule is protected), **Reset ke Default**, and the **Tampilkan juga di Konfirmasi Reservasi (PDF)** checkbox. Guarded by `settings.manage`; other roles see a read-only fieldset. |
+| 216 | **`updateHouseRules()`** | New server action in `src/app/actions/settings.ts`: permission check, at least one rule, max 20 rules and 500 characters per rule, writes `house_rules` + `show_house_rules_on_confirmation`, then revalidates Settings, Today, Rooms, Finance and Reports. A database without migration 0024 answers *"Migrasi 0024_custom_house_rules.sql belum dijalankan pada database ini."* |
+| 217 | **Registration Card sync** | The hardcoded `HOUSE_RULES` constant is gone: **KETENTUAN MENGINAP (HOUSE RULES)** prints `resolveHouseRules(property.house_rules)` as a numbered list on screen, on paper and in the print-only `#registration-card-print` copy. |
+| 218 | **Signature modal + public QR page sync** | `RegistrationCardSummary` renders the resolved list inside a scrollable **Ketentuan Menginap** box, and `SignatureSummary.houseRules` carries it from Today, from Folio and from the public page, so the receptionist and the guest see the same terms. |
+| 219 | **`get_signature_request()` v1.14.2** | Same contract as v1.13.0 plus `'house_rules', p.house_rules`; `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `anon, authenticated, service_role`, so an anonymous guest scanning the QR sees the real terms without a session. |
+| 220 | **Confirmation PDF opt-in** | `reservation-confirmation-sheet.tsx` renders a compact **Ketentuan Menginap** numbered list at the bottom of the letter only when `show_house_rules_on_confirmation === true`; otherwise the confirmation stays clean and unchanged. |
+| 221 | **Desktop top bar cleanup** | The duplicate `+ Booking / Walk-in` link (and its `canBook` prop, `Plus` import and layout wiring) is removed from `DesktopTopbar`, so the search field, property switcher, business date, shift pill, bell and profile menu stay uncluttered. The working `+ Walk-in / Booking` button on the Today header and every mobile booking trigger are untouched. |
+| 222 | **Demo Mode intact** | The demo property keeps `house_rules = null`, so the six defaults render on every document; the editor is fully explorable but read-only (`DEMO_MESSAGE`), and no v1.0–v1.14.1 behaviour — OTA rate confidentiality, repeater signature reuse, mobile navigation, booking buttons — changes. |
+
+Implementation lives in `supabase/migrations/0024_custom_house_rules.sql`,
+`src/lib/house-rules.ts` (`DEFAULT_HOUSE_RULES`, `sanitizeHouseRules`, `resolveHouseRules`),
+`src/app/actions/settings.ts` (`updateHouseRules`), `src/app/(app)/settings/settings-client.tsx`
+(`HouseRulesSection`), `src/app/(app)/reservations/[id]/registration-card-sheet.tsx`,
+`src/components/signatures/registration-card-summary.tsx`, `src/app/sign/[token]/page.tsx`,
+`src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, and
+`src/components/shell/desktop-shell.tsx`.
+
+**Non-goals for v1.14.2**: no rich text, images or per-rule translations (plain text only), no separate
+house rules per room type or rate plan, no versioned acceptance history or per-guest signature audit
+beyond `signed_at`, no house rules on the invoice or the WhatsApp receipt, no automatic translation, no
+change to tax math, Night Audit, shift handover, folio windows, subscriptions, or any v1.0–v1.14.1
+behaviour.
+
+### v1.14.1 — AI KTP / Passport Scan via OpenRouter Multi-Model `:free` with Automatic Local OCR Fallback (Previous Release)
 
 Release v1.14.1 makes the front desk faster at the one moment that always has a queue behind it:
 reading an identity document. Since v1.8 the scan was **local only** (`tesseract.js` in the browser),
@@ -2024,8 +2071,9 @@ Print-document split only; no schema change and no change to folio math, check-o
   `getGuestSignatureUrl` server action (`fo.actions` permission, 300 s signed URL) only when it opens
   and `reservations.signature_path` is set, then renders the document twice: inside the scrollable
   modal body and in a `hidden print:block` `#registration-card-print` container, mirroring the
-  invoice/receipt pattern. House rules live in the local `HOUSE_RULES` constant so the printed terms
-  stay identical for every property.
+  invoice/receipt pattern. House rules lived in a local `HOUSE_RULES` constant so the printed terms
+  stayed identical for every property (v1.14.2 replaced that constant with the per-property
+  `properties.house_rules` list resolved by `src/lib/house-rules.ts`).
 - **Folio wiring** — `folio-client.tsx` gained `registrationCardOpen` state and a **Cetak Reg. Card**
   button next to **Cetak / PDF Invoice**; the previous `invoiceSignatureUrl` state and its effect were
   removed. `Profil Tamu → Lihat TTD` remains the staff-only way to inspect the digital signature in
@@ -2233,6 +2281,7 @@ access gate, and server-side room quota enforcement.
 | `reservation_change_logs` | v1.7 append-only audit: `property_id`, `reservation_id`, `action_type` (`EDIT_RESERVATION` / `RATE_OVERRIDE` / `ROOM_MOVE` / `GUEST_UPDATE`), `changes` JSONB (`{ field: { old, new } }`), `reason`, `business_date`, `changed_by`, `created_at`; index `(reservation_id, created_at DESC)`; RLS select for the property and insert guarded by `fo.actions`. |
 | `reservations` (v1.7) | No new columns. `room_id`, `room_type_id`, `room_rate`, `room_total`, `service_charge`, `pb1`, `total_amount`, and `breakfast_allocation` are updated by the `move_room` RPC and the state-aware edit action; `folio_charges` are never rewritten. |
 | `reservations` (v1.9) | `signature_path` (`TEXT`), `signed_at` (`TIMESTAMPTZ`), `signature_token` (`UUID`), `signature_token_expires_at` (`TIMESTAMPTZ`), plus partial index `reservations_signature_token_idx (signature_token) WHERE signature_token IS NOT NULL`. The token columns are single-use capability fields cleared by `complete_guest_signature`. |
+| `properties` (v1.14.2) | `house_rules` (`JSONB`, nullable, `properties_house_rules_array_check`: `IS NULL OR jsonb_typeof(house_rules) = 'array'`) — ordered guest house-rule strings, `null` = the six built-in hospitality defaults; `show_house_rules_on_confirmation` (`BOOLEAN NOT NULL DEFAULT false`) — opt-in compact house-rules block on the Reservation Confirmation PDF. `get_signature_request()` is re-created to return `house_rules` for the public QR signing page. |
 | `properties` (v1.11) | `city` (`TEXT`, nullable), `subscription_plan` (`TEXT NOT NULL DEFAULT 'STARTER'`, `CHECK IN ('STARTER','BASIC','GROWTH','STANDARD','PRO')`), `extra_rooms` (`INTEGER NOT NULL DEFAULT 0`, `CHECK >= 0`), `subscription_status` (`TEXT NOT NULL DEFAULT 'TRIAL'`, `CHECK IN ('TRIAL','ACTIVE','SUSPENDED')`), `trial_ends_at` / `subscription_ends_at` (`TIMESTAMPTZ`, nullable). Existing rows with both dates `null` are backfilled to `ACTIVE` + `now() + interval '30 days'`. Trigger `guard_property_subscription` (`BEFORE INSERT OR UPDATE`) keeps billing admin-only. |
 | `platform_admins` (v1.11) | `user_id` (`UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE`), `email` (`TEXT`), `full_name` (`TEXT`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`). RLS enabled with a select policy limited to the caller's own row; grants are `SELECT` only, so admins are provisioned by SQL (service role), never from the app. Helper `public.is_platform_admin()` (`SECURITY DEFINER`, `SET search_path = public`) answers the guard question. |
 | `property_memberships` (v1.12) | `id` (`UUID PK`), `user_id` (`UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE`), `property_id` (`UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE`), `role_id` (`UUID NOT NULL REFERENCES roles(id)`), `full_name` (`TEXT NOT NULL`), `email` (`TEXT NOT NULL`), `is_active` (`BOOLEAN NOT NULL DEFAULT true`), `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`), `UNIQUE (user_id, property_id)`; indexes on `user_id` and `(property_id, is_active)`. RLS `SELECT` for `user_id = auth.uid()` **or** `property_id = current_property_id()`; writes only through `SECURITY DEFINER` RPCs. |

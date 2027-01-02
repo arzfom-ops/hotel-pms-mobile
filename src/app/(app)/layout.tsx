@@ -73,7 +73,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           staffName={viewer.staff.full_name}
           staffEmail={viewer.staff.email}
           roleName={viewer.role.name}
-          canBook={canBook}
           businessDate={businessDate}
           wallClockDate={wallClockDate}
           timezone={viewer.property.timezone}

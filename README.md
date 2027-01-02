@@ -44,7 +44,7 @@ cp .env.example .env.local    # fill in the Supabase values
 npm run dev
 ```
 
-Then apply every file in `supabase/migrations/` in order (0001 → 0022) in the Supabase SQL editor.
+Then apply every file in `supabase/migrations/` in order (0001 → 0024) in the Supabase SQL editor.
 
 The first script creates the enum types, tables, indexes, RLS policies, the signup bootstrap trigger
 and the RPCs used by the app and the channel manager API. Later migrations are idempotent and can be

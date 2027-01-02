@@ -97,6 +97,10 @@ export interface Property {
   night_audit_mode: NightAuditMode;
   active_segments: GuestSegment[];
   default_segment: GuestSegment;
+  /** Ordered guest house rules; null means the six built-in hospitality defaults. */
+  house_rules: string[] | null;
+  /** Print the compact Ketentuan Menginap block on the Reservation Confirmation PDF. */
+  show_house_rules_on_confirmation: boolean;
   subscription_plan: SubscriptionPlan;
   extra_rooms: number;
   subscription_status: SubscriptionStatus;
@@ -283,6 +287,8 @@ export interface SignatureSummary {
   totalAmount: number;
   /** OTA stays hide the room rate on the guest-facing registration card. */
   ota: boolean;
+  /** Property house rules the guest reviews and signs; already resolved to the defaults. */
+  houseRules: string[];
 }
 
 export interface FolioCharge {

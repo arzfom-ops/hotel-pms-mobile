@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Building2,
   Check,
   Coffee,
@@ -13,6 +15,7 @@ import {
   Pencil,
   Percent,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Star,
   Tags,
@@ -25,10 +28,11 @@ import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Badge, RoomStatusBadge } from "@/components/ui/badge";
 import { EmptyState, Field } from "@/components/ui/primitives";
-import { cardClass, inputClass, labelClass, secondaryButton } from "@/components/styles";
+import { cardClass, inputClass, labelClass, secondaryButton, smallButton } from "@/components/styles";
 import { ALL_PERMISSIONS, can } from "@/lib/permissions";
 import { planLabel, subscriptionOf } from "@/lib/billing";
 import { formatDate, formatIDR } from "@/lib/format";
+import { DEFAULT_HOUSE_RULES, resolveHouseRules } from "@/lib/house-rules";
 import { resolveMarketSegments, segmentLabel } from "@/lib/segments";
 import {
   NIGHT_AUDIT_MODE_OPTIONS,
@@ -61,6 +65,7 @@ import {
   toggleMealPlan,
   toggleRatePlan,
   updateAddonItem,
+  updateHouseRules,
   updateMarketSegment,
   updateMealPlan,
   updateRatePlan,
@@ -131,6 +136,12 @@ export function SettingsClient({
       {tab === "profile" ? (
         <>
           <PropertyProfileSection data={data} canManage={canManage} />
+          <HouseRulesSection
+            key={data.property.id}
+            data={data}
+            canManage={canManage}
+            isDemo={isDemo}
+          />
           <ChannelManagerSection data={data} canManage={canManage} isDemo={isDemo} />
         </>
       ) : null}
@@ -834,6 +845,186 @@ function PropertyProfileSection({
         Business date hanya berubah lewat Night Audit. Mode <b>Otomatis</b> memajukan tanggal buku
         begitu jam 00:00 lokal properti lewat, tanpa menutup shift kasir yang masih terbuka dan tanpa
         menandai tamu yang belum check-in sebagai no-show — keduanya menunggu staf pagi.
+      </p>
+    </section>
+  );
+}
+
+const HOUSE_RULES_LIMIT = 20;
+
+function RuleActionButton({
+  label,
+  onClick,
+  disabled = false,
+  danger = false,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className={`flex h-7 w-7 items-center justify-center rounded-md bg-surface-container text-on-surface-variant transition hover:bg-surface-container-high disabled:opacity-30 ${
+        danger ? "hover:text-error" : ""
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Ketentuan Menginap editor: the same list feeds the Registration Card, the
+ * check-in signature modal, the public QR page and (opt-in) the confirmation
+ * PDF. A property that never saved rules keeps `house_rules = null` and shows
+ * the six built-in hospitality defaults.
+ */
+function HouseRulesSection({
+  data,
+  canManage,
+  isDemo,
+}: {
+  data: SettingsData;
+  canManage: boolean;
+  isDemo: boolean;
+}) {
+  const [rules, setRules] = useState<string[]>(() => resolveHouseRules(data.property.house_rules));
+  const [showOnConfirmation, setShowOnConfirmation] = useState(
+    Boolean(data.property.show_house_rules_on_confirmation),
+  );
+
+  const replaceRule = (index: number, value: string) =>
+    setRules((current) => current.map((rule, position) => (position === index ? value : rule)));
+
+  const moveRule = (index: number, offset: -1 | 1) =>
+    setRules((current) => {
+      const target = index + offset;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+
+  const addRule = () =>
+    setRules((current) => (current.length >= HOUSE_RULES_LIMIT ? current : [...current, ""]));
+
+  const removeRule = (index: number) =>
+    setRules((current) =>
+      current.length <= 1 ? current : current.filter((_, position) => position !== index),
+    );
+
+  return (
+    <section className={`${cardClass} p-3.5 lg:p-space-lg`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">
+            Ketentuan Menginap (House Rules)
+          </h2>
+          <p className="mt-1 text-[11px] text-on-surface-variant">
+            Dipakai di Registration Card, modal Tanda Tangan Check-In, halaman QR tamu, dan
+            Konfirmasi Reservasi bila diaktifkan di bawah.
+          </p>
+        </div>
+        <Badge tone="slate">{rules.length} poin</Badge>
+      </div>
+
+      <ActionForm
+        action={updateHouseRules}
+        submitLabel="Simpan ketentuan menginap"
+        pendingLabel="Menyimpan…"
+        className="mt-3 space-y-2"
+      >
+        <fieldset disabled={!canManage} className="space-y-2 disabled:opacity-70">
+          {rules.map((rule, index) => (
+            <div key={index} className="rounded-xl bg-surface-container-low p-2">
+              <div className="flex items-start gap-2">
+                <span className="mt-2 w-4 flex-shrink-0 text-right text-label-sm text-on-surface-variant">
+                  {index + 1}.
+                </span>
+                <textarea
+                  name="rule"
+                  rows={2}
+                  value={rule}
+                  onChange={(event) => replaceRule(index, event.target.value)}
+                  aria-label={`Ketentuan menginap ${index + 1}`}
+                  className={`${inputClass} min-h-[64px] flex-1 bg-surface-container-lowest py-2 text-body-sm`}
+                />
+              </div>
+              <div className="mt-1 flex items-center justify-end gap-1">
+                <RuleActionButton
+                  label={`Naikkan ketentuan ${index + 1}`}
+                  onClick={() => moveRule(index, -1)}
+                  disabled={index === 0}
+                >
+                  <ArrowUp className="h-3.5 w-3.5" strokeWidth={2} />
+                </RuleActionButton>
+                <RuleActionButton
+                  label={`Turunkan ketentuan ${index + 1}`}
+                  onClick={() => moveRule(index, 1)}
+                  disabled={index === rules.length - 1}
+                >
+                  <ArrowDown className="h-3.5 w-3.5" strokeWidth={2} />
+                </RuleActionButton>
+                <RuleActionButton
+                  label={`Hapus ketentuan ${index + 1}`}
+                  onClick={() => removeRule(index)}
+                  disabled={rules.length <= 1}
+                  danger
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                </RuleActionButton>
+              </div>
+            </div>
+          ))}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={addRule}
+              disabled={rules.length >= HOUSE_RULES_LIMIT}
+              className={smallButton}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Tambah Poin
+            </button>
+            <button
+              type="button"
+              onClick={() => setRules([...DEFAULT_HOUSE_RULES])}
+              className={smallButton}
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} /> Reset ke Default
+            </button>
+          </div>
+
+          <label className="flex items-start gap-2 rounded-xl bg-surface-container-low px-3 py-2.5 text-[11px] font-semibold text-on-surface">
+            <input
+              type="checkbox"
+              name="showOnConfirmation"
+              checked={showOnConfirmation}
+              onChange={(event) => setShowOnConfirmation(event.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary"
+            />
+            <span>
+              Tampilkan juga di Konfirmasi Reservasi (PDF)
+              <span className="mt-0.5 block text-[10px] font-normal text-on-surface-variant">
+                Bila mati, surat konfirmasi tetap ringkas tanpa blok ketentuan.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+      </ActionForm>
+
+      <p className="mt-2 text-[10px] text-on-surface-variant">
+        {isDemo
+          ? "Demo Mode bersifat read-only: perubahan di sini tidak disimpan."
+          : "Perubahan langsung dipakai semua dokumen tamu setelah disimpan."}
       </p>
     </section>
   );
