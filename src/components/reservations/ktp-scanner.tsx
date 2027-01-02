@@ -12,14 +12,21 @@ import {
   X,
 } from "lucide-react";
 import { primaryButton, secondaryButton } from "@/components/styles";
+import { compressForAiScan, requestAiKtpScan } from "@/lib/ktp-ai-client";
 import { extractKtpFromImage } from "@/lib/ktp-ocr";
 
+export type KtpScanEngine = "ai" | "local";
+
 export interface KtpScanOutcome {
-  /** Extracted fields are null when local OCR could not read the document. */
+  /** Extracted fields are null when OCR could not read the document. */
   idNumber: string | null;
   fullName: string | null;
   nationality: string | null;
   address: string | null;
+  /** Only the AI pass can infer a salutation; local OCR never guesses it. */
+  title: "Mr." | "Mrs." | null;
+  /** Which engine produced the values, so the modal can label the result. */
+  engine: KtpScanEngine;
   /** Compressed JPEG as a data URL, held in React state until the form is saved. */
   imageBase64: string;
 }
@@ -103,7 +110,7 @@ export function KtpScanner({
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
   const [webcamOpen, setWebcamOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [busy, setBusy] = useState<"compress" | "ocr" | null>(null);
+  const [busy, setBusy] = useState<"compress" | "scan" | "ocr" | null>(null);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -186,10 +193,34 @@ export function KtpScanner({
     async (compressed: Blob) => {
       const imageBase64 = await readAsDataUrl(compressed);
       setPreview({ url: URL.createObjectURL(compressed), size: compressed.size });
+      setStatus(null);
 
+      // Step 1 — AI vision (OpenRouter). A compressed copy is sent in memory and
+      // discarded; any refusal/timeout answers null and we drop to local OCR.
+      setBusy("scan");
+      setOcrProgress(null);
+      const aiData = await compressForAiScan(compressed)
+        .then((dataUrl) => requestAiKtpScan(dataUrl))
+        .catch(() => null);
+
+      if (aiData) {
+        setBusy(null);
+        setStatus({ tone: "success", message: "Data KTP berhasil dibaca." });
+        await onScanned({
+          idNumber: aiData.nik || null,
+          fullName: aiData.full_name || null,
+          nationality: aiData.nationality || null,
+          address: null,
+          title: aiData.title || null,
+          engine: "ai",
+          imageBase64,
+        });
+        return;
+      }
+
+      // Step 2 — local tesseract.js, unchanged from v1.8.
       setBusy("ocr");
       setOcrProgress(0);
-      setStatus(null);
 
       let outcome: KtpScanOutcome;
       try {
@@ -207,11 +238,27 @@ export function KtpScanner({
               }
             : { tone: "warning", message: PARTIAL_BANNER },
         );
-        outcome = { idNumber, fullName, nationality, address, imageBase64 };
+        outcome = {
+          idNumber,
+          fullName,
+          nationality,
+          address,
+          title: null,
+          engine: "local",
+          imageBase64,
+        };
       } catch {
         // OCR is a convenience only: the photo still attaches and the fields stay manual.
         setStatus({ tone: "warning", message: PARTIAL_BANNER });
-        outcome = { idNumber: null, fullName: null, nationality: null, address: null, imageBase64 };
+        outcome = {
+          idNumber: null,
+          fullName: null,
+          nationality: null,
+          address: null,
+          title: null,
+          engine: "local",
+          imageBase64,
+        };
       } finally {
         setBusy(null);
         setOcrProgress(null);
@@ -284,14 +331,22 @@ export function KtpScanner({
   };
 
   const busyLabel =
-    busy === "ocr" ? "Membaca KTP…" : busy === "compress" ? "Mengompres foto…" : "Scan KTP";
+    busy === "scan"
+      ? "Memindai KTP…"
+      : busy === "ocr"
+        ? "Membaca KTP…"
+        : busy === "compress"
+          ? "Mengompres foto…"
+          : "Scan KTP";
   const banner = busy
     ? {
         tone: "loading" as const,
         message:
-          busy === "ocr"
-            ? `Membaca KTP secara lokal… ${ocrProgress ?? 0}%`
-            : "Mengompres foto…",
+          busy === "scan"
+            ? "Memindai KTP…"
+            : busy === "ocr"
+              ? `Membaca KTP secara lokal… ${ocrProgress ?? 0}%`
+              : "Mengompres foto…",
       }
     : status;
 
@@ -344,8 +399,8 @@ export function KtpScanner({
             </button>
           </div>
           <p className="text-label-sm text-outline">
-            Pemindaian lokal mengisi NIK, nama, dan kewarganegaraan. Periksa &amp; koreksi sebelum
-            menyimpan.
+            Pemindaian AI mengisi NIK/paspor, nama, kewarganegaraan, dan title. Bila AI tidak
+            tersedia, OCR lokal berjalan otomatis. Periksa &amp; koreksi sebelum menyimpan.
           </p>
         </>
       )}
@@ -439,7 +494,9 @@ export function KtpScanner({
               </button>
             </div>
             <p className="mt-2 text-label-sm text-outline">
-              Foto dikompres otomatis (maks. 1000px, JPEG 70%) sebelum disimpan.
+              Foto dikompres otomatis (maks. 1000px, JPEG 70%) sebelum disimpan. Saat AI aktif,
+              salinan 1024px dikirim ke penyedia AI hanya untuk dibaca lalu dibuang — server tidak
+              pernah menyimpan foto KTP.
             </p>
           </div>
         </div>

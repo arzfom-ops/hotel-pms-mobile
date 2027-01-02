@@ -9,7 +9,19 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.14.0**. Migrasi terakhir: `supabase/migrations/0023_repeater_sig_segments_void_rebate.sql`.
+Versi aplikasi: **v1.14.1**. Migrasi terakhir: `supabase/migrations/0023_repeater_sig_segments_void_rebate.sql`
+(release v1.14.1 tidak menambah migrasi).
+Release v1.14.1 memindahkan pemindaian identitas ke jalur **AI**: foto KTP/paspor yang sudah dikompres
+dikirim ke `POST /api/ocr/ktp`, lalu server mencoba antrean model vision `:free` OpenRouter
+(`google/gemma-3-27b-it:free`, `qwen/qwen2.5-vl-72b-instruct:free`,
+`meta-llama/llama-3.2-11b-vision-instruct:free`, `openrouter/free`) sampai ada yang mengembalikan JSON
+valid. Hasilnya mengisi **Title**, **Kewarganegaraan**, **Nama Lengkap**, dan **No. KTP / Paspor** dalam
+hitungan detik. Tidak ada yang hilang dari v1.8: bila `OPENROUTER_API_KEY` kosong, semua model kena
+`429`/`5xx`/timeout, atau JSON tidak terbaca, browser **otomatis** menjalankan OCR lokal `tesseract.js`
+tanpa pesan error — petugas hanya melihat catatan halus *"Dipindai via AI"* atau *"Dipindai via OCR
+lokal"*. Foto tetap diproses **hanya di memori**: tidak disimpan di Storage, tidak ditulis ke disk, dan
+tidak pernah di-log. Paspor asing kini ikut terbaca (nomor paspor, kode negara 3 huruf, dan title dari
+kolom sex).
 Release v1.14.0 menutup empat friksi harian front office. Pertama, **tamu repeater** tidak perlu tanda
 tangan dua kali: kartu **Gunakan TTD Tersimpan (Tamu Repeater)** memakai ulang `signature_path` yang
 sudah ada (tanpa mengunggah file baru) setelah FO memverifikasi KTP/ID fisik lewat checkbox wajib —
@@ -50,7 +62,7 @@ v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputu
 | # | Pilar | Halaman utama | Tabel inti |
 | --- | --- | --- | --- |
 | 1 | Pricing & Paket (Rate Plan vs Meal Plan vs Market Segment) | `/settings`, modal Reservasi Baru, Edit Reservasi | `rate_plans`, `meal_plans`, `reservations` |
-| 2 | Reservasi & Paperless Check-In (KTP OCR lokal, alamat, TTD hybrid) | `/dashboard`, `/reservations/[id]`, `/sign/[token]` | `guests`, `reservations`, storage `guest-ids`, `guest-signatures` |
+| 2 | Reservasi & Paperless Check-In (Scan KTP/Paspor AI + OCR lokal, alamat, TTD hybrid) | `/dashboard`, `/reservations/[id]`, `/sign/[token]` | `guests`, `reservations`, storage `guest-ids`, `guest-signatures` |
 | 3 | Folio Utama & Folio Kedua (dynamic folio, move charges/payments) | `/reservations/[id]` | `folio_charges`, `payments` (`folio_window`) |
 | 4 | Shift Kasir & Rekonsiliasi Transparan | `/finance`, header shift pill | `shifts`, `payments` |
 | 5 | Night Audit & Posting Date Lock | `/finance` tab Night Audit | `night_audits`, `properties.current_business_date`, trigger posting |
@@ -63,6 +75,7 @@ v1.11.0 SaaS partner, langganan, dan konsol Pemilik Sistem. Untuk riwayat keputu
 | 12 | Sumber Booking Terstandar — 8 sumber + label seragam (v1.13.2) | modal Reservasi Baru & Edit Reservasi, `/dashboard` (Today cards), `/reservations/[id]`, `/reports` → **Komposisi Sumber Tamu** | `reservations.source`, `reservations.ota_name` |
 | 13 | Tamu Repeater — Pakai Ulang TTD Tersimpan (v1.14.0) | `/dashboard` → **Tanda Tangan Check-In**, `/reservations/[id]` | `reservations.signature_path`, `reservations.signature_reused_from`, `reservations.signature_verified_by`, `get_guest_latest_signature()` |
 | 14 | Segmen Pasar Dinamis, Tarif Rp 0 & Folio Void/Rebate (v1.14.0) | `/settings` → Segmen Pasar, modal Reservasi Baru, `/reservations/[id]` tab Folio | `market_segments`, `folio_charges.is_voided` / `is_rebate`, `void_folio_charge()`, `rebate_folio_charge()` |
+| 15 | Scan KTP/Paspor AI — OpenRouter multi-model `:free` + fallback OCR lokal (v1.14.1) | modal Reservasi Baru & Edit Reservasi (`Scan KTP`) | `guests` (tidak berubah), `/api/ocr/ktp`, `OPENROUTER_API_KEY` |
 
 Aturan besar yang selalu berlaku:
 
@@ -236,14 +249,20 @@ Aturan penting:
 
 ---
 
-## 2. Reservasi & Paperless Check-In (KTP OCR Lokal, Alamat, & TTD Digital Hybrid)
+## 2. Reservasi & Paperless Check-In (KTP/Paspor AI + OCR Lokal, Alamat, & TTD Digital Hybrid)
 
 ### 2.1 Arti & Definisi
 
 - **Reservasi** = komitmen menginap untuk satu tamu, satu kategori kamar, dan satu rentang tanggal.
   Kamar fisik boleh belum ditentukan (`room_id` NULL) untuk *advance booking*.
-- **KTP OCR lokal** = pembacaan e-KTP memakai `tesseract.js` **di browser**. Tidak ada endpoint OCR
-  dan tidak ada penyedia AI eksternal; foto tidak keluar dari perangkat sebelum reservasi disimpan.
+- **Scan KTP/Paspor AI** = pembacaan e-KTP atau paspor oleh model vision `:free` OpenRouter melalui
+  route server `POST /api/ocr/ktp`. Hanya **salinan terkompresi 1024 px / JPEG 75%** yang dikirim, di
+  dalam badan request, lalu dibuang setelah ekstraksi; server tidak menyimpan foto, tidak menulis file
+  sementara, dan tidak mencatat isi gambar di log.
+- **KTP OCR lokal (fallback permanen)** = pembacaan e-KTP memakai `tesseract.js` **di browser**, tetap
+  ada dan berjalan otomatis ketika AI tidak tersedia (tanpa API key, `429`/`5xx`, timeout, JSON tidak
+  terbaca, atau pengguna belum login / Demo Mode). Di jalur ini foto tidak keluar dari perangkat sama
+  sekali.
 - **Pendinginan gambar** = capture dikompresi maksimal 1000 px / JPEG 70% sebelum upload.
 - **TTD digital hybrid** = tamu menandatangani di kanvas perangkat front desk **atau** memindai QR
   dan menandatangani di ponselnya sendiri melalui halaman publik `/sign/[token]`.
@@ -269,7 +288,13 @@ Aturan penting:
 
 1. Cari tamu lewat kolom GCF. Hasil menampilkan jumlah menginap dan badge **BLACKLIST** bila ada.
    Memilih hasil memakai `guest_id` lama.
-2. Scan KTP. OCR mengisi **Nama**, **NIK**, **Alamat**, dan **Kewarganegaraan**.
+2. Tekan **Scan KTP**. Muncul status *"Memindai KTP…"*, lalu:
+   - **AI tersedia** → **Title** (bila terdeteksi), **Kewarganegaraan**, **Nama Lengkap**, dan
+     **No. KTP / Paspor** terisi, dengan catatan halus *"Dipindai via AI — periksa & koreksi sebelum
+     menyimpan."*
+   - **AI gagal / tidak dikonfigurasi** → OCR lokal langsung berjalan tanpa interupsi dan catatan
+     berubah menjadi *"Dipindai via OCR lokal — periksa & koreksi sebelum menyimpan."* OCR lokal juga
+     mengisi **Alamat**.
 3. Lengkapi tanggal, kategori kamar, nomor kamar (opsional), dewasa/anak, rate plan, meal plan,
    segmen, jaminan, deposit, dan catatan.
 4. Dua tombol:
@@ -322,6 +347,9 @@ reservations (code, guest_id, room_id, room_type_id, rate_plan_id, meal_plan_id,
 - `guests.address` dan `guests.id_number` ikut tercetak di invoice dan ringkasan registrasi.
 - Data identitas **tidak pernah** dikirim ke WhatsApp, invoice publik, atau ekspor CSV. Akses foto
   KTP dibatasi petugas dengan izin `fo.actions`/`today`.
+- **AI hanya untuk membaca**: salinan foto 1024 px dikirim ke penyedia AI lewat server dan dibuang
+  setelah ekstraksi. Tidak ada tabel, bucket, atau log baru; kegagalan AI tidak pernah memblokir
+  check-in karena OCR lokal selalu menjadi jalur cadangan.
 - Reservasi yang dibuat dari channel manager tetap masuk sebagai `CONFIRMED` dan mengikuti alur
   check-in yang sama.
 - Laporan Housekeeping dan Occupancy memakai status reservasi, bukan status tanda tangan; tanda
@@ -436,6 +464,105 @@ meminta tanda tangan kedua kali.
 
 `get_guest_latest_signature()` adalah `security definer` dengan `search_path = public`, dibatasi
 `current_property_id()`, dan hanya memberi hasil untuk pemegang izin `fo.actions` atau `today`.
+
+---
+
+### 2.8 Scan KTP/Paspor AI + Fallback OCR Lokal (v1.14.1)
+
+**Mengapa ada dua mesin.** OCR lokal (`tesseract.js`) selalu benar secara privasi tetapi lambat di
+ponsel kelas bawah dan tidak bisa menebak title atau membaca paspor asing. Model vision jauh lebih
+cepat dan paham konteks dokumen, tetapi model `:free` bisa penuh atau mati kapan saja. Karena itu AI
+menjadi **jalur utama** dan OCR lokal tetap menjadi **jalur cadangan permanen** — satu tombol, dua
+mesin, tanpa petugas harus memilih.
+
+**a. Alur lengkap satu kali tekan `Scan KTP`**
+
+1. Foto dari kamera/galeri dikompresi seperti biasa (maks. 1000 px, JPEG 70%) untuk pratinjau dan
+   upload Storage nanti.
+2. Untuk AI, dibuat **salinan kedua** di `<canvas>` offscreen: maks. **1024 px**, JPEG **0.75**
+   (`compressForAiScan()`) — sekitar 100–180 KB, aman untuk Wi-Fi lobi yang lemah.
+3. Status berubah menjadi *"Memindai KTP…"* dan browser memanggil `POST /api/ocr/ktp` dengan body
+   `{ imageDataUrl }`.
+4. Route memeriksa **sesi pengguna** dulu (`getViewer()`); tanpa sesi (termasuk **Demo Mode**) jawabannya
+   `401 { ok: false, fallback: true, reason: "UNAUTHENTICATED" }`.
+5. Bila `OPENROUTER_API_KEY` kosong, route menjawab **HTTP 200** `{ ok: false, fallback: true,
+   reason: "NO_API_KEY" }`. Ini **bukan error**: tidak ada toast, tidak ada modal, petugas tidak
+   terganggu.
+6. Bila key ada, server mencoba antrean model secara berurutan. Model pertama yang mengembalikan JSON
+   valid dan berisi minimal nama atau nomor dokumen langsung dipakai.
+7. `ok: true` → modal mengisi **Title** (hanya jika model mendeteksi), **Kewarganegaraan**,
+   **Nama Lengkap**, dan **No. KTP / Paspor**, dengan catatan *"Dipindai via AI — periksa & koreksi
+   sebelum menyimpan."*
+8. `fallback: true`, `401`, timeout, atau jaringan putus → **OCR lokal langsung berjalan** tanpa
+   interupsi, lalu catatan berubah menjadi *"Dipindai via OCR lokal — periksa & koreksi sebelum
+   menyimpan."* Alamat (jalan, RT/RW, kel/desa, kecamatan) tetap hanya datang dari OCR lokal.
+
+**b. Antrean model `:free`**
+
+| Urutan | Model default | Catatan |
+| --- | --- | --- |
+| 1 | `google/gemma-3-27b-it:free` | Kualitas baca teks dokumen paling stabil. |
+| 2 | `qwen/qwen2.5-vl-72b-instruct:free` | Vision 72B, kuat untuk teks kecil & miring. |
+| 3 | `meta-llama/llama-3.2-11b-vision-instruct:free` | Ringan, cepat, cadangan terakhir yang spesifik. |
+| 4 | `openrouter/free` | Router otomatis OpenRouter untuk model gratis yang sedang tersedia. |
+
+Antrean dapat diubah **tanpa redeploy** lewat env `OPENROUTER_KTP_MODELS` (dipisah koma), misalnya:
+
+```bash
+OPENROUTER_KTP_MODELS=google/gemma-3-27b-it:free,qwen/qwen2.5-vl-72b-instruct:free
+```
+
+Nilai kosong berarti daftar default di atas dipakai. Duplikat dibuang, urutan dipertahankan.
+
+**c. Anggaran waktu & penanganan kegagalan**
+
+| Aturan | Nilai |
+| --- | --- |
+| Timeout per model (`AbortController`) | **7 detik** |
+| Anggaran total satu request | **20 detik** (sisa waktu dipakai `min(7 s, sisa)`) |
+| Berhenti mencoba bila sisa < 1,2 detik | Ya — lebih baik jatuh ke OCR lokal daripada menembus limit Vercel |
+| `429`, `5xx`, model tidak tersedia | Langsung lanjut ke model berikutnya |
+| Timeout / abort | Langsung lanjut ke model berikutnya |
+| JSON tidak terbaca / tanpa nama & nomor | Langsung lanjut ke model berikutnya |
+| Semua model gagal | `{ ok: false, fallback: true, reason: "ALL_MODELS_FAILED" }` (HTTP 200) |
+
+`maxDuration = 30` pada route hanya mendokumentasikan plafon; anggaran nyata tetap 20 detik sehingga
+aman di paket **Vercel Hobby**.
+
+**d. Prompt & sanitasi**
+
+Model diminta menjawab **JSON ketat tanpa markdown** dengan empat kunci:
+
+| Kunci | Isi | Normalisasi di server |
+| --- | --- | --- |
+| `nik` | NIK 16 digit (KTP) atau nomor paspor | spasi/titik dibuang, huruf besar; hanya `^[0-9]{16}$` atau `^[A-Z0-9]{5,20}$` diterima, selain itu `""` |
+| `full_name` | Nama bersih Title Case | label `Nama:`/`Name:` dibuang, karakter aneh dibuang, di-Title-Case bila model menjawab KAPITAL semua |
+| `nationality` | `INA` atau kode negara 3 huruf | `toNationalityCode()`, default `INA` |
+| `title` | `Mr.` / `Mrs.` / `""` | `LAKI-LAKI`/`M` → `Mr.`, `PEREMPUAN`/`F` → `Mrs.`, `Ms.` → `Mrs.`, lainnya `""` |
+
+Sebelum parsing, pagar markdown (```) dan kalimat pembuka model dibuang, lalu objek `{…}` pertama
+diambil dan di-`JSON.parse` di dalam `try`. Semua ini terjadi di server; klien hanya menerima field
+yang sudah bersih.
+
+**e. Privasi & data**
+
+- Foto **tidak pernah** disimpan: tidak ada tabel baru, tidak ada bucket baru, tidak ada file
+  sementara, dan isi gambar **tidak pernah** masuk ke `console.log`/error log.
+- Yang dikirim hanya salinan terkompresi di dalam badan request; setelah ekstraksi selesai, referensi
+  gambar dilepas dan browser tetap memegang foto asli hanya di React state sampai form disimpan.
+- `OPENROUTER_API_KEY` adalah variabel **server-only** (tanpa prefix `NEXT_PUBLIC_`), sehingga tidak
+  pernah ikut ke bundle browser.
+- Kunci yang belum diisi bukan kegagalan: aplikasi berjalan penuh dengan OCR lokal seperti v1.8.
+
+**f. Kapan memakai apa (panduan FO)**
+
+| Situasi | Yang terjadi |
+| --- | --- |
+| KTP Indonesia, jaringan bagus, key terisi | AI mengisi title, nama, kewarganegaraan, NIK dalam beberapa detik. |
+| Paspor asing | AI mengisi nomor paspor, kode negara 3 huruf, dan title dari kolom sex. |
+| Demo Mode / belum login / key kosong | OCR lokal otomatis; tidak ada pesan error. |
+| Semua model gratis penuh (`429`) | OCR lokal otomatis; coba lagi beberapa menit kemudian bila ingin hasil AI. |
+| Foto buram / terpotong | Kedua mesin bisa gagal; FO melengkapi manual — foto tetap tersimpan saat form disimpan. |
 
 ---
 
@@ -1608,6 +1735,8 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Segmen pasar dinamis & tarif Rp 0 (v1.14.0) | `src/lib/segments.ts` (`fallbackMarketSegments`, `resolveMarketSegments`, `activeMarketSegments`, `allowsZeroRate`, `segmentLabel`), `src/app/actions/settings.ts` (`createMarketSegment`, `updateMarketSegment`, `deleteMarketSegment`), migrasi `0023_repeater_sig_segments_void_rebate.sql` (`market_segments`, `segment_allows_zero_rate()`) |
 | Tamu repeater & TTD tersimpan (v1.14.0) | `src/app/actions/signature.ts` (`getRepeaterSignature`, `reuseCheckInSignature`), `src/components/reservations/checkin-signature-modal.tsx`, RPC `get_guest_latest_signature()` |
 | Folio Void & Rebate (v1.14.0) | `src/app/actions/bookings.ts` (`voidFolioCharge`, `rebateFolioCharge`), `src/app/(app)/reservations/[id]/folio-client.tsx`, `src/lib/folio.ts` (`chargesTotalOfRows`), RPC `void_folio_charge()` / `rebate_folio_charge()` |
+| Scan KTP/Paspor AI (v1.14.1) | `src/app/api/ocr/ktp/route.ts` (auth, `NO_API_KEY`, antrean model, timeout 7 s/model & 20 s total, sanitasi JSON), `src/lib/ktp-ai.ts` (`DEFAULT_KTP_MODELS`, `ktpModelQueue`, `KTP_AI_PROMPT`, `parseKtpAiContent`, `normalizeKtpAiData`) |
+| Kompresi & fallback OCR di klien (v1.14.1) | `src/lib/ktp-ai-client.ts` (`compressForAiScan` 1024 px/0.75, `requestAiKtpScan`), `src/components/reservations/ktp-scanner.tsx` (AI → `tesseract.js`), `src/lib/ktp-ocr.ts` (tidak berubah) |
 | Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
 | Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
 | Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |

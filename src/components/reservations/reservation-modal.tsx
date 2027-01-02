@@ -19,7 +19,11 @@ import {
 import { ActionMessage } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/primitives";
-import { KtpScanner, type KtpScanOutcome } from "@/components/reservations/ktp-scanner";
+import {
+  KtpScanner,
+  type KtpScanEngine,
+  type KtpScanOutcome,
+} from "@/components/reservations/ktp-scanner";
 import { NightlyRateEditor } from "@/components/reservations/nightly-rate-editor";
 import { inputClass, labelClass, primaryButton, secondaryButton } from "@/components/styles";
 import { createBooking, searchGuests } from "@/app/actions/bookings";
@@ -129,6 +133,7 @@ export function ReservationModal({
   const [nationality, setNationality] = useState("INA");
   const [idCardData, setIdCardData] = useState("");
   const [ktpNotice, setKtpNotice] = useState<string | null>(null);
+  const [ktpEngine, setKtpEngine] = useState<KtpScanEngine | null>(null);
   const [segment, setSegment] = useState<GuestSegment>(() => defaultSegmentOf(data.property));
   const [source, setSource] = useState<BookingSource>(DEFAULT_BOOKING_SOURCE);
   const [otaName, setOtaName] = useState("");
@@ -337,11 +342,13 @@ export function ReservationModal({
   const applyKtpScan = async (outcome: KtpScanOutcome) => {
     // The photo stays in React state only; it is uploaded when the form is saved.
     setIdCardData(outcome.imageBase64);
+    if (outcome.title) setTitle(outcome.title);
     if (outcome.fullName) setGuestName(outcome.fullName);
     if (outcome.idNumber) setIdNumber(outcome.idNumber);
     if (outcome.address) setAddress(outcome.address);
     const nationalityCode = toNationalityCode(outcome.nationality);
     if (nationalityCode) setNationality(nationalityCode);
+    setKtpEngine(outcome.engine);
     setKtpNotice(null);
 
     // GCF: when the scanned NIK already belongs to a guest, reuse that profile
@@ -362,6 +369,7 @@ export function ReservationModal({
   const clearKtpScan = () => {
     setIdCardData("");
     setKtpNotice(null);
+    setKtpEngine(null);
   };
 
   const changeRoomType = (nextTypeId: string) => {
@@ -562,6 +570,13 @@ export function ReservationModal({
               <Block step="1" title="Informasi Tamu" subtitle="Identitas sesuai KTP / paspor">
                 <div className="lg:col-span-2">
                   <KtpScanner onScanned={applyKtpScan} onCleared={clearKtpScan} />
+                  {ktpEngine ? (
+                    <p className="mt-1 text-label-sm text-outline">
+                      {ktpEngine === "ai"
+                        ? "Dipindai via AI — periksa & koreksi sebelum menyimpan."
+                        : "Dipindai via OCR lokal — periksa & koreksi sebelum menyimpan."}
+                    </p>
+                  ) : null}
                   {ktpNotice ? (
                     <p className="mt-1 rounded-lg bg-tertiary-fixed/60 px-2.5 py-1.5 text-label-sm text-on-tertiary-fixed">
                       {ktpNotice}

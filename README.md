@@ -57,6 +57,8 @@ re-run safely.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (RLS enforced) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used by `POST /api/sign/[token]` to upload a guest signature. Never exposed to the browser. |
+| `OPENROUTER_API_KEY` | Optional, server-only. Enables the AI KTP/passport scan at `POST /api/ocr/ktp` (v1.14.1). When empty the app keeps the local `tesseract.js` OCR and never shows an error. |
+| `OPENROUTER_KTP_MODELS` | Optional. Comma-separated `:free` vision model queue for the scan, evaluated left to right. Change it in the Vercel dashboard without redeploying. |
 | `NEXT_PUBLIC_SUPPORT_WHATSAPP` | WhatsApp number behind **Hubungi Admin via WhatsApp** on the partner billing screen. Digits only; falls back to a placeholder number in `src/lib/billing.ts` when unset. |
 
 The public values are read from `process.env` in `src/lib/supabase/env.ts`. There are no credentials
