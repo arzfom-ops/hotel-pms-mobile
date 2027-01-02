@@ -113,17 +113,63 @@ export interface NightlyPricing {
   varies: boolean;
 }
 
-/** Collapses an aligned night list into the three values a reservation stores. */
+/**
+ * Collapses an aligned night list into the three values a reservation stores.
+ * The list is authoritative: when every night carries the same price the sum is
+ * still that price × nights, so a night list that only differs from the old
+ * `room_rate` never falls back to the stale average.
+ */
 export function resolveNightlyPricing(
   aligned: NightlyRate[],
   fallbackRate: number,
   nights: number,
 ): NightlyPricing {
   const varies = nights > 1 && hasVaryingNightlyRates(aligned);
+  const priced = aligned.length > 0;
   return {
     nightly: varies ? normaliseNightlyRates(aligned) : null,
-    roomRate: varies ? averageNightlyRate(aligned) : round2(fallbackRate),
-    roomGross: varies ? sumNightlyRates(aligned) : round2(fallbackRate * nights),
+    roomRate: priced ? averageNightlyRate(aligned) : round2(fallbackRate),
+    roomGross: priced ? sumNightlyRates(aligned) : round2(fallbackRate * nights),
     varies,
   };
+}
+
+/**
+ * Nights Night Audit already owns: everything before the property business date
+ * plus every business date that carries an active room-night folio charge.
+ */
+export function lockedNightDates(
+  dates: string[],
+  currentBusinessDate: string | null | undefined,
+  postedDates: Iterable<string>,
+): string[] {
+  const posted = new Set(postedDates);
+  const closed = currentBusinessDate || null;
+  return dates.filter((date) => posted.has(date) || (closed !== null && date < closed));
+}
+
+/** Set form of `lockedNightDates`, for per-row rendering. */
+export function lockedNightSet(
+  dates: string[],
+  currentBusinessDate: string | null | undefined,
+  postedDates: Iterable<string>,
+): Set<string> {
+  return new Set(lockedNightDates(dates, currentBusinessDate, postedDates));
+}
+
+/**
+ * Restores the stored price of every locked night, so a stale or tampered
+ * payload can never re-price a night that is already closed.
+ */
+export function mergeLockedNightRates(
+  aligned: NightlyRate[],
+  lockedDates: Iterable<string>,
+  storedRate: (date: string) => number,
+): NightlyRate[] {
+  const locked = new Set(lockedDates);
+  return aligned.map((entry) =>
+    locked.has(entry.date)
+      ? { date: entry.date, rate: round2(Number(storedRate(entry.date)) || 0) }
+      : entry,
+  );
 }

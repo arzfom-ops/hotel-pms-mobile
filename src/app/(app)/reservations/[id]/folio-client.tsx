@@ -245,6 +245,16 @@ export function FolioClient({
       charge.business_date ?? postingDateOf(charge.created_at, timezone),
       postingDate,
     );
+  // Nights Night Audit already posted: the Edit Reservation sheet keeps their
+  // price read-only and the server action re-applies it.
+  const postedNightDates = Array.from(
+    new Set(
+      charges
+        .filter((charge) => charge.is_room_night_charge && !charge.is_voided)
+        .map((charge) => charge.business_date)
+        .filter((value): value is string => Boolean(value)),
+    ),
+  );
   const paymentLocked = (payment: Payment) =>
     isPostingLocked(
       payment.business_date ?? postingDateOf(payment.created_at, timezone),
@@ -1269,6 +1279,7 @@ export function FolioClient({
         mealPlans={folio.mealPlans}
         property={folio.property}
         reservationBlocks={folio.reservationBlocks}
+        postedNightDates={postedNightDates}
         onOpenMove={() => {
           setEditOpen(false);
           setMoveOpen(true);
