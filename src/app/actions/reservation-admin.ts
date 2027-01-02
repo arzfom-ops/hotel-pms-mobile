@@ -2,13 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { computeChargesFromTotal } from "@/lib/charges";
-import { nightsBetween, todayInTz } from "@/lib/format";
+import { formatDate, nightsBetween, todayInTz } from "@/lib/format";
 import { saveGuestIdCard } from "@/lib/guest-id";
 import {
   alignNightlyRates,
+  lockedNightDates,
+  mergeLockedNightRates,
   nightlyRatesSignature,
   parseNightlyRatesPayload,
   resolveNightlyPricing,
+  stayDates,
 } from "@/lib/nightly";
 import { isBookingSource } from "@/lib/booking-sources";
 import { isGuestSegment } from "@/lib/segments";
@@ -237,18 +240,60 @@ export async function updateReservation(
   }
 
   const nights = nightsBetween(checkIn, checkOut);
+  const stayNightDates = stayDates(checkIn, checkOut).slice(0, nights);
+
+  // Nights Night Audit already closed: everything before the business date plus
+  // every business date with an active room-night charge. Their price is frozen.
+  const { data: postedNightRows } = await supabase
+    .from("folio_charges")
+    .select("business_date, is_voided")
+    .eq("reservation_id", reservationId)
+    .eq("is_room_night_charge", true);
+  const postedNightDates = (postedNightRows ?? [])
+    .filter((row) => !row.is_voided)
+    .map((row) => row.business_date)
+    .filter((value): value is string => typeof value === "string" && value.length > 0);
+
+  const lockedNights = lockedNightDates(stayNightDates, businessDate, postedNightDates);
+  const droppedLockedNights = lockedNightDates(
+    stayDates(reservation.check_in, reservation.check_out).slice(
+      0,
+      Math.max(1, reservation.nights),
+    ),
+    businessDate,
+    postedNightDates,
+  ).filter((date) => !stayNightDates.includes(date));
+  if (droppedLockedNights.length > 0) {
+    return {
+      ok: false,
+      message: `Malam ${droppedLockedNights
+        .map((date) => formatDate(date))
+        .join(", ")} sudah diposting atau masuk tanggal buku yang ditutup, jadi tidak dapat dihapus.`,
+    };
+  }
+
+  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
+  const storedNightRate = (date: string) => {
+    const stored = storedNightlyRates?.find((entry) => entry.date === date);
+    return stored ? stored.rate : Number(reservation.room_rate);
+  };
+  // Locked nights keep their stored price, so room_total, service charge, PB1 and
+  // total_amount are always rebuilt from the combined locked + edited nights.
   const pricing = resolveNightlyPricing(
-    alignNightlyRates(parseNightlyRatesPayload(readText(formData, "nightlyRates")), {
-      checkIn,
-      checkOut,
-      nights,
-      fallbackRate: submittedRate,
-    }),
+    mergeLockedNightRates(
+      alignNightlyRates(parseNightlyRatesPayload(readText(formData, "nightlyRates")), {
+        checkIn,
+        checkOut,
+        nights,
+        fallbackRate: submittedRate,
+      }),
+      lockedNights,
+      storedNightRate,
+    ),
     submittedRate,
     nights,
   );
   const roomRate = pricing.roomRate;
-  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
   const nightlyChanged =
     nightlyRatesSignature(pricing.nightly) !== nightlyRatesSignature(storedNightlyRates);
   const rateChanged = round2(roomRate) !== round2(Number(reservation.room_rate)) || nightlyChanged;
@@ -355,23 +400,11 @@ export async function updateReservation(
     }
   }
 
-  if (rateChanged && reservation.status === "IN_HOUSE") {
-    const { data: postedNights } = await supabase
-      .from("folio_charges")
-      .select("business_date")
-      .eq("reservation_id", reservationId)
-      .eq("is_room_night_charge", true);
-    const distinctPosted = new Set(
-      (postedNights ?? [])
-        .map((row) => row.business_date)
-        .filter((value): value is string => Boolean(value)),
-    ).size;
-    if (distinctPosted >= reservation.nights) {
-      return {
-        ok: false,
-        message: "Semua malam sudah diposting. Tarif tidak dapat diubah lagi.",
-      };
-    }
+  if (rateChanged && reservation.status === "IN_HOUSE" && lockedNights.length >= nights) {
+    return {
+      ok: false,
+      message: "Semua malam sudah diposting. Tarif tidak dapat diubah lagi.",
+    };
   }
 
   // Same rule as New Reservation: only active plans can be assigned, but a plan

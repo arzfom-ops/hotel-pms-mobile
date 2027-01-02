@@ -9,7 +9,27 @@ Panduan ini ditulis untuk dua pembaca sekaligus:
 - **Operasional hotel** (front office, kasir, finance, housekeeping, owner) yang memakai aplikasi setiap hari.
 - **Engineer** yang merawat repo ini dan perlu tahu di mana aturan bisnis disimpan.
 
-Versi aplikasi: **v1.14.2**. Migrasi terakhir: `supabase/migrations/0024_custom_house_rules.sql`.
+Versi aplikasi: **v1.14.3**. Migrasi terakhir: `supabase/migrations/0025_nightly_rate_posting.sql`.
+Release v1.14.3 membereskan dua hal yang selama ini membuat angka kamar tidak cocok dengan struk tamu.
+Pertama, **Night Audit kini memposting tarif malam yang sebenarnya**. Sebelumnya `run_night_audit()` dan
+`run_auto_night_audit_for_property()` membagi `room_total` rata untuk semua malam, sehingga stay
+Rp 350.000 (Jumat) + Rp 250.000 (Sabtu) diposting **Rp 300.000 dua kali** dan laporan harian melihat
+dua malam yang identik. Sekarang setiap malam dibaca dari rincian `reservations.nightly_rates`
+(cocokkan tanggal ISO, lalu indeks malam `business_date - check_in`), dengan fallback bersih ke
+`coalesce(room_rate, round(room_total / nights, 2))` untuk stay tarif datar atau perpanjangan di luar
+rincian. `amount` (kamar Nett) dan `tax_amount` (service charge + PB1) dihitung proporsional terhadap
+tarif malam itu, sehingga jumlah semua malam tetap sama dengan `total_amount` reservasi, malam Rp 0
+Complimentary / House Use tetap Rp 0 dan tetap dihitung di `zero_rate_nights`, dan `room_revenue_nett`,
+`breakfast_revenue_nett`, `arr`, serta `revpar` tetap memakai rumus yang sama. Kedua, **Edit Reservasi
+mengunci malam yang sudah lewat atau sudah diposting**: malam sebelum `properties.current_business_date`
+dan malam yang sudah punya baris folio `is_room_night_charge` aktif tampil read-only dengan badge
+**Terkunci • Sudah di-posting**, **Samakan semua malam** hanya menyentuh malam yang belum terkunci, dan
+`updateReservation` menegakkan aturan yang sama di server lalu menghitung ulang `room_total`, service
+charge, PB1, dan `total_amount` dari gabungan malam terkunci + malam yang diubah. Satu perbaikan
+konsistensi ikut dikirim: saat **Atur Harga per Malam** dibuka atau malam-malamnya berbeda — termasuk
+pada reservasi `IN_HOUSE` dan `CONFIRMED` — input datar **Tarif per Malam (Rp)** disembunyikan dan
+diganti pil read-only **Tarif Kustom per Malam • Rata-rata Rp X/malam**, jadi tidak ada lagi dua input
+tarif yang saling bertentangan.
 Release v1.14.2 mengubah **Ketentuan Menginap (House Rules)** dari teks mati menjadi data milik properti.
 Dulu enam poin ketentuan Indonesia yang sama tertanam di Registration Card, sementara kotak tanda tangan
 check-in mencetak ringkasan tiga baris yang berbeda — hotel dengan check-out pukul 13:00, larangan hewan,
@@ -1015,6 +1035,50 @@ Settings agar menyimpan profil tidak diam-diam mengubah jam hotel.
 `enforce_posting_date_lock()` tidak berubah: posting Rp 0 tetap harus memakai tanggal buku berjalan,
 dan koreksi tanggal lama tetap lewat **Rebate**.
 
+### 5.9 Posting Tarif per Malam yang Tepat (v1.14.3)
+
+Sebelum v1.14.3 satu malam kamar selalu diposting sebesar **rata-rata** stay:
+`room_total / nights` untuk `amount` dan `(service_charge + pb1) / nights` untuk `tax_amount`. Stay
+Rp 350.000 + Rp 250.000 (rata-rata Rp 300.000) karena itu muncul sebagai dua malam Rp 300.000, sehingga
+laporan harian, ARR/RevPAR per malam, dan pemeriksaan struk tamu tidak pernah cocok.
+
+Aturan baru, dipakai **baik** oleh `run_night_audit()` (manual) **maupun**
+`run_auto_night_audit_for_property(uuid)` (AUTO):
+
+1. **Sumber tarif malam** — `public.reservation_night_rate(reservation, business_date)`:
+   - cocokkan `reservations.nightly_rates` berdasarkan tanggal ISO `business_date::text`;
+   - bila tidak ada, pakai **indeks malam** `(business_date - check_in) + 1` (juga menangani array
+     angka biasa tanpa kunci `date`);
+   - bila tetap tidak ada (stay tarif datar, atau perpanjangan melewati akhir rincian), fallback ke
+     `coalesce(room_rate, round(room_total / greatest(nights, 1), 2))` — persis angka v1.14.2.
+   - payload yang tidak valid (bukan array, `rate` bukan angka) **tidak pernah** membuat audit gagal;
+     nilainya diabaikan dan fallback dipakai.
+2. **Nilai folio malam itu** — `share = tarif_malam / tarif_dasar`, lalu
+   `amount = round((room_total / nights) × share, 2)` dan
+   `tax_amount = round(((service_charge + pb1) / nights) × share, 2)`. `unit_price` ikut menyimpan
+   tarif malam yang sebenarnya. Untuk stay tarif datar `share = 1`, jadi hasilnya identik dengan
+   v1.14.2.
+3. **Total tetap utuh** — karena `share` bersifat proporsional, jumlah `amount + tax_amount` semua
+   malam tetap sama dengan `reservations.total_amount` (EXCLUSIVE: tarif + service charge + PB1;
+   INCLUSIVE: tarif sudah termasuk pajak, sehingga satu malam Rp 350.000 tetap berjumlah Rp 350.000).
+4. **Rp 0 tetap Rp 0** — malam Complimentary / House Use mendapat `share = 0` sehingga `amount` dan
+   `tax_amount` nol, dan tetap dihitung di `zero_rate_nights` seperti v1.14.0.
+5. **Laporan tidak berubah rumus** — `room_revenue_nett` (`amount + tax_amount − alokasi sarapan
+   harian`), `breakfast_revenue_nett`, `arr`, `revpar`, `occupied_rooms`, dan `occupancy_rate` tetap
+   dihitung dengan query yang sama; yang berubah hanya angka per malam yang masuk ke sana.
+
+Contoh (EXCLUSIVE, service charge 5%, PB1 10%, `room_total = 600.000`):
+
+| Malam | `nightly_rates` | `amount` | `tax_amount` | Total malam |
+| --- | --- | --- | --- | --- |
+| 1 | Rp 350.000 | Rp 350.000 | Rp 54.250 | Rp 404.250 |
+| 2 | Rp 250.000 | Rp 250.000 | Rp 38.750 | Rp 288.750 |
+| **Jumlah** | **Rp 600.000** | **Rp 600.000** | **Rp 93.000** | **Rp 693.000** = `total_amount` |
+
+Migrasi `0025_nightly_rate_posting.sql` bersifat idempoten: `create or replace` untuk fungsi bantu dan
+kedua RPC, lalu ditutup `notify pgrst, 'reload schema'`. Tidak ada perubahan skema, jadi database
+v1.14.2 cukup menjalankan migrasi ini.
+
 ---
 
 ## 6. Platform SaaS, Langganan & Admin Pemilik Sistem
@@ -1633,6 +1697,64 @@ Sebelum v1.14.0 front office bisa melihat dua input tarif yang saling bertentang
 - Demo Mode: properti demo memakai `house_rules = null`, jadi enam ketentuan bawaan tampil di semua
   dokumen; editor tetap bisa dicoba tetapi read-only (`DEMO_MESSAGE`).
 
+### 6.17 Malam Terkunci & Tarif Kustom di Edit Reservasi (v1.14.3)
+
+**Malam mana yang terkunci**
+
+Sebuah malam tidak boleh diubah harganya lagi bila memenuhi salah satu dari dua syarat:
+
+1. `nightDate < properties.current_business_date` — malam itu sudah masuk tanggal buku yang ditutup.
+2. Sudah ada baris `folio_charges` dengan `is_room_night_charge = true` dan `is_voided = false` untuk
+   `reservation_id` + `business_date` tersebut — malam itu sudah diposting Night Audit.
+
+Aturan ini hidup di satu tempat, `src/lib/nightly.ts` (`lockedNightDates`, `lockedNightSet`,
+`mergeLockedNightRates`), dan dipakai oleh UI **dan** server action supaya keduanya tidak pernah
+berbeda pendapat.
+
+**Di layar Edit Reservasi (status `IN_HOUSE` maupun `CONFIRMED`)**
+
+1. Baris pertama modal menampilkan peringatan **“N malam terkunci — sudah di-posting Night Audit atau
+   masuk tanggal buku yang ditutup”** begitu ada malam terkunci.
+2. Di daftar **Atur Harga per Malam**, setiap malam terkunci tampil sebagai input `disabled` dengan
+   badge **Terkunci • Sudah di-posting**; header panel menampilkan pil **N terkunci**.
+3. Hanya tanggal buku berjalan (bila belum diposting) dan malam berikutnya yang bisa diubah.
+4. **Samakan semua malam** hanya menyeragamkan malam yang belum terkunci; malam terkunci tetap memakai
+   harga tersimpan. Bila semua malam terkunci, tombol itu dinonaktifkan.
+5. Input **Check-out** memakai `min` = malam terkunci terakhir + 1 hari, sehingga tanggal keluar tidak
+   bisa memotong malam yang sudah diposting (server juga menolaknya dengan pesan yang jelas).
+
+**Penegakan di server (`updateReservation`)**
+
+- Server membaca sendiri daftar malam yang sudah diposting (bukan dari form), menandai malam terkunci,
+  lalu **mengembalikan harga tersimpan** untuk setiap malam terkunci sebelum menghitung uang — payload
+  form yang basi atau dimanipulasi tidak bisa menurunkan/menaikkan malam yang sudah ditutup.
+- `room_total`, `service_charge`, `pb1`, dan `total_amount` dihitung ulang dari **gabungan** malam
+  terkunci + malam yang diubah (`computeChargesFromTotal`), dan `room_rate` menjadi rata-ratanya.
+- Menghapus malam terkunci (mis. memundurkan check-out) ditolak: *“Malam … sudah diposting atau masuk
+  tanggal buku yang ditutup, jadi tidak dapat dihapus.”*
+- Bila seluruh malam sudah diposting, perubahan tarif tetap ditolak dengan pesan v1.14.2
+  *“Semua malam sudah diposting. Tarif tidak dapat diubah lagi.”* Koreksi dilakukan lewat **Void /
+  Rebate** di folio.
+
+**Satu input tarif saja**
+
+Sejak v1.14.3, input datar **Tarif per Malam (Rp)** di Edit Reservasi disembunyikan dan diganti pil
+read-only begitu **Atur Harga per Malam** dibuka **atau** malam-malamnya berbeda (termasuk saat mengedit
+reservasi `IN_HOUSE`), persis seperti modal New Reservation sejak v1.14.0:
+
+| Kondisi | Yang tampil |
+| --- | --- |
+| Per malam tertutup dan semua malam sama | Input **Tarif per Malam (Rp)** (editable) |
+| Panel per malam dibuka atau malam berbeda | Pil **Tarif Kustom per Malam • Rata-rata Rp X/malam • N malam** + daftar malam |
+| Semua malam terkunci | Pil **Tarif Terkunci • Rp X/malam** (read-only, tanpa input) |
+
+Nilai rata-rata tetap dikirim lewat field tersembunyi `roomRate` **dan** daftar lengkap lewat field
+tersembunyi `nightlyRates`, jadi kontrak `updateReservation` tidak berubah. Malam yang terkunci tidak
+pernah membuat input datar tiba-tiba hilang di tengah pengetikan.
+
+**Demo Mode** tetap read-only (`DEMO_MESSAGE`); daftar malam terkunci dihitung dari data demo sehingga
+tampilan kunci tetap bisa dipertunjukkan tanpa menulis apa pun.
+
 ---
 
 ## 7. Occupancy Hari Ini & Daftar Sarapan Hari Ini
@@ -1800,7 +1922,7 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 
 | Kebutuhan | Berkas |
 | --- | --- |
-| Skema & RLS | `supabase/migrations/0001_init.sql` … `0024_custom_house_rules.sql` |
+| Skema & RLS | `supabase/migrations/0001_init.sql` … `0025_nightly_rate_posting.sql` |
 | Sumber booking terstandar (v1.13.2) | `src/lib/booking-sources.ts` (`BOOKING_SOURCES`, `formatBookingSource`, `OTA_PRESETS`), migrasi `0022_booking_sources.sql` |
 | Daftar properti & switcher (v1.12) | `src/lib/properties.ts`, `src/app/actions/property.ts`, `src/components/shell/property-switcher.tsx` |
 | Helper service role (server-only) | `src/lib/supabase/admin.ts` (`requireSupabaseAdminClient`, `findAuthUserByEmail`, `ensureAuthAccount`) |
@@ -1818,6 +1940,8 @@ milik laporan komersial (Occupancy, Revenue, OTA Receivables, Tax) dan tetap utu
 | Sinkronisasi ketentuan ke dokumen tamu (v1.14.2) | `src/app/(app)/reservations/[id]/registration-card-sheet.tsx`, `src/components/signatures/registration-card-summary.tsx`, `src/app/sign/[token]/page.tsx`, `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx` |
 | Top bar desktop tanpa tombol booking ganda (v1.14.2) | `src/components/shell/desktop-shell.tsx` (`DesktopTopbar`), `src/app/(app)/layout.tsx`; tombol `+ Walk-in / Booking` di header Today (`src/app/(app)/dashboard/dashboard-client.tsx`) tidak berubah |
 | Harga per malam & helper tarif malam (v1.13) | `src/lib/nightly.ts`, `src/components/reservations/nightly-rate-editor.tsx` |
+| Posting tarif per malam di Night Audit (v1.14.3) | migrasi `0025_nightly_rate_posting.sql` (`reservation_night_rate()`, `run_night_audit()`, `run_auto_night_audit_for_property()`) |
+| Malam terkunci di Edit Reservasi (v1.14.3) | `src/lib/nightly.ts` (`lockedNightDates`, `lockedNightSet`, `mergeLockedNightRates`), `src/components/reservations/edit-reservation-sheet.tsx`, `src/components/reservations/nightly-rate-editor.tsx`, `src/app/actions/reservation-admin.ts` (`updateReservation`), `src/app/(app)/reservations/[id]/folio-client.tsx` (`postedNightDates`) |
 | Kerahasiaan tarif OTA (v1.13) | `src/lib/ota.ts` (`isOtaReservation`, `OTA_RATE_LABEL`) |
 | Konfirmasi Reservasi (PDF) & teks Kirim Bill WA (v1.13) | `src/app/(app)/reservations/[id]/reservation-confirmation-sheet.tsx`, `src/lib/receipt.ts` |
 | Opsi zona waktu Indonesia + label mode Night Audit (v1.13.1) | `src/lib/timezones.ts` (`TIMEZONE_OPTIONS`, `NIGHT_AUDIT_MODE_OPTIONS`, `nightAuditModeLabel`) |

@@ -190,8 +190,10 @@ run_night_audit()  [requires night_audit permission]
   1. lock properties row FOR UPDATE; read current_business_date
   2. reject if night_audits already has (property_id, current_business_date)
   3. INSERT one room night charge for every IN_HOUSE reservation without one for that date
-       amount        = room_total / nights
-       tax_amount    = (service_charge + pb1) / nights
+       unit_price    = reservation_night_rate(reservation, current_business_date)   -- v1.14.3
+       share         = unit_price / coalesce(room_rate, room_total / nights)
+       amount        = round((room_total / nights) × share, 2)
+       tax_amount    = round(((service_charge + pb1) / nights) × share, 2)
        folio_window  = 'A'
        business_date = current_business_date
   4. mark leftover CONFIRMED arrivals with check_in <= current_business_date as NO_SHOW
@@ -1245,7 +1247,55 @@ the channel-manager payload (`cm_ingest_booking()` keeps writing `OTA`), no rena
 `market segment`, no rewriting of historic `ota_name` values, and no change to `run_night_audit()`,
 Night Audit modes, folio windows, shift handover, subscription, or reporting math.
 
-### v1.14.2 — Customisable House Rules per Property with Default Fallback & Guest Document Sync + Desktop Top Bar Cleanup (Current Release)
+### v1.14.3 — Exact Per-Night Rate Posting in Night Audit, Locked Past/Posted Nights in Edit Reservation & In-House Per-Night UI Sync (Current Release)
+
+Release v1.14.3 closes the gap between what the guest is charged per night and what Night Audit posts.
+Until now both Night Audit writers posted the **stay average**: `room_total / nights` for the net room
+charge and `(service_charge + pb1) / nights` for the tax, so a stay sold at Rp 350.000 for the first
+night and Rp 250.000 for the second produced two identical Rp 300.000 nights. Daily revenue, ARR and
+RevPAR per night could never match the guest's bill. Each night is now priced from the stored
+per-night breakdown (`reservations.nightly_rates`) — ISO date match first, night index
+`business_date - check_in` second, and a clean fallback to
+`coalesce(room_rate, round(room_total / greatest(nights, 1), 2))` for flat-rate stays or an overstay
+past the end of the breakdown — and both `amount` and `tax_amount` are scaled proportionally to that
+night's rate. The same drop locks what Night Audit already owns: in Edit Reservation, every night
+before `properties.current_business_date` or already carrying an active `is_room_night_charge` folio
+row renders read-only with a **Terkunci • Sudah di-posting** badge, **Samakan semua malam** only
+touches the unlocked nights, and `updateReservation` enforces the same rule server-side, rebuilding
+`room_total`, service charge, PB1 and `total_amount` from the combined locked + edited nights. Finally,
+the flat **Tarif per Malam (Rp)** input is hidden behind a read-only **Tarif Kustom per Malam** pill
+whenever the per-night list is open or the nights differ — including on `IN_HOUSE` and `CONFIRMED`
+reservations — so two conflicting rate inputs can no longer appear in the same modal.
+
+| # | Feature | Summary |
+| --- | --- | --- |
+| 223 | **`public.reservation_night_rate(reservation, business_date)`** | `IMMUTABLE` SQL helper returning the net room price of one hotel night: exact ISO date match inside `reservations.nightly_rates`, then the positional night index `(business_date - check_in) + 1` (also covers arrays of bare numbers), then `coalesce(room_rate, round(room_total / greatest(nights, 1), 2))`. Non-array payloads and non-numeric rates are ignored instead of raising, so a malformed row can never block a rollover. `EXECUTE` granted to `authenticated, service_role`. |
+| 224 | **`run_night_audit()` v1.14.3** | The daily `ROOM` line is now built from `reservation_night_rate()`: `unit_price` = the night's own rate, `amount = round((room_total / nights) × share, 2)`, `tax_amount = round(((service_charge + pb1) / nights) × share, 2)` with `share = night_rate / coalesce(room_rate, room_total / nights)`. Flat stays keep `share = 1`, so v1.14.2 numbers are reproduced exactly; the sum over all nights still equals `reservations.total_amount`. |
+| 225 | **`run_auto_night_audit_for_property(uuid)` v1.14.3** | The AUTO loop uses the same pricing expression per closed business date, so a multi-day catch-up posts each night at its own rate instead of the stay average. Contract, advisory lock, 60-day cap and `zero_rate_nights` return value are unchanged. |
+| 226 | **Rp 0 nights preserved** | A complimentary / house-use night resolves to `rate = 0`, hence `share = 0`, `amount = 0`, `tax_amount = 0`, and keeps being counted by `zero_rate_nights`. |
+| 227 | **Manager Flash Report unchanged** | `room_revenue_nett` (`amount + tax_amount − daily breakfast allocation`), `breakfast_revenue_nett`, `arr`, `revpar`, `occupied_rooms` and `occupancy_rate` keep the exact same queries — only the per-night amounts feeding them are now correct. |
+| 228 | **Locked-night rule** | `src/lib/nightly.ts` exports `lockedNightDates()`, `lockedNightSet()` and `mergeLockedNightRates()`: a night is locked when `nightDate < properties.current_business_date` **or** an active (`is_voided = false`) `is_room_night_charge` folio row exists for that `reservation_id` + `business_date`. One rule shared by the UI and the server action. |
+| 229 | **Edit Reservation — locked rows** | `nightly-rate-editor.tsx` accepts `lockedDates`: locked rows render `disabled` with a **Terkunci • Sudah di-posting** badge, the panel header shows an **N terkunci** pill, and the sheet shows a lock banner counting the frozen nights. Only the current business date (when unposted) and future nights stay editable. |
+| 230 | **"Samakan semua malam" is safe** | The reset action writes the base rate only for unlocked nights and keeps the stored price of every locked night; it is disabled when nothing is editable. |
+| 231 | **Check-out cannot cut posted nights** | The check-out input uses `min` = last locked night + 1 day, and `updateReservation` rejects any payload that would drop a locked night (*"Malam … sudah diposting atau masuk tanggal buku yang ditutup, jadi tidak dapat dihapus."*). |
+| 232 | **`updateReservation` server guard** | Reads the posted room-night dates from `folio_charges` itself (never from the form), merges the stored rate back onto every locked night, then recalculates `room_total`, `service_charge`, `pb1`, `total_amount` and `room_rate` (average) from the combined list. A stale or tampered payload can no longer re-price a closed night; a rate change that touches nothing but locked nights is still refused with the v1.14.2 message. |
+| 233 | **Single flat-rate input** | When **Atur Harga per Malam** is expanded or the typed nights differ, the flat **Tarif per Malam (Rp)** field is replaced by a read-only pill **Tarif Kustom per Malam • Rata-rata Rp X/malam • N malam** (hidden `roomRate` keeps the average). When every night is locked, a **Tarif Terkunci** pill replaces the input. This now applies to `IN_HOUSE` and `CONFIRMED` edits, matching the v1.14.0 New Reservation behaviour. |
+| 234 | **`resolveNightlyPricing()` is authoritative** | The aligned night list now always drives `roomGross` and `roomRate` (sum and average), so a night list that differs from the old average but is uniform across nights (e.g. Rp 350.000 × 2 instead of a Rp 300.000 `room_rate`) no longer collapses back to the stale average. Flat stays keep `room_total = rate × nights`. |
+| 235 | **Demo Mode intact** | `postedNightDates` is derived from the folio rows the demo dataset already renders, so the lock badges are demonstrable; every write still returns `DEMO_MESSAGE`. No v1.0–v1.14.2 behaviour — OTA rate confidentiality, Rp 0 segments, Void/Rebate, house rules, mobile navigation — changes. |
+
+Implementation lives in `supabase/migrations/0025_nightly_rate_posting.sql` (`reservation_night_rate()`,
+`run_night_audit()`, `run_auto_night_audit_for_property()`), `src/lib/nightly.ts`,
+`src/components/reservations/nightly-rate-editor.tsx`,
+`src/components/reservations/edit-reservation-sheet.tsx`, `src/app/actions/reservation-admin.ts`
+(`updateReservation`) and `src/app/(app)/reservations/[id]/folio-client.tsx` (`postedNightDates`).
+
+**Non-goals for v1.14.3**: no schema change (the migration only replaces functions), no re-posting or
+backfill of nights already posted by v1.14.2 (correct them with Void / Rebate), no change to tax
+percentages, INCLUSIVE/EXCLUSIVE math, breakfast allocation, shift handover, folio windows,
+subscriptions, or the Manager Flash Report formulas, and no automatic reconciliation between a posted
+night and a later rate edit — that stays a controlled Void / Rebate decision.
+
+### v1.14.2 — Customisable House Rules per Property with Default Fallback & Guest Document Sync + Desktop Top Bar Cleanup (Previous Release)
 
 Release v1.14.2 turns the six hardcoded **Ketentuan Menginap** bullets into per-property master data.
 Until now the same six Indonesian hospitality terms were baked into the registration card, while the
@@ -2297,6 +2347,7 @@ access gate, and server-side room quota enforcement.
 | `folio_charges` (v1.14.0) | `is_voided` (`BOOLEAN NOT NULL DEFAULT false`), `voided_at` (`TIMESTAMPTZ`), `voided_by` (`UUID`), `void_reason` (`TEXT`), `rebate_of_charge_id` (`UUID` → `folio_charges.id`, `ON DELETE SET NULL`), `is_rebate` (`BOOLEAN NOT NULL DEFAULT false`); partial indexes `folio_charges_void_idx (reservation_id) WHERE is_voided` and `folio_charges_rebate_idx (rebate_of_charge_id) WHERE rebate_of_charge_id IS NOT NULL`. Voided rows stay in the table and are excluded from every balance; rebate rows carry a negative `amount` / `tax_amount`. |
 | `get_guest_latest_signature()` / `void_folio_charge()` / `rebate_folio_charge()` / `segment_allows_zero_rate()` (v1.14.0) | `SECURITY DEFINER`, `SET search_path = public`, `GRANT EXECUTE` to `authenticated`. The first answers the repeater lookup, the middle two perform the audited folio corrections, and `segment_allows_zero_rate(p_property_id, p_segment)` is the single SQL answer to *"may this stay be priced Rp 0?"*. |
 | `housekeeping_logs` (v1.10.4) | No new columns. Read-only source for the revamped Housekeeping report: `started_at`/`completed_at` feed **Kamar Dibersihkan** and the OOO frequency, `notes` feeds the OOO reason, and `staff_id` feeds the productivity grouping. There is still no `INSPECTED` action, so **Kamar Diinspeksi** stays `0`. |
+| `reservation_night_rate()` / `run_night_audit()` / `run_auto_night_audit_for_property()` (v1.14.3) | No new columns or tables. `reservation_night_rate(p_reservation public.reservations, p_business_date date)` is `IMMUTABLE` SQL that resolves one night's net room price (ISO date match in `reservations.nightly_rates` → positional night index → `coalesce(room_rate, round(room_total / greatest(nights, 1), 2))`) and is granted to `authenticated, service_role`. Both Night Audit writers are re-created to insert `unit_price` = the night rate, `amount` = net room share × night share, and `tax_amount` = `(service_charge + pb1) / nights` × night share, so each posted night matches the guest's bill while the sum still equals `reservations.total_amount`. |
 
 ---
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeftRight, Lock, UserCog } from "lucide-react";
+import { ArrowLeftRight, Lock, SlidersHorizontal, UserCog } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Field } from "@/components/ui/primitives";
@@ -11,9 +11,12 @@ import {
   type KtpScanOutcome,
 } from "@/components/reservations/ktp-scanner";
 import { NightlyRateEditor } from "@/components/reservations/nightly-rate-editor";
-import { inputClass } from "@/components/styles";
+import { inputClass, labelClass } from "@/components/styles";
 import { addDays, formatDate, formatIDR, nightsBetween } from "@/lib/format";
 import {
+  hasVaryingNightlyRates,
+  lockedNightDates,
+  lockedNightSet,
   nightlyRatesSignature,
   parseNightlyRatesPayload,
   resolveNightlyPricing,
@@ -46,6 +49,7 @@ export function EditReservationSheet({
   mealPlans,
   property,
   reservationBlocks,
+  postedNightDates,
   onOpenMove,
 }: {
   open: boolean;
@@ -58,6 +62,8 @@ export function EditReservationSheet({
   mealPlans: MealPlan[];
   property: FolioData["property"];
   reservationBlocks: FolioData["reservationBlocks"];
+  /** Business dates that already carry an active room-night folio charge. */
+  postedNightDates: string[];
   onOpenMove: () => void;
 }) {
   const isConfirmed = reservation.status === "CONFIRMED";
@@ -77,6 +83,7 @@ export function EditReservationSheet({
   const [breakfastPax, setBreakfastPax] = useState(String(reservation.breakfast_pax));
   const [roomRate, setRoomRate] = useState(String(reservation.room_rate));
   const [nightlyValues, setNightlyValues] = useState<Record<string, string>>({});
+  const [nightlyExpanded, setNightlyExpanded] = useState(false);
   const [segment, setSegment] = useState<GuestSegment>(reservation.segment);
   const [source, setSource] = useState<BookingSource>(reservation.source);
   const [otaName, setOtaName] = useState(reservation.ota_name ?? "");
@@ -109,6 +116,7 @@ export function EditReservationSheet({
         (reservation.nightly_rates ?? []).map((entry) => [entry.date, String(entry.rate)]),
       ),
     );
+    setNightlyExpanded(false);
     setSegment(reservation.segment);
     setSource(reservation.source);
     setOtaName(reservation.ota_name ?? "");
@@ -150,15 +158,52 @@ export function EditReservationSheet({
 
   // Per-night pricing: any night still equal to the base rate follows the
   // "Tarif per Malam" field, so editing the base re-prices the untouched nights.
+  // Nights Night Audit already closed keep their stored price and never move.
   const stayNights = nightsBetween(checkIn, checkOut);
   const nightDates = stayDates(checkIn, checkOut);
   const baseNightRate = Math.max(0, Math.round(Number(roomRate) || 0));
-  const nightRates = nightDates.map((date) => {
+  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
+  const storedNightRate = (date: string) => {
+    const stored = storedNightlyRates?.find((entry) => entry.date === date);
+    return stored ? stored.rate : Number(reservation.room_rate);
+  };
+  const lockedNightList = lockedNightSet(
+    nightDates,
+    property.current_business_date,
+    postedNightDates,
+  );
+  const lockedNightCount = nightDates.filter((date) => lockedNightList.has(date)).length;
+  const allNightsLocked = nightDates.length > 0 && lockedNightCount === nightDates.length;
+  // Locked nights of the stored stay window: the checkout cannot cut them off.
+  const storedLockedNights = lockedNightDates(
+    stayDates(reservation.check_in, reservation.check_out).slice(
+      0,
+      Math.max(1, reservation.nights),
+    ),
+    property.current_business_date,
+    postedNightDates,
+  );
+  const lastStoredLockedNight = storedLockedNights[storedLockedNights.length - 1] ?? null;
+  const minCheckOut =
+    lastStoredLockedNight && addDays(lastStoredLockedNight, 1) > addDays(checkIn, 1)
+      ? addDays(lastStoredLockedNight, 1)
+      : addDays(checkIn, 1);
+
+  const typedNightRates = nightDates.map((date) => {
     const typed = nightlyValues[date];
     return { date, rate: typed === undefined || typed === "" ? baseNightRate : Number(typed) || 0 };
   });
+  const nightRates = nightDates.map((date, index) =>
+    lockedNightList.has(date) ? { date, rate: storedNightRate(date) } : typedNightRates[index],
+  );
+  // The flat field conflicts once the per-night list is open or the typed nights
+  // differ; a locked night that keeps its old price is not a conflict on its own.
+  const perNightMode = nightlyExpanded || (stayNights > 1 && hasVaryingNightlyRates(typedNightRates));
+  const editorValues: Record<string, string> = { ...nightlyValues };
+  for (const date of nightDates) {
+    if (lockedNightList.has(date)) editorValues[date] = String(storedNightRate(date));
+  }
   const nightlyPricing = resolveNightlyPricing(nightRates, baseNightRate, stayNights);
-  const storedNightlyRates = parseNightlyRatesPayload(reservation.nightly_rates);
   const rateChanged =
     Math.round(nightlyPricing.roomRate * 100) !== Math.round(Number(reservation.room_rate) * 100) ||
     nightlyRatesSignature(nightlyPricing.nightly) !== nightlyRatesSignature(storedNightlyRates);
@@ -312,8 +357,19 @@ export function EditReservationSheet({
         <input
           type="hidden"
           name="nightlyRates"
-          value={nightlyPricing.varies ? JSON.stringify(nightRates) : ""}
+          value={nightRates.length > 0 ? JSON.stringify(nightRates) : ""}
         />
+
+        {lockedNightCount > 0 ? (
+          <div className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
+            <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-outline" />
+            <span>
+              <strong>{lockedNightCount} malam terkunci</strong> — sudah di-posting Night Audit atau
+              masuk tanggal buku yang ditutup. Tarif malam tersebut tidak berubah; hanya tanggal buku
+              berjalan dan malam berikutnya yang dapat diubah.
+            </span>
+          </div>
+        ) : null}
 
         {isInHouse ? (
           <div className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-sm text-on-surface-variant">
@@ -349,7 +405,7 @@ export function EditReservationSheet({
               className={inputClass}
               name="checkOut"
               value={checkOut}
-              min={addDays(checkIn, 1)}
+              min={minCheckOut}
               onChange={(event) => setCheckOut(event.target.value)}
               required
             />
@@ -495,25 +551,78 @@ export function EditReservationSheet({
           </select>
         </Field>
 
-        <Field label="Tarif per Malam (Rp)" hint={`Tarif saat ini ${formatIDR(reservation.room_rate)}.`}>
-          <input
-            className={inputClass}
-            inputMode="numeric"
-            name="roomRate"
-            value={roomRate}
-            onChange={(event) => setRoomRate(event.target.value.replace(/[^\d]/g, ""))}
-            required
-          />
-        </Field>
+        {allNightsLocked ? (
+          <div>
+            <span className={labelClass}>Tarif per Malam (terkunci)</span>
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-xl border border-surface-container bg-surface-container px-3 py-2">
+              <span className="flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                <Lock className="h-4 w-4 text-outline" strokeWidth={1.9} />
+                Tarif Terkunci
+              </span>
+              <span className="tnum text-label-md text-on-surface-variant">
+                {formatIDR(nightlyPricing.roomRate)}/malam
+              </span>
+            </div>
+            <p className="mt-1 text-label-sm text-outline">
+              Semua malam reservasi ini sudah di-posting Night Audit. Gunakan Void / Rebate di folio
+              bila tarif harus dikoreksi.
+            </p>
+            <input type="hidden" name="roomRate" value={String(nightlyPricing.roomRate)} />
+          </div>
+        ) : perNightMode ? (
+          <div>
+            <span className={labelClass}>Tarif per Malam</span>
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-xl border border-primary/30 bg-primary-soft/40 px-3 py-2">
+              <span className="flex items-center gap-1.5 text-label-md font-semibold text-on-surface">
+                <SlidersHorizontal className="h-4 w-4 text-primary" strokeWidth={1.9} />
+                Tarif Kustom per Malam
+              </span>
+              <span className="tnum text-label-md text-on-surface-variant">
+                Rata-rata {formatIDR(nightlyPricing.roomRate)}/malam • {stayNights} malam
+              </span>
+            </div>
+            <p className="mt-1 text-label-sm text-outline">
+              Ubah harga di daftar Malam 1, Malam 2, … di bawah. Tekan
+              <strong> Samakan semua malam</strong> untuk kembali ke satu tarif.
+            </p>
+            <input type="hidden" name="roomRate" value={String(nightlyPricing.roomRate)} />
+          </div>
+        ) : (
+          <Field label="Tarif per Malam (Rp)" hint={`Tarif saat ini ${formatIDR(reservation.room_rate)}.`}>
+            <input
+              className={inputClass}
+              inputMode="numeric"
+              name="roomRate"
+              value={roomRate}
+              onChange={(event) => setRoomRate(event.target.value.replace(/[^\d]/g, ""))}
+              required
+            />
+          </Field>
+        )}
 
         <NightlyRateEditor
           dates={nightDates}
-          values={nightlyValues}
+          values={editorValues}
           baseRate={baseNightRate}
           total={nightlyPricing.roomGross}
           varying={nightlyPricing.varies}
-          onChange={(date, value) => setNightlyValues((current) => ({ ...current, [date]: value }))}
-          onReset={() => setNightlyValues({})}
+          lockedDates={[...lockedNightList]}
+          expanded={nightlyExpanded}
+          onExpandedChange={setNightlyExpanded}
+          onChange={(date, value) => {
+            if (lockedNightList.has(date)) return;
+            setNightlyValues((current) => ({ ...current, [date]: value }));
+          }}
+          onReset={() => {
+            // "Samakan semua malam" never touches a posted night.
+            setNightlyValues(
+              Object.fromEntries(
+                nightDates
+                  .filter((date) => lockedNightList.has(date))
+                  .map((date) => [date, String(storedNightRate(date))]),
+              ),
+            );
+          }}
         />
 
         {rateChanged ? (
